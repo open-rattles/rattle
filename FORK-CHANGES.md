@@ -40,3 +40,5 @@ Rules:
 | `antt/tools/long-mismatches/long_mismatches.py` | edited | Self-test stand-ins signalled by a marker file, not an environment variable |
 | `antt/tools/paste-back/paste_back.py` | edited | Same as above |
 | `antt/tools/sketch-sweep/sweep.py` | edited | Its self-test passes on macOS |
+| `x86-model/x86-examples/doom/run.sh` | edited | Names the guest chose are not split into words, and `mv` follows no link out of the box (#97) |
+| `x86-model/x86-examples/nginx/run.sh` | edited | Stop the script's own child, not the process that the guest names (#97) |

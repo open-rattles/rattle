@@ -47,7 +47,10 @@ echo "Starting Doom."
 cat messages
 
 # The opening screen melt follows the clock, so only the frames after it count.
+# The game chose what is in this folder, so names are not split, and -T follows no link to a folder.
+set -- SDL_window*
+[ $# -le $frames ] || shift $(($# - frames))
 n=0
-for frame in $(printf '%s\n' SDL_window* | tail -n $frames); do mv "$frame" $((n += 1)).bmp; done
+for frame; do mv -T "$frame" $((n += 1)).bmp; done
 cat ./?.bmp ./??.bmp | sha256sum | cat - finished | expect
 echo "Open $here/play.html to watch the frames at full size."
