@@ -41,3 +41,4 @@ Rules:
 | `antt/tools/long-mismatches/long_mismatches.py` | edited | Self-test stand-ins signalled by a marker file, not an environment variable |
 | `antt/tools/paste-back/paste_back.py` | edited | Same as above |
 | `antt/tools/sketch-sweep/sweep.py` | edited | Its self-test passes on macOS |
+| `antt/tools/par-tests/par_tests.py` | edited | Reject empty paths for `--ignored` and `--without` before running tests (#146) |

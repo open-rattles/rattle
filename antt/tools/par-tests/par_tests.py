@@ -297,6 +297,7 @@ def run(argv):
         set(options) - {"--pool", "--ignored", "--without"}
         or {"--ignored", "--without"} <= set(options)
         or len(options) != len(argv) // 2
+        or "" in options.values()
     ):
         stop(usage)
     if (
@@ -530,6 +531,12 @@ def cases():
             outcome([ok], "--ignored")[0] == 2
             and outcome([ok], "--ignored", str(names_tests) + "-not-there")[0] == 2,
         )
+        for flag in ("--ignored", "--without"):
+            s, o = outcome([ok], flag, "")
+            expect(
+                flag + " with an empty path stops before running tests",
+                s == 2 and "Running " not in o,
+            )
         names_tests.write_text("[p:unwell]\nm::a\n")
         s, o = outcome(
             [stand_in("unwell", 'echo "m::a: test"; exit 3')],
