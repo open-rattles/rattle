@@ -1,29 +1,49 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! `read` and `write`, the two calls of the files part that the standard streams need. This pull request has no
-//! `openat`, so the only descriptors that exist are 0, 1 and 2, and these two send them to `streams`. Any other number
-//! is no descriptor: `EBADF`. The pull request that brings files replaces this file with the whole part.
+//! Files, as Linux's calls say them and Windows does them: `openat`, `close`, `read`, `write` and `lseek`. Each
+//! function has the signature of the call in `os/linux.rt` (a count, or minus an errno), and `os/linux.windows.rt`
+//! calls it (the seam of #294, bound by `tests/unproved/std_windows/seam/areas.txt`). Nothing here is proved, and no
+//! function has a contract.
+//!
+//! A descriptor is the handle itself (`handle.rt`), so there is no table of descriptors: `openat` answers what
+//! `CreateFileW` gave, `close` ends it with `CloseHandle`, and a number that `openat` never gave, or that was closed,
+//! is `EBADF` because Windows says `ERROR_INVALID_HANDLE`. What this costs, against Linux:
+//!
+//! - The numbers are not the lowest free ones, and are multiples of 4 (0 to 2 are never given, since a handle is at
+//!   least 4). A stale number can reach a file that Windows opened later.
+//! - A number can be given again after `close`, as on Linux. Two threads that close the same descriptor at once cannot
+//!   close a third's file (`CloseHandle` fails for the second one), unless a third `openat` is given the number in
+//!   between, which is the same on Linux.
+//! - There is no limit of the layer's own. Windows' is about 16 million handles per process
+//!   (`ERROR_TOO_MANY_OPEN_FILES` is `EMFILE`).
+//! - No lock is taken anywhere, so no Windows call can wait while another thread waits for this part.
+//!
+//! | Linux call | What this does | In |
+//! |---|---|---|
+//! | `openat` | `CreateFileW`, then `GetFileInformationByHandleEx` where a kind of file is asked for | `open` |
+//! | `close` | `CloseHandle` | `io` |
+//! | `read`, `write` | `ReadFile`, `WriteFile`, at most 2 GiB less a page at a time | `io` |
+//! | `lseek` | `SetFilePointerEx` | `io` |
+//!
+//! What stays different from Linux (measured, or from Microsoft's pages; each is also said where it is decided):
+//!
+//! - `O_CREAT | O_TRUNC` of a file that has the hidden attribute is `EACCES` (`CREATE_ALWAYS` refuses a hidden file
+//!   when the attributes given do not have the bit). `O_TRUNC` without `O_CREAT` works.
+//! - A name with a colon (`a:b` on Linux) is a drive-relative name or an alternate data stream on Windows, so it is not
+//!   the file that Linux would make.
+//! - A directory that is mounted by a volume GUID only (no drive letter) keeps its `\\?\Volume{...}` name as the base
+//!   of a relative name, and `.` and `..` below it are then not cleaned (the prefix switches that off).
+//! - A name below a file is `ENOENT`, not `ENOTDIR`. `O_RDONLY | O_TRUNC` is `EINVAL`.
+//! - A read of a pipe's end and a write to it with no bytes do nothing and are not sent to Windows.
+//!
+//! Reading and writing of descriptors 0 to 2 is `standard.rt`, the one place that needs the part `streams`.
 
-use crate::os::windows::error::EBADF;
-use crate::os::windows::streams::{stream_read, stream_write};
+mod io;
+mod open;
+pub mod pure;
+mod query;
+mod standard;
 
-#[partial]
-#[unconfined]
-pub unsafe fn read(file: u32, buffer: *mut u8, size: usize) -> isize {
-    if file <= 2 {
-        unsafe { stream_read(file, buffer, size) }
-    } else {
-        -(EBADF as isize)
-    }
-}
-
-#[partial]
-#[unconfined]
-pub unsafe fn write(file: u32, bytes: *const u8, size: usize) -> isize {
-    if file <= 2 {
-        unsafe { stream_write(file, bytes, size) }
-    } else {
-        -(EBADF as isize)
-    }
-}
+pub use io::{close, lseek, read, write};
+pub use open::openat;

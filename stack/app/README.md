@@ -34,3 +34,7 @@ An app's folder has its pages at the top (`index.html` and any other
   import map names `/assets/`.
 
 Build and test: `stack/test.sh app`. Negative controls: `stack/controls.py app`.
+In a real browser: `python3 -B stack/app/test.py` serves a new app to
+headless Chrome, clicks its counter, then edits the page's text (the counter
+keeps its clicks, nothing reloads), its style sheet (swapped in place) and
+its shape (the page reloads).

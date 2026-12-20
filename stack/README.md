@@ -35,8 +35,9 @@ Open Rattle's own libraries for building whole apps in Rattle: the front end, th
 | [`jobs`](jobs/README.md) | Background jobs on worker threads with retries and doubling waits, and cron times in a time zone | `datetime` | [#284](https://github.com/openrattleorg/rattle/issues/284) |
 | [`session`](session/README.md) | Cookies (RFC 6265 and its successor) and signed sessions: strict base64url, `Set-Cookie` with safe defaults, HMAC-signed values with expiry and key rotation | `http`, `crypto`, `server` (tests only) | [#277](https://github.com/openrattleorg/rattle/issues/277) |
 | [`postgres`](postgres/README.md) | PostgreSQL client: SCRAM-SHA-256 sign-in, parameters apart from the SQL, no TLS yet | `crypto` | [#282](https://github.com/openrattleorg/rattle/issues/282) |
+| [`db`](db/README.md) | Embedded SQL database in one file: strict types, `?` parameters, atomic statements and transactions, a commit that survives a crash | | [#281](https://github.com/openrattleorg/rattle/issues/281) |
 | [`auth`](auth/README.md) | Password hashes (PBKDF2-HMAC-SHA-256), the `Authorization: Bearer` field and its `401`, and HS256 JSON Web Tokens with key rotation | `http`, `json`, `crypto`, `session` | [#278](https://github.com/openrattleorg/rattle/issues/278) |
-| [`tls`](tls/README.md) | TLS 1.3 formats (RFC 9846): records, handshake messages, a strict `ClientHello` reader, the server's messages and alerts. No keys and no I/O; tested against RFC 8448 and recorded real hellos, not proved | `crypto` (tests only) | [#271](https://github.com/openrattleorg/rattle/issues/271) |
+| [`tls`](tls/README.md) | TLS 1.3 (RFC 9846): records, handshake messages, a strict `ClientHello` reader, the server's messages and alerts, the key schedule and record protection for ChaCha20-Poly1305. No I/O; tested against RFC 8448, OpenSSL and recorded real hellos, not proved | `crypto` | [#271](https://github.com/openrattleorg/rattle/issues/271) |
 | [`buzztail`](buzztail/README.md) | The package manager's command half: `pack`, `add`, `proof-status` (a Python script for now; tests in `tests/`) | | [#513](https://github.com/openrattleorg/rattle/pull/513) |
 
 `cloud` is build files, not a Rust crate, so `test.sh` doesn't list it.
@@ -57,6 +58,7 @@ stack/test.sh              # build the stack and run every crate's tests
 stack/test.sh ui-state     # build the stack and run only ui-state tests
 stack/controls.py          # negative controls: each planted bug must fail its named test
 stack/rattle.sh PACKAGE    # build the stack with the Rattle compiler in PACKAGE and run its tests
+python3 -B stack/app/test.py  # a browser test; stack/chrome.py drives headless Chrome for each
 ```
 
 Pass crate folder names to select which test suites run. The script then

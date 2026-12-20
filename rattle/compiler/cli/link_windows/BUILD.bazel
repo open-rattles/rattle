@@ -1,0 +1,21 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_binary")
+
+# The one step `link --unproved --target x86_64-windows`. It has no proofs and no verdict, and the programs that
+# have a verdict (`rattle`, `bootstrap`, `verified`) don't reach `//compiler/backend/windows`.
+rattle_binary(
+    name = "link_windows",
+    cc_deps = [],
+    proved = False,
+    deps = [
+        "//compiler/backend/link/versions:link_versions",
+        "//compiler/backend/windows",
+        "//compiler/base",
+        "//compiler/cli",
+        "//compiler/pool",
+        "//compiler/pool/parallel",
+        "//library/std",
+    ],
+)

@@ -90,12 +90,14 @@ table.support th { text-align: left; padding: 10px; vertical-align: bottom; bord
 table.support tbody th { font-family: var(--sans); font-weight: 700; border-bottom: 1px solid var(--line); vertical-align: top; min-width: 170px; }
 table.support td, table.support td:first-child { width: auto; padding: 10px; border: 2px solid var(--paper); }
 table.support td a { color: inherit; text-decoration: none; }
-/* Narrow screens keep the same grid, like a spreadsheet: smaller text and padding, never cards.
-   A word breaks only when it can't fit its cell even at the small size. */
-@media (max-width: 900px) {
-  table.support { font-size: clamp(7px, 1.6vw, 13px); overflow-wrap: break-word; hyphens: auto; }
-  table.support th, table.support td, table.support td:first-child { padding: 3px 2px; }
-  table.support tbody th { min-width: 0; }
+/* Narrow screens show the desktop grid zoomed out: every size in the table is
+   in em and the font follows the screen width, so the table keeps its desktop
+   proportions and no word splits. Pinch to zoom in. */
+@media (max-width: 960px) {
+  table.support { font-size: 1.5vw; }
+  table.support th, table.support thead th, table.support td, table.support td:first-child {
+    font-size: 1em; letter-spacing: 0; padding: .6em; }
+  table.support tbody th { min-width: 0; width: 17%; }
 }
 .s-yes { background: #d3efd6; }
 .s-dev { background: #fbefc0; }

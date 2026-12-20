@@ -24,7 +24,7 @@ optimize-returns-clause-optimizes known = elim known.match-emitted.branch [
       let refines = rw known.in-Ok.is at known.run-outcome.ensures.refines in
       let assembled = rw way.in-Ok-emitted.is at known.emit-emitted.ensures.assembled in
       rw way.value-is (choices,
-        assembled_is_optimized _ choices _ _ _ known.in-Ok.field-0 _ refines
+        assembled_is_optimized _ _ choices _ _ _ known.in-Ok.field-0 _ refines
           (rw known.deref-2.ensures.value at assembled))
   | inr way ↦ grind_qf
 ]

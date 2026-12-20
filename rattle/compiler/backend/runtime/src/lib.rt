@@ -29,7 +29,7 @@ mod calls;
 mod config;
 mod fills;
 mod futex;
-mod inputs;
+pub mod inputs;
 mod launch;
 mod library;
 mod linux;
@@ -49,7 +49,8 @@ pub use library::set_up_library;
 use object::{Code, Contents, Declaration, Definition, Object, Runtime, Symbol};
 pub use pages::map_stack;
 pub use thread::{
-    enter_region, find_region_size, find_stack_end, find_thread_pointer, load_stack_size,
+    enter_region, fill_in_pointers, find_region_size, find_stack_end, find_thread_pointer, load_stack_size,
+    record_settings,
 };
 pub use wanted::Calls;
 
@@ -126,7 +127,7 @@ pub fn unproved_object(
 }
 
 /// At least a page. The linker refuses a size that is too large.
-fn table_bytes(asked: u64) -> u64
+pub fn table_bytes(asked: u64) -> u64
     ensures { (4096 ≤ result) × (result ≤ 2 ^ 47) }
 {
     asked.max(4096).min(pages::ADDRESS_SPACE_BYTES)
@@ -193,7 +194,7 @@ fn imports(main: Declaration, fills: &Fills) -> Vec<Declaration> {
     all
 }
 
-fn routine<level l>(symbol: Runtime, name: &str, code: Code) -> Definition
+pub fn routine<level l>(symbol: Runtime, name: &str, code: Code) -> Definition
 where
     l >= 1,
     logic l
@@ -203,7 +204,7 @@ where
     Definition::new(declaration, Contents::Code(code))
 }
 
-fn settings(tables: u64) -> Definition
+pub fn settings(tables: u64) -> Definition
     requires { tables ≤ 2 ^ 47 }
     ensures { IsSettings tables result }
 {
@@ -213,7 +214,7 @@ fn settings(tables: u64) -> Definition
 }
 
 /// `ud2` kills the process with SIGILL, even if that signal is blocked or ignored.
-fn ud2() -> Code
+pub fn ud2() -> Code
     ensures { Meets result (Is Ud2) }
 {
     let mut asm = Assembler::new();
@@ -223,7 +224,7 @@ fn ud2() -> Code
 
 /// `int3` kills the process with SIGTRAP, so an overflow can't be mistaken for a panic. A `ud2`
 /// follows it, in case a debugger goes on.
-fn breakpoint() -> Code
+pub fn breakpoint() -> Code
     ensures { result ≡ breakpoint }
 {
     Code::new(vec![0xcc, 0x0f, 0x0b], Vec::new())
@@ -296,7 +297,7 @@ fn clear_if_odd(asm: &mut Assembler, bits: u8, register: Register)
     }
 }
 
-fn at(base: Register, offset: i32) -> Address
+pub fn at(base: Register, offset: i32) -> Address
     ensures { result ≡ record { base = base; offset = offset } }
 {
     Address { base, offset }

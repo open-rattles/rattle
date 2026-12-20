@@ -71,15 +71,15 @@ impl Piece {
         &items[self.first as usize..self.first as usize + self.items as usize]
     }
 
-    pub fn needs_frame(&self, items: &[Item], top: u32, named: &mut Locs) -> bool
-        requires { top < 2 ^ 31 × end_of self.now ≤ length items.now }
+    pub fn needs_frame(&self, red_zone: u32, items: &[Item], top: u32, named: &mut Locs) -> bool
+        requires { top < 2 ^ 31 × end_of self.now ≤ length items.now × red_zone < 2 ^ 31 }
     {
         for item in self.of(items) {
             if let Item::Inst {
                 inst: Inst::Op { op, .. },
             } = *item
             {
-                if !raises_rsp(op) && !can_shift(op, top, named) {
+                if !raises_rsp(op) && !can_shift(red_zone, op, top, named) {
                     return true;
                 }
             }

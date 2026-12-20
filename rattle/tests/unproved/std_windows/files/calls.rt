@@ -1,0 +1,890 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The calls of `std::os::windows::files` (`openat`, `close`, `read`, `write`, `lseek`), each asked the way
+//! `std::os::linux` asks it, and the answers compared with Linux's. Run on Windows only (it needs `std` built for
+//! `--target x86_64-windows` and a compiler that links for it). It writes one line for each check that fails to
+//! `calls.txt` (and `calls ok` if none), and exits with the number of the first check that failed, 0 if none. The files
+//! it makes are in the folder that it runs in, which must be empty at the start but for what a check below needs:
+//!
+//! - `jlink`, a junction to a folder (`mkdir jtarget` and `mklink /J jlink jtarget` in `cmd`), for the junction checks
+//!   of group 8. Without it they are skipped with a note (`no junction jlink here`).
+//! - `wof.bin`, a file that Windows has compressed with `compact /c /exe:lzx wof.bin` into a reparse point that is no
+//!   link, for the `O_NOFOLLOW` check of group 7. Without it that check is skipped with a note. Where `compact` makes
+//!   no such file (the test machine of the author), the check has not run.
+//!
+//! Symbolic links need the right to make them (developer mode or an administrator); without it the link checks are
+//! skipped with a note too. A run is `calls.exe` in that folder, then `type calls.txt`.
+
+use std::os::linux;
+use std::os::windows::consts::{FILE_TYPE_DISK, STD_OUTPUT_HANDLE};
+use std::os::windows::kernel32::{
+    CreateDirectoryW, CreatePipe, CreateSymbolicLinkW, GetCurrentDirectoryW, GetFileAttributesW, GetFileType,
+    SetCurrentDirectoryW, SetFileAttributesW,
+};
+use std::os::windows::handle::handle_of;
+use std::os::windows::paths::{confirm, resolve};
+
+unsafe extern "win64" {
+    /// win32/api/handleapi/nf-handleapi-gethandleinformation.
+    fn GetHandleInformation(object: usize, flags: *mut u32) -> i32;
+}
+
+const AT_FDCWD: u32 = 0xffff_ff9c;
+const O_WRONLY: u32 = 0o1;
+const O_RDWR: u32 = 0o2;
+const O_CREAT: u32 = 0o100;
+const O_EXCL: u32 = 0o200;
+const O_TRUNC: u32 = 0o1000;
+const O_APPEND: u32 = 0o2000;
+const O_NONBLOCK: u32 = 0o4000;
+const O_DSYNC: u32 = 0o10000;
+const O_DIRECT: u32 = 0o40000;
+const O_DIRECTORY: u32 = 0o200000;
+const O_NOFOLLOW: u32 = 0o400000;
+const O_NOATIME: u32 = 0o1000000;
+const O_CLOEXEC: u32 = 0o2000000;
+const O_TMPFILE: u32 = 0o20200000;
+
+const ENOENT: isize = 2;
+const EBADF: isize = 9;
+const EACCES: isize = 13;
+const EEXIST: isize = 17;
+const ENOTDIR: isize = 20;
+const EISDIR: isize = 21;
+const EINVAL: isize = 22;
+const ESPIPE: isize = 29;
+const EPIPE: isize = 32;
+const ELOOP: isize = 40;
+const EOPNOTSUPP: isize = 95;
+
+#[derive(Drop)]
+struct Report {
+    text: Vec<u8>,
+    first: u8,
+}
+
+impl Report {
+    fn check(&mut self, number: u8, what: &str, ok: bool) {
+        if !ok {
+            self.text.extend_from_slice(b"FAIL ");
+            self.text.extend_from_slice(what.as_bytes());
+            self.text.push(b'\n');
+            if self.first == 0 {
+                self.first = number;
+            }
+        }
+    }
+
+    /// A line that records what Windows answers where Linux answers something else, so that the difference is on
+    /// record.
+    fn note(&mut self, what: &str, value: isize) {
+        self.text.extend_from_slice(b"note ");
+        self.text.extend_from_slice(what.as_bytes());
+        self.text.extend_from_slice(b" = ");
+        let mut digits = Vec::new();
+        let mut rest = if value < 0 { self.text.push(b'-'); (-value) as u64 } else { value as u64 };
+        if rest == 0 {
+            digits.push(b'0');
+        }
+        while rest > 0 {
+            digits.push(b'0' + (rest % 10) as u8);
+            rest /= 10;
+        }
+        digits.reverse();
+        self.text.extend_from_slice(&digits);
+        self.text.push(b'\n');
+    }
+}
+
+/// `openat(AT_FDCWD, name, flags, 0o644)`; `name` has no zero.
+fn open(name: &str, flags: u32) -> isize {
+    open_mode(name, flags, 0o644)
+}
+
+fn open_mode(name: &str, flags: u32, mode: u32) -> isize {
+    let mut bytes = name.as_bytes().to_vec();
+    bytes.push(0);
+    linux::openat(AT_FDCWD, &bytes, flags, mode)
+}
+
+fn put(descriptor: isize, text: &[u8]) -> isize {
+    linux::write(descriptor as u32, text)
+}
+
+fn text_of(descriptor: isize, room: usize) -> Vec<u8> {
+    let mut buffer = vec![0u8; room];
+    let got = linux::read(descriptor as u32, &mut buffer);
+    if got < 0 {
+        return Vec::new();
+    }
+    buffer.truncate(got as usize);
+    buffer
+}
+
+fn shut(descriptor: isize) -> isize {
+    unsafe { linux::close(descriptor as u32) }
+}
+
+/// Makes the file `name` hold `text`.
+fn make(name: &str, text: &[u8]) -> bool {
+    let file = open(name, O_WRONLY | O_CREAT | O_TRUNC);
+    if file < 0 {
+        return false;
+    }
+    let wrote = put(file, text);
+    shut(file);
+    wrote == text.len() as isize
+}
+
+/// What is in the file `name`, or `None`.
+fn contents(name: &str) -> Option<Vec<u8>> {
+    let file = open(name, 0);
+    if file < 0 {
+        return None;
+    }
+    let mut all = Vec::new();
+    loop {
+        let part = text_of(file, 4096);
+        if part.len() == 0 {
+            break;
+        }
+        all.extend_from_slice(&part);
+    }
+    shut(file);
+    Some(all)
+}
+
+fn directory(name: &str) -> bool {
+    let mut path = Vec::new();
+    for unit in name.encode_utf16() {
+        path.push(unit);
+    }
+    path.push(0);
+    unsafe { CreateDirectoryW(path.as_ptr(), 0 as *mut u8) != 0 }
+}
+
+fn main() -> u8 {
+    let mut r = Report { text: Vec::new(), first: 0 };
+    let r = &mut r;
+
+    // 1. The numbers of the descriptors: multiples of 4, never 0 to 2, and distinct while both are open.
+    ok_numbers(r);
+    // 2. Closing.
+    ok_close(r);
+    // 3. Reading and writing, the end of a file, the wrong direction, a directory.
+    ok_read_write(r);
+    // 4. The flags of `openat`.
+    ok_flags(r);
+    // 5. `lseek`.
+    ok_seek(r);
+    // 6. Names.
+    ok_names(r);
+    // 7. Pipes, devices and big counts.
+    ok_other(r);
+    // 8. This group checks names by their absolute length, zero-length transfers, links and devices.
+    ok_review(r);
+
+    if r.first == 0 {
+        r.text.extend_from_slice(b"calls ok\n");
+    }
+    let report = r.text.clone();
+    let out = open("calls.txt", O_WRONLY | O_CREAT | O_TRUNC);
+    if out >= 0 {
+        put(out, &report);
+        shut(out);
+    }
+    r.first
+}
+
+fn ok_numbers(r: &mut Report) {
+    r.check(1, "make a.bin", make("a.bin", b"0123456789"));
+    let one = open("a.bin", 0);
+    let two = open("a.bin", 0);
+    r.check(1, "open gives a descriptor", one > 2 && two > 2);
+    r.check(1, "the descriptors are multiples of 4", one % 4 == 0 && two % 4 == 0);
+    r.check(1, "two opens, two descriptors", one != two);
+    r.check(1, "no descriptor is 0 to 2", one > 2 && two > 2);
+    // Not inherited by a child process: no HANDLE_FLAG_INHERIT (1).
+    let mut flags: u32 = 7;
+    let got = unsafe { GetHandleInformation(one as usize, &mut flags as *mut u32) };
+    r.check(1, "GetHandleInformation", got != 0);
+    r.check(1, "the handle is not inheritable", flags & 1 == 0);
+    r.check(1, "it is a file on a disk", unsafe { GetFileType(one as usize) } == FILE_TYPE_DISK);
+    shut(one);
+    shut(two);
+}
+
+fn ok_close(r: &mut Report) {
+    let one = open("a.bin", 0);
+    r.check(2, "close gives 0", shut(one) == 0);
+    r.check(2, "a closed descriptor is EBADF", shut(one) == -EBADF);
+    r.check(
+        2,
+        "reading a closed descriptor is EBADF",
+        text_of(one, 4).len() == 0 && linux::read(one as u32, &mut [0u8; 4]) == -EBADF,
+    );
+    r.check(2, "writing a closed descriptor is EBADF", put(one, b"x") == -EBADF);
+    let kept = open("a.bin", 0);
+    // The two low bits of a handle mean nothing to Windows: `kept + 1` must not close `kept`.
+    r.check(2, "kept + 1 is EBADF", shut(kept + 1) == -EBADF);
+    r.check(2, "kept + 2 is EBADF", shut(kept + 2) == -EBADF);
+    r.check(2, "kept + 3 is EBADF", shut(kept + 3) == -EBADF);
+    r.check(2, "and kept is still open", text_of(kept, 4) == b"0123");
+    r.check(2, "3 is EBADF", shut(3) == -EBADF);
+    r.check(2, "AT_FDCWD is EBADF", shut(AT_FDCWD as isize) == -EBADF);
+    r.check(2, "-4 is EBADF", shut(0xFFFF_FFFC) == -EBADF);
+    r.check(2, "-1 is EBADF", shut(0xFFFF_FFFF) == -EBADF);
+    r.check(2, "2^31 is EBADF", shut(0x8000_0000) == -EBADF);
+    r.check(2, "a number far beyond the handles is EBADF", shut(0x7FFF_FFF8) == -EBADF);
+    r.check(2, "kept closes", shut(kept) == 0);
+    // 0 to 2 are the process's own: closing them is 0 and closes nothing.
+    r.check(2, "close(0) is 0", shut(0) == 0);
+    r.check(2, "close(2) is 0", shut(2) == 0);
+    r.check(
+        2,
+        "and the standard output handle is still open",
+        unsafe { GetFileType(std::os::windows::kernel32::GetStdHandle(STD_OUTPUT_HANDLE)) } != 0,
+    );
+    r.check(2, "close(1) is 0", shut(1) == 0);
+    r.check(2, "and again", unsafe { GetFileType(std::os::windows::kernel32::GetStdHandle(STD_OUTPUT_HANDLE)) } != 0);
+}
+
+fn ok_read_write(r: &mut Report) {
+    r.check(3, "make b.bin", make("b.bin", b"0123456789"));
+    let file = open("b.bin", 0);
+    r.check(3, "read 4", text_of(file, 4) == b"0123");
+    r.check(3, "read 100 gets the rest", text_of(file, 100) == b"456789");
+    r.check(3, "read at the end is 0", linux::read(file as u32, &mut [0u8; 8]) == 0);
+    r.check(3, "read of 0 bytes is 0", linux::read(file as u32, &mut [0u8; 0]) == 0);
+    r.check(3, "write on a read-only descriptor is EBADF", put(file, b"x") == -EBADF);
+    shut(file);
+    let file = open("b.bin", O_WRONLY);
+    r.check(3, "read on a write-only descriptor is EBADF", linux::read(file as u32, &mut [0u8; 4]) == -EBADF);
+    r.check(3, "write of 0 bytes is 0", put(file, b"") == 0);
+    r.check(3, "write", put(file, b"AB") == 2);
+    shut(file);
+    r.check(3, "the write did not cut the file", contents("b.bin") == Some(b"AB23456789".to_vec()));
+    // A read of a directory is EISDIR; a directory opens for reading.
+    let dir = open(".", 0);
+    r.check(3, "a directory opens for reading", dir > 2);
+    r.check(3, "reading a directory is EISDIR", linux::read(dir as u32, &mut [0u8; 8]) == -EISDIR);
+    shut(dir);
+    // The write of a count above 2 GiB less a page is cut to that, as on Linux, and read gives as much back.
+    let file = open("big.bin", O_RDWR | O_CREAT | O_TRUNC);
+    let mut big = vec![5u8; 0x1_0000_0100];
+    let wrote = put(file, &big);
+    r.check(3, "a write of 4 GiB and 256 bytes is cut", wrote == 0x7FFF_F000);
+    r.check(3, "lseek back", linux::lseek(file as u32, 0, 0) == 0);
+    big[0] = 0;
+    big[0x7FFF_EFFF] = 0;
+    big[0x7FFF_F000] = 9;
+    let got = linux::read(file as u32, &mut big);
+    r.check(3, "a read of 4 GiB and 256 bytes is cut", got == 0x7FFF_F000);
+    r.check(
+        3,
+        "and has the data, and stops where it must",
+        big[0] == 5 && big[0x7FFF_EFFF] == 5 && big[0x7FFF_F000] == 9,
+    );
+    shut(file);
+}
+
+fn ok_flags(r: &mut Report) {
+    // The creation table.
+    r.check(4, "missing without O_CREAT is ENOENT", open("none.bin", 0) == -ENOENT);
+    r.check(4, "missing write-only without O_CREAT is ENOENT", open("none.bin", O_WRONLY) == -ENOENT);
+    let made = open("c.bin", O_WRONLY | O_CREAT | O_EXCL);
+    r.check(4, "O_CREAT | O_EXCL makes it", made > 2);
+    shut(made);
+    r.check(4, "O_CREAT | O_EXCL on an existing file is EEXIST", open("c.bin", O_WRONLY | O_CREAT | O_EXCL) == -EEXIST);
+    r.check(4, "O_EXCL alone is ignored", { let f = open("c.bin", O_WRONLY | O_EXCL); let ok = f > 2; shut(f); ok });
+    r.check(4, "make d.bin", make("d.bin", b"abcdef"));
+    let file = open("d.bin", O_WRONLY | O_CREAT);
+    r.check(4, "O_CREAT of an existing file keeps its data", file > 2 && contents("d.bin") == Some(b"abcdef".to_vec()));
+    shut(file);
+    let file = open("d.bin", O_WRONLY | O_TRUNC);
+    r.check(4, "O_TRUNC cuts", file > 2 && contents("d.bin") == Some(Vec::new()));
+    shut(file);
+    r.check(4, "O_TRUNC of a missing file is ENOENT", open("none.bin", O_WRONLY | O_TRUNC) == -ENOENT);
+    r.check(4, "O_TRUNC without write access is EINVAL", open("d.bin", O_TRUNC) == -EINVAL);
+    // Append: two descriptors take turns, and a seek or an offset changes nothing.
+    r.check(4, "make e.bin", make("e.bin", b"0123456789"));
+    let a = open("e.bin", O_WRONLY | O_APPEND);
+    let b = open("e.bin", O_WRONLY | O_APPEND);
+    put(a, b"A");
+    put(b, b"B");
+    put(a, b"A");
+    put(b, b"B");
+    linux::lseek(a as u32, 0, 0);
+    put(a, b"Z");
+    shut(a);
+    shut(b);
+    r.check(4, "O_APPEND appends, whatever the position", contents("e.bin") == Some(b"0123456789ABABZ".to_vec()));
+    let a = open("e.bin", O_RDWR | O_APPEND);
+    r.check(4, "O_APPEND with O_RDWR reads from the start", text_of(a, 4) == b"0123");
+    put(a, b"!");
+    shut(a);
+    r.check(4, "and appends", contents("e.bin") == Some(b"0123456789ABABZ!".to_vec()));
+    let a = open("e.bin", O_WRONLY | O_APPEND | O_CREAT | O_TRUNC);
+    r.check(4, "O_CREAT | O_TRUNC | O_APPEND cuts an existing file", a > 2 && contents("e.bin") == Some(Vec::new()));
+    put(a, b"x");
+    shut(a);
+    r.check(4, "and appends to it", contents("e.bin") == Some(b"x".to_vec()));
+    r.check(
+        4,
+        "O_TRUNC | O_APPEND without O_CREAT is EOPNOTSUPP",
+        open("e.bin", O_WRONLY | O_APPEND | O_TRUNC) == -EOPNOTSUPP,
+    );
+    r.check(4, "and cut nothing", contents("e.bin") == Some(b"x".to_vec()));
+    // Two descriptors, one file: every open shares all.
+    let a = open("e.bin", O_RDWR);
+    let b = open("e.bin", O_RDWR);
+    r.check(4, "two writers", a > 2 && b > 2);
+    shut(a);
+    shut(b);
+    // Kinds of file.
+    r.check(4, "a directory for writing is EISDIR", open(".", O_WRONLY) == -EISDIR);
+    r.check(4, "a directory for reading and writing is EISDIR", open(".", O_RDWR) == -EISDIR);
+    r.check(4, "a directory with O_CREAT is EISDIR", open(".", O_WRONLY | O_CREAT) == -EISDIR);
+    r.check(4, "a directory with O_TRUNC is EISDIR", open(".", O_WRONLY | O_TRUNC) == -EISDIR);
+    r.check(4, "a directory with O_CREAT | O_TRUNC is EISDIR", open(".", O_WRONLY | O_CREAT | O_TRUNC) == -EISDIR);
+    r.check(4, "a directory with O_CREAT | O_EXCL is EEXIST", open(".", O_WRONLY | O_CREAT | O_EXCL) == -EEXIST);
+    r.check(4, "O_DIRECTORY on a file is ENOTDIR", open("e.bin", O_DIRECTORY) == -ENOTDIR);
+    let dir = open(".", O_DIRECTORY);
+    r.check(4, "O_DIRECTORY on a directory", dir > 2);
+    shut(dir);
+    r.check(4, "O_DIRECTORY with O_CREAT is EINVAL", open("e.bin", O_DIRECTORY | O_CREAT) == -EINVAL);
+    r.check(
+        4,
+        "O_DIRECTORY with O_TRUNC is EINVAL and cuts nothing",
+        open("e.bin", O_DIRECTORY | O_TRUNC | O_WRONLY) == -EINVAL && contents("e.bin") == Some(b"x".to_vec()),
+    );
+    // The refused flags.
+    r.check(4, "access mode 3 is EINVAL", open("e.bin", 3) == -EINVAL);
+    r.check(4, "O_DIRECT is EINVAL", open("e.bin", O_DIRECT) == -EINVAL);
+    r.check(4, "O_TMPFILE is EOPNOTSUPP", open(".", O_TMPFILE | O_WRONLY) == -EOPNOTSUPP);
+    // The flags that mean nothing here.
+    let f = open("e.bin", O_NONBLOCK | O_NOATIME | O_CLOEXEC);
+    r.check(4, "O_NONBLOCK, O_NOATIME and O_CLOEXEC are ignored", f > 2);
+    shut(f);
+    let f = open("e.bin", O_RDWR | O_DSYNC);
+    r.check(4, "O_DSYNC opens", f > 2 && put(f, b"y") == 1);
+    shut(f);
+    // The mode of a new file: no owner write bit is a read-only file, which its creator can still write.
+    let made = open_mode("ro.bin", O_WRONLY | O_CREAT | O_EXCL, 0o444);
+    r.check(4, "a file made with mode 0o444 can be written by its creator", made > 2 && put(made, b"ro") == 2);
+    shut(made);
+    r.check(4, "and then is read-only: EACCES", open("ro.bin", O_WRONLY) == -EACCES);
+    r.check(4, "and still readable", contents("ro.bin") == Some(b"ro".to_vec()));
+    r.check(
+        4,
+        "a file made with mode 0o644 is writable",
+        {
+            let f = open_mode("rw.bin", O_WRONLY | O_CREAT, 0o644);
+            let ok = f > 2;
+            shut(f);
+            ok && open("rw.bin", O_WRONLY) > 2
+        },
+    );
+    // The existing file's mode is not changed by an open with another mode.
+    r.check(
+        4,
+        "O_CREAT with mode 0o444 on an existing writable file leaves it writable",
+        {
+            let f = open_mode("rw.bin", O_WRONLY | O_CREAT, 0o444);
+            let ok = f > 2;
+            shut(f);
+            ok && open("rw.bin", O_WRONLY) > 2
+        },
+    );
+    let mut path = Vec::new();
+    for unit in "ro.bin".encode_utf16() {
+        path.push(unit);
+    }
+    path.push(0);
+    unsafe { SetFileAttributesW(path.as_ptr(), 0x80) };
+}
+
+fn ok_seek(r: &mut Report) {
+    r.check(5, "make s.bin", make("s.bin", b"0123456789"));
+    let f = open("s.bin", O_RDWR);
+    let seek = |whence: u32, offset: isize| linux::lseek(f as u32, offset as usize, whence);
+    r.check(5, "SEEK_SET 3", seek(0, 3) == 3);
+    r.check(5, "and the read is from there", text_of(f, 2) == b"34");
+    r.check(5, "SEEK_CUR 0 is the position", seek(1, 0) == 5);
+    r.check(5, "SEEK_CUR -2", seek(1, -2) == 3);
+    r.check(5, "SEEK_END 0 is the size", seek(2, 0) == 10);
+    r.check(5, "SEEK_END -1", seek(2, -1) == 9);
+    r.check(5, "SEEK_SET past the end is allowed", seek(0, 100) == 100);
+    r.check(5, "a read there is 0", linux::read(f as u32, &mut [0u8; 4]) == 0);
+    r.check(5, "SEEK_SET -1 is EINVAL", seek(0, -1) == -EINVAL);
+    r.check(5, "SEEK_CUR before the start is EINVAL", seek(0, 2) == 2 && seek(1, -3) == -EINVAL);
+    r.check(5, "a failed seek leaves the position", seek(1, 0) == 2);
+    r.check(5, "an offset of 2^63 is negative: EINVAL", linux::lseek(f as u32, 0x8000_0000_0000_0000, 0) == -EINVAL);
+    r.check(5, "an offset of 2^64 - 1 is -1: EINVAL", linux::lseek(f as u32, usize::MAX, 0) == -EINVAL);
+    r.check(
+        5,
+        "an offset of 2^63 - 1 from the end: not an error we can predict, but no panic",
+        { let _ = seek(2, isize::MAX); true },
+    );
+    r.check(5, "whence 5 is EINVAL", seek(5, 0) == -EINVAL);
+    r.check(5, "whence 3 (SEEK_DATA) at 0", seek(3, 0) == 0);
+    r.check(5, "whence 4 (SEEK_HOLE) at 0 is the size", seek(4, 0) == 10);
+    r.check(5, "SEEK_DATA at the end is ENXIO (6)", seek(3, 10) == -6);
+    r.check(5, "SEEK_DATA with a negative offset is EINVAL", seek(3, -1) == -EINVAL);
+    // A write after a seek past the end makes a gap of zeros.
+    r.check(5, "seek to 12", seek(0, 12) == 12);
+    r.check(5, "write there", put(f, b"Z") == 1);
+    shut(f);
+    r.check(5, "the gap is zeros", contents("s.bin") == Some(b"0123456789\0\0Z".to_vec()));
+    r.check(5, "lseek on a closed descriptor is EBADF", linux::lseek(f as u32, 0, 0) == -EBADF);
+    r.check(5, "lseek on 3 is EBADF", linux::lseek(3, 0, 0) == -EBADF);
+}
+
+fn ok_names(r: &mut Report) {
+    r.check(6, "make a directory", directory("sub"));
+    r.check(6, "a path with /", make("sub/in.txt", b"in"));
+    r.check(6, "the same with \\", contents("sub\\in.txt") == Some(b"in".to_vec()));
+    r.check(6, "and with both", contents("sub/./..\\sub/in.txt") == Some(b"in".to_vec()));
+    // `dirfd`.
+    let dir = open("sub", O_DIRECTORY);
+    r.check(6, "open the directory", dir > 2);
+    let mut name = b"in.txt".to_vec();
+    name.push(0);
+    let inside = linux::openat(dir as u32, &name, 0, 0);
+    r.check(6, "openat of a name below a directory descriptor", inside > 2 && text_of(inside, 8) == b"in");
+    shut(inside);
+    let mut absolute = Vec::new();
+    {
+        let mut buffer = vec![0u16; 1024];
+        let n = unsafe { GetCurrentDirectoryW(1024, buffer.as_mut_ptr()) } as usize;
+        for unit in std::os::windows::wide::from_wide_lossy(&buffer[..n]) {
+            absolute.push(unit);
+        }
+    }
+    absolute.extend_from_slice(b"\\sub\\in.txt");
+    absolute.push(0);
+    let through = linux::openat(dir as u32, &absolute, 0, 0);
+    r.check(6, "an absolute name ignores the descriptor", through > 2);
+    shut(through);
+    let file = open("sub/in.txt", 0);
+    r.check(6, "a descriptor of a file is no directory: ENOTDIR", linux::openat(file as u32, &name, 0, 0) == -ENOTDIR);
+    shut(file);
+    r.check(6, "a closed descriptor is EBADF", { shut(dir); linux::openat(dir as u32, &name, 0, 0) == -EBADF });
+    r.check(
+        6,
+        "descriptor 1 as a directory is ENOTDIR or EBADF",
+        { let a = linux::openat(1, &name, 0, 0); a == -ENOTDIR || a == -EBADF },
+    );
+    // Names that are not names.
+    r.check(6, "an empty name is ENOENT", linux::openat(AT_FDCWD, &[0u8], 0, 0) == -ENOENT);
+    r.check(6, "a name that is not UTF-8 is EINVAL", linux::openat(AT_FDCWD, &[0xFF, 0xFE, b'a', 0], 0, 0) == -EINVAL);
+    r.check(6, "a lone surrogate (CESU) is EINVAL", linux::openat(AT_FDCWD, &[0xED, 0xA0, 0x80, 0], 0, 0) == -EINVAL);
+    r.check(
+        6,
+        "the name ends at its first zero",
+        { let a = linux::openat(AT_FDCWD, b"a.bin\0junk\0", 0, 0); let ok = a > 2; shut(a); ok },
+    );
+    r.check(
+        6,
+        "a name with a character that Windows does not allow is ENOENT or EINVAL",
+        { let a = open("a?b.txt", O_WRONLY | O_CREAT); a == -ENOENT || a == -EINVAL },
+    );
+    r.check(6, "a missing directory is ENOENT", open("nodir/x.txt", O_WRONLY | O_CREAT) == -ENOENT);
+    let below_file = open("a.bin/x.txt", 0);
+    r.note("a name below a file (Linux: ENOTDIR 20)", below_file);
+    r.check(6, "a name below a file fails", below_file < 0);
+    // Non-ASCII names.
+    r.check(
+        6,
+        "a name with characters outside ASCII",
+        make("\u{e4}\u{20ac}\u{1d11e}.txt", b"u") && contents("\u{e4}\u{20ac}\u{1d11e}.txt") == Some(b"u".to_vec()),
+    );
+    // Names that Windows reads differently.
+    r.check(
+        6,
+        "the device NUL opens",
+        { let f = open("NUL", O_WRONLY); let ok = f > 2 && put(f, b"gone") == 4; shut(f); ok },
+    );
+    r.check(
+        6,
+        "and /dev/null is NUL",
+        { let f = open("/dev/null", O_WRONLY); let ok = f > 2 && put(f, b"gone") == 4; shut(f); ok },
+    );
+    r.check(
+        6,
+        "NUL reads 0",
+        { let f = open("nul", 0); let ok = f > 2 && linux::read(f as u32, &mut [0u8; 4]) == 0; shut(f); ok },
+    );
+    let device = open("nul.txt", O_WRONLY | O_CREAT);
+    r.check(6, "nul.txt opens", device > 2);
+    shut(device);
+    let mut nul_txt = Vec::new();
+    for unit in "nul.txt".encode_utf16() {
+        nul_txt.push(unit);
+    }
+    nul_txt.push(0);
+    r.note(
+        "attributes of nul.txt (-1: it is the device, not a file; 32: an ordinary file)",
+        unsafe { GetFileAttributesW(nul_txt.as_ptr()) } as i32 as isize,
+    );
+    r.check(
+        6,
+        "a trailing dot is taken away: the file is made without it",
+        make("dot.txt.", b"dot") && contents("dot.txt") == Some(b"dot".to_vec()),
+    );
+    r.check(6, "a trailing space too", make("space.txt ", b"sp") && contents("space.txt") == Some(b"sp".to_vec()));
+    // A path of more than 260 units: made with the verbatim name, and opened with the plain one.
+    let mut base = Vec::new();
+    {
+        let mut buffer = vec![0u16; 1024];
+        let n = unsafe { GetCurrentDirectoryW(1024, buffer.as_mut_ptr()) } as usize;
+        base = buffer[..n].to_vec();
+    }
+    let mut relative = String::new();
+    let mut level = 0;
+    let mut made_all = true;
+    while level < 5 {
+        let mut part = String::new();
+        for _ in 0..60 {
+            part.push('d');
+        }
+        part.push((b'0' + level as u8) as char);
+        relative.push_str(&part);
+        let mut full: Vec<u16> = vec![0x5C, 0x5C, 0x3F, 0x5C];
+        full.extend_from_slice(&base);
+        full.push(0x5C);
+        for unit in relative.replace('/', "\\").encode_utf16() {
+            full.push(unit);
+        }
+        full.push(0);
+        if unsafe { CreateDirectoryW(full.as_ptr(), 0 as *mut u8) } == 0 {
+            made_all = false;
+        }
+        relative.push('/');
+        level += 1;
+    }
+    r.check(6, "five long directories", made_all);
+    let deep = format!("{}deep.txt", relative);
+    r.note("length of the long name", deep.len() as isize);
+    r.check(6, "a name of over 300 units", deep.len() > 300);
+    r.check(6, "make a file there", make(&deep, b"deep"));
+    r.check(6, "read it", contents(&deep) == Some(b"deep".to_vec()));
+    let last = relative.trim_end_matches('/').rsplit('/').next().unwrap().to_string() + "/";
+    let dotted = format!("{}../{}deep.txt", relative, last);
+    r.check(6, "a long name with ..", contents(&dotted) == Some(b"deep".to_vec()));
+}
+
+fn ok_other(r: &mut Report) {
+    // A pipe: reading its end gives 0 when the writer is gone, and writing when the reader is gone is EPIPE.
+    let mut read_end: usize = 0;
+    let mut write_end: usize = 0;
+    let made = unsafe { CreatePipe(&mut read_end as *mut usize, &mut write_end as *mut usize, 0 as *mut u8, 0) };
+    r.check(7, "a pipe", made != 0);
+    let (reader, writer) = (read_end as isize, write_end as isize);
+    r.check(7, "write to a pipe", put(writer, b"pipe") == 4);
+    r.check(7, "read from a pipe", text_of(reader, 16) == b"pipe");
+    r.check(7, "lseek on a pipe is ESPIPE", linux::lseek(reader as u32, 0, 0) == -ESPIPE);
+    r.check(7, "close the write end", shut(writer) == 0);
+    r.check(7, "a read from a pipe without writer is 0", linux::read(reader as u32, &mut [0u8; 4]) == 0);
+    r.check(7, "close the read end", shut(reader) == 0);
+    let made = unsafe { CreatePipe(&mut read_end as *mut usize, &mut write_end as *mut usize, 0 as *mut u8, 0) };
+    r.check(7, "another pipe", made != 0);
+    shut(read_end as isize);
+    r.check(7, "a write to a pipe without reader is EPIPE", put(write_end as isize, b"x") == -EPIPE);
+    shut(write_end as isize);
+    // The device NUL is a character device: no seeking.
+    let device = open("NUL", 0);
+    r.note("lseek on NUL (Linux /dev/null: 0)", linux::lseek(device as u32, 0, 0));
+    shut(device);
+    // A symbolic link, where the machine allows one.
+    let mut target = Vec::new();
+    for unit in "a.bin".encode_utf16() {
+        target.push(unit);
+    }
+    target.push(0);
+    let mut link = Vec::new();
+    for unit in "link.bin".encode_utf16() {
+        link.push(unit);
+    }
+    link.push(0);
+    let made = unsafe { CreateSymbolicLinkW(link.as_ptr(), target.as_ptr(), 2) };
+    if made != 0 {
+        r.check(7, "O_NOFOLLOW on a symbolic link is ELOOP", open("link.bin", O_NOFOLLOW) == -ELOOP);
+        r.check(7, "without it the link is followed", contents("link.bin") == Some(b"0123456789".to_vec()));
+        r.check(7, "O_NOFOLLOW on a file", { let f = open("a.bin", O_NOFOLLOW); let ok = f > 2; shut(f); ok });
+        r.check(
+            7,
+            "O_NOFOLLOW with O_TRUNC is EOPNOTSUPP",
+            open("link.bin", O_NOFOLLOW | O_WRONLY | O_TRUNC) == -EOPNOTSUPP,
+        );
+    } else {
+        r.note("symbolic links are not allowed here", 0);
+    }
+    // A reparse point that is no link: the harness makes `wof.bin` with `compact /c /exe:lzx`, which turns it into one.
+    let mut wof = Vec::new();
+    for unit in "wof.bin".encode_utf16() {
+        wof.push(unit);
+    }
+    wof.push(0);
+    let attributes = unsafe { GetFileAttributesW(wof.as_ptr()) };
+    if attributes != 0xFFFF_FFFF && attributes & 0x400 != 0 {
+        let f = open("wof.bin", O_NOFOLLOW);
+        r.check(7, "O_NOFOLLOW on a compressed file (a reparse point, no link) opens it", f > 2);
+        r.check(7, "and reads its data", text_of(f, 8) == vec![0u8; 8]);
+        shut(f);
+    } else {
+        r.note("wof.bin is not a reparse point here", 0);
+    }
+}
+
+fn wide_of(text: &str) -> Vec<u16> {
+    let mut units = Vec::new();
+    for unit in text.encode_utf16() {
+        units.push(unit);
+    }
+    units.push(0);
+    units
+}
+
+/// The working directory as text.
+fn working_directory() -> String {
+    let mut buffer = vec![0u16; 1024];
+    let n = unsafe { GetCurrentDirectoryW(1024, buffer.as_mut_ptr()) } as usize;
+    String::from_utf8(std::os::windows::wide::from_wide_lossy(&buffer[..n])).unwrap()
+}
+
+fn ok_review(r: &mut Report) {
+    // A short name in a deep working directory. The directory is about 225 units long (a working directory may have 247
+    // at most), so the absolute name of a file in it is over 260 units whatever the name, and the name itself is 44
+    // plus ".txt".
+    let start = working_directory();
+    let mut deep = start.clone();
+    let mut made_all = true;
+    let mut level = 0;
+    while deep.len() < 225 {
+        deep.push('\\');
+        let mut room = 225 - deep.len();
+        if room > 50 {
+            room = 50;
+        }
+        for _ in 0..room {
+            deep.push('r');
+        }
+        let verbatim = format!("\\\\?\\{}", deep);
+        if unsafe { CreateDirectoryW(wide_of(&verbatim).as_ptr(), 0 as *mut u8) } == 0 {
+            made_all = false;
+        }
+        level += 1;
+    }
+    r.check(8, "the deep directories", made_all);
+    let mut short = String::new();
+    for _ in 0..44 {
+        short.push('s');
+    }
+    short.push_str(".txt");
+    let moved = unsafe { SetCurrentDirectoryW(wide_of(&deep).as_ptr()) } != 0;
+    r.check(8, "chdir into the deep directory", moved);
+    if moved {
+        r.check(8, "a name of 48 units is made in a working directory of 225", make(&short, b"deep"));
+        r.check(8, "and read back", contents(&short) == Some(b"deep".to_vec()));
+        r.check(8, "and found by ./name", contents(&format!(".\\{}", short)) == Some(b"deep".to_vec()));
+        let plain = format!("{}\\{}", deep, short);
+        r.check(
+            8,
+            "the same file by its plain absolute name (over 260 units)",
+            contents(&plain) == Some(b"deep".to_vec()),
+        );
+        let prefixed = format!("\\\\?\\{}", plain);
+        r.check(
+            8,
+            "and by its absolute name with the prefix, which stays as it is",
+            contents(&prefixed) == Some(b"deep".to_vec()),
+        );
+        r.check(8, "a missing short name is ENOENT", open("none.txt", 0) == -ENOENT);
+        r.check(8, "and a short directory is made there", directory("sub2") && contents("sub2\\x") == None);
+        unsafe { SetCurrentDirectoryW(wide_of(&start).as_ptr()) };
+        r.check(8, "back in the working directory", working_directory() == start);
+    }
+
+    ok_tree(r);
+
+    // `/dev/null` is absolute: a directory descriptor does not change it.
+    let dir = open("sub", O_DIRECTORY);
+    let mut null = b"/dev/null".to_vec();
+    null.push(0);
+    let device = linux::openat(dir as u32, &null, O_WRONLY, 0);
+    r.check(8, "/dev/null below a directory descriptor is the device", device > 2 && put(device, b"gone") == 4);
+    shut(device);
+    shut(dir);
+
+    // A transfer of no bytes: the direction counts, a closed descriptor is EBADF, a pipe does not wait.
+    let closed = open("a.bin", 0);
+    shut(closed);
+    r.check(8, "read of 0 bytes on a closed descriptor is EBADF", linux::read(closed as u32, &mut [0u8; 0]) == -EBADF);
+    r.check(8, "write of 0 bytes on a closed descriptor is EBADF", put(closed, b"") == -EBADF);
+    let only_reading = open("a.bin", 0);
+    let only_writing = open("a.bin", O_WRONLY);
+    r.check(8, "write of 0 bytes on a descriptor that reads only is EBADF", put(only_reading, b"") == -EBADF);
+    r.check(
+        8,
+        "read of 0 bytes on a descriptor that writes only is EBADF",
+        linux::read(only_writing as u32, &mut [0u8; 0]) == -EBADF,
+    );
+    r.check(8, "read of 0 bytes on a descriptor that reads is 0", linux::read(only_reading as u32, &mut [0u8; 0]) == 0);
+    r.check(8, "write of 0 bytes on a descriptor that writes is 0", put(only_writing, b"") == 0);
+    shut(only_reading);
+    shut(only_writing);
+    let mut read_end: usize = 0;
+    let mut write_end: usize = 0;
+    let made = unsafe { CreatePipe(&mut read_end as *mut usize, &mut write_end as *mut usize, 0 as *mut u8, 0) };
+    r.check(8, "a pipe", made != 0);
+    r.check(8, "write of 0 bytes to a pipe is 0 and sends nothing", put(write_end as isize, b"") == 0);
+    r.check(8, "read of 0 bytes from a pipe is 0 and does not wait", linux::read(read_end as u32, &mut [0u8; 0]) == 0);
+    r.check(
+        8,
+        "the reader sees no data (one byte sent, one read)",
+        put(write_end as isize, b"z") == 1 && text_of(read_end as isize, 4) == b"z",
+    );
+    shut(read_end as isize);
+    shut(write_end as isize);
+
+    // The device NUL: a seek is 0; it is no directory and no link.
+    let device = open("NUL", 0);
+    r.check(
+        8,
+        "lseek on NUL is 0, as /dev/null",
+        linux::lseek(device as u32, 0, 0) == 0 && linux::lseek(device as u32, 5, 1) == 0,
+    );
+    r.check(
+        8,
+        "lseek on NUL with a whence that does not exist is EINVAL",
+        linux::lseek(device as u32, 0, 9) == -EINVAL,
+    );
+    shut(device);
+    r.check(8, "O_DIRECTORY on NUL is ENOTDIR", open("NUL", O_DIRECTORY) == -ENOTDIR);
+    r.check(
+        8,
+        "O_NOFOLLOW on NUL opens it",
+        { let f = open("NUL", O_NOFOLLOW | O_WRONLY); let ok = f > 2; shut(f); ok },
+    );
+
+    // Links to directories: Linux checks `O_DIRECTORY` before `O_NOFOLLOW`.
+    if unsafe { CreateSymbolicLinkW(wide_of("dirlink").as_ptr(), wide_of("sub").as_ptr(), 3) } != 0 {
+        r.check(8, "O_NOFOLLOW on a link to a directory is ELOOP", open("dirlink", O_NOFOLLOW) == -ELOOP);
+        r.check(8, "O_DIRECTORY | O_NOFOLLOW on it is ENOTDIR", open("dirlink", O_DIRECTORY | O_NOFOLLOW) == -ENOTDIR);
+        r.check(
+            8,
+            "O_DIRECTORY alone follows it",
+            { let f = open("dirlink", O_DIRECTORY); let ok = f > 2; shut(f); ok },
+        );
+    } else {
+        r.note("symbolic links to directories are not allowed here", 0);
+    }
+    // A junction, made by the harness (`mklink /J jlink jtarget`): a name surrogate like a link.
+    let junction = unsafe { GetFileAttributesW(wide_of("jlink").as_ptr()) };
+    if junction != 0xFFFF_FFFF && junction & 0x400 != 0 {
+        r.check(8, "O_NOFOLLOW on a junction is ELOOP", open("jlink", O_NOFOLLOW) == -ELOOP);
+        r.check(
+            8,
+            "O_DIRECTORY | O_NOFOLLOW on a junction is ENOTDIR",
+            open("jlink", O_DIRECTORY | O_NOFOLLOW) == -ENOTDIR,
+        );
+        r.check(
+            8,
+            "a junction is followed without it",
+            { let f = open("jlink", O_DIRECTORY); let ok = f > 2; shut(f); ok },
+        );
+    } else {
+        r.note("no junction jlink here", 0);
+    }
+}
+
+/// A file made through its exact name (`\\?\` form), whatever Windows would cut from it.
+fn make_exact(folder: &str, name: &str, text: &[u8]) -> bool {
+    let full = format!("\\\\?\\{}\\{}\\{}", working_directory(), folder, name);
+    let mut bytes = full.as_bytes().to_vec();
+    bytes.push(0);
+    let file = linux::openat(AT_FDCWD, &bytes, O_WRONLY | O_CREAT | O_TRUNC, 0o644);
+    if file < 0 {
+        return false;
+    }
+    let wrote = put(file, text);
+    shut(file);
+    wrote == text.len() as isize
+}
+
+/// What a name is below a directory descriptor.
+fn read_in(dir: isize, name: &str) -> Option<Vec<u8>> {
+    let mut bytes = name.as_bytes().to_vec();
+    bytes.push(0);
+    let file = linux::openat(dir as u32, &bytes, 0, 0);
+    if file < 0 {
+        return None;
+    }
+    let text = text_of(file, 64);
+    shut(file);
+    Some(text)
+}
+
+/// Names that Windows would change (`foo.` is `foo`, `bar ` is `bar`, `nul` is a device) are the files that they say
+/// when they are given through a directory descriptor, and the file that was opened has to be where the descriptor
+/// puts it.
+fn ok_tree(r: &mut Report) {
+    r.check(9, "make tree", directory("tree") && directory("tree2"));
+    r.check(9, "foo", make_exact("tree", "foo", b"plain"));
+    r.check(9, "foo.", make_exact("tree", "foo.", b"dot"));
+    r.check(9, "bar with a space at the end", make_exact("tree", "bar ", b"space"));
+    r.check(9, "nul", make_exact("tree", "nul", b"nul-file"));
+    r.check(9, "foo in tree2", make_exact("tree2", "foo", b"other"));
+    let dir = open("tree", O_DIRECTORY);
+    r.check(9, "open tree", dir > 2);
+    r.check(9, "foo is foo", read_in(dir, "foo") == Some(b"plain".to_vec()));
+    r.check(9, "foo. is foo., not foo", read_in(dir, "foo.") == Some(b"dot".to_vec()));
+    r.check(9, "bar with a space is that file", read_in(dir, "bar ") == Some(b"space".to_vec()));
+    r.check(9, "and bar without it is not there", read_in(dir, "bar") == None);
+    r.check(9, "nul is the file that is called so, not the device", read_in(dir, "nul") == Some(b"nul-file".to_vec()));
+    r.check(9, "a name below it with a slash", read_in(dir, "./foo") == Some(b"plain".to_vec()));
+    r.check(9, "and with ..", read_in(dir, "../tree2/foo") == Some(b"other".to_vec()));
+    let mut dot = b".".to_vec();
+    dot.push(0);
+    let itself = linux::openat(dir as u32, &dot, O_DIRECTORY, 0);
+    r.check(9, "the name . is the directory itself", itself > 2);
+    shut(itself);
+    // The write side goes the same way: a file made through the descriptor has the exact name.
+    let mut name = b"made.".to_vec();
+    name.push(0);
+    let made = linux::openat(dir as u32, &name, O_WRONLY | O_CREAT | O_TRUNC, 0o644);
+    r.check(9, "a file made with a name that ends in a dot", made > 2 && put(made, b"m") == 1);
+    shut(made);
+    r.check(9, "the exact name was made", read_in(dir, "made.") == Some(b"m".to_vec()) && read_in(dir, "made") == None);
+
+    // The check that the file is below the directory that the descriptor stands for: the base of `foo` is `tree`.
+    let base = Some(handle_of(dir as u32));
+    let target = match resolve(base, b"foo") {
+        Ok(target) => target,
+        Err(_) => {
+            r.check(9, "resolve of foo", false);
+            shut(dir);
+            return;
+        }
+    };
+    let same = open("tree/foo", 0);
+    let h = handle_of(same as u32);
+    r.check(
+        9,
+        "confirm accepts the file of tree",
+        match confirm(&target, h) { Ok(back) => back == h, Err(_) => false },
+    );
+    shut(same);
+    // The same name opened through another directory (what a replaced directory would give): refused, and closed.
+    let other = open("tree2/foo", 0);
+    let h = handle_of(other as u32);
+    r.check(
+        9,
+        "confirm refuses the file of tree2 with ENOENT",
+        match confirm(&target, h) { Ok(_) => false, Err(errno) => errno == 2 },
+    );
+    r.check(9, "and has closed the handle", shut(other) == -EBADF);
+    shut(dir);
+}

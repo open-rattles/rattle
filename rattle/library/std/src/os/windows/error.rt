@@ -10,12 +10,15 @@
 //! A code that is not here is `EIO` (5). The numbers of the `E` constants are Linux's (`asm-generic/errno-base.h`
 //! and `errno.h`), and `check.py` in `windows-sdk/` compares them with a Linux host's. It also compares each code of the
 //! table with the number of the name that the comment above its arm gives, in the Windows SDK's `winerror.h`.
-//! Winsock's codes (10000 and up) are not here yet: the part of the layer that needs them adds them.
+//! Winsock's codes (10000 and up, `WSAE...`, from `WSAGetLastError`) are in the same table, since they do not clash
+//! with Win32's (below 10000). Each has the page of Microsoft's list of them:
+//! `win32/winsock/windows-sockets-error-codes-2`.
 
 use crate::os::windows::kernel32::GetLastError;
 
 pub const EPERM: u16 = 1;
 pub const ENOENT: u16 = 2;
+pub const EINTR: u16 = 4;
 pub const EIO: u16 = 5;
 pub const ENOEXEC: u16 = 8;
 pub const EBADF: u16 = 9;
@@ -41,14 +44,36 @@ pub const ENAMETOOLONG: u16 = 36;
 pub const ENOSYS: u16 = 38;
 pub const ENOTEMPTY: u16 = 39;
 pub const ELOOP: u16 = 40;
+pub const ENOTSOCK: u16 = 88;
+pub const EDESTADDRREQ: u16 = 89;
+pub const EMSGSIZE: u16 = 90;
+pub const EPROTOTYPE: u16 = 91;
+pub const ENOPROTOOPT: u16 = 92;
+pub const EPROTONOSUPPORT: u16 = 93;
+pub const ESOCKTNOSUPPORT: u16 = 94;
 pub const EOPNOTSUPP: u16 = 95;
+pub const EPFNOSUPPORT: u16 = 96;
+pub const EAFNOSUPPORT: u16 = 97;
+pub const EADDRINUSE: u16 = 98;
+pub const EADDRNOTAVAIL: u16 = 99;
+pub const ENETDOWN: u16 = 100;
 pub const ENETUNREACH: u16 = 101;
+pub const ENETRESET: u16 = 102;
+pub const ECONNABORTED: u16 = 103;
+pub const ECONNRESET: u16 = 104;
+pub const ENOBUFS: u16 = 105;
+pub const EISCONN: u16 = 106;
+pub const ENOTCONN: u16 = 107;
 pub const ETIMEDOUT: u16 = 110;
+pub const ECONNREFUSED: u16 = 111;
+pub const EHOSTDOWN: u16 = 112;
 pub const EHOSTUNREACH: u16 = 113;
+pub const EALREADY: u16 = 114;
 pub const EINPROGRESS: u16 = 115;
 pub const ECANCELED: u16 = 125;
 
-/// The Linux errno for a Win32 error code. Above each arm, the names in `winerror.h` of its codes, in order:
+/// The Linux errno for a Win32 or Winsock error code. Above each arm, the names in `winerror.h` and `winsock2.h` of its
+/// codes, in order:
 /// `check.py` compares them. `ERROR_SUCCESS` (0), `ERROR_NO_MORE_FILES` (18), `ERROR_HANDLE_EOF` (38) and
 /// `ERROR_MORE_DATA` (234) are not errors: the caller handles them before it asks (an end of a listing or file is a
 /// count of 0). Asked anyway, they give `EIO`.
@@ -124,6 +149,74 @@ pub fn errno_of(code: u32) -> u16 {
         1232 => EHOSTUNREACH,
         // ERROR_PRIVILEGE_NOT_HELD
         1314 => EPERM,
+        // WSAEINTR
+        10004 => EINTR,
+        // WSAEBADF
+        10009 => EBADF,
+        // WSAEACCES
+        10013 => EACCES,
+        // WSAEFAULT
+        10014 => EFAULT,
+        // WSAEINVAL
+        10022 => EINVAL,
+        // WSAEMFILE
+        10024 => EMFILE,
+        // WSAEWOULDBLOCK
+        10035 => EAGAIN,
+        // WSAEINPROGRESS
+        10036 => EINPROGRESS,
+        // WSAEALREADY
+        10037 => EALREADY,
+        // WSAENOTSOCK
+        10038 => ENOTSOCK,
+        // WSAEDESTADDRREQ
+        10039 => EDESTADDRREQ,
+        // WSAEMSGSIZE
+        10040 => EMSGSIZE,
+        // WSAEPROTOTYPE
+        10041 => EPROTOTYPE,
+        // WSAENOPROTOOPT
+        10042 => ENOPROTOOPT,
+        // WSAEPROTONOSUPPORT
+        10043 => EPROTONOSUPPORT,
+        // WSAESOCKTNOSUPPORT
+        10044 => ESOCKTNOSUPPORT,
+        // WSAEOPNOTSUPP
+        10045 => EOPNOTSUPP,
+        // WSAEPFNOSUPPORT
+        10046 => EPFNOSUPPORT,
+        // WSAEAFNOSUPPORT
+        10047 => EAFNOSUPPORT,
+        // WSAEADDRINUSE
+        10048 => EADDRINUSE,
+        // WSAEADDRNOTAVAIL
+        10049 => EADDRNOTAVAIL,
+        // WSAENETDOWN
+        10050 => ENETDOWN,
+        // WSAENETUNREACH
+        10051 => ENETUNREACH,
+        // WSAENETRESET
+        10052 => ENETRESET,
+        // WSAECONNABORTED
+        10053 => ECONNABORTED,
+        // WSAECONNRESET
+        10054 => ECONNRESET,
+        // WSAENOBUFS
+        10055 => ENOBUFS,
+        // WSAEISCONN
+        10056 => EISCONN,
+        // WSAENOTCONN
+        10057 => ENOTCONN,
+        // WSAESHUTDOWN
+        10058 => EPIPE,
+        // WSAETIMEDOUT
+        10060 => ETIMEDOUT,
+        // WSAECONNREFUSED
+        10061 => ECONNREFUSED,
+        // WSAEHOSTDOWN
+        10064 => EHOSTDOWN,
+        // WSAEHOSTUNREACH
+        10065 => EHOSTUNREACH,
         _ => EIO,
     }
 }

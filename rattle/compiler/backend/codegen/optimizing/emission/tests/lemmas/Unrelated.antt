@@ -91,16 +91,17 @@ loop_needs_code _ laid = never_enters laid laid.entry tt
 
 -- ## Places and registers
 
-pub places_follow_names : (constants : List ℕ) (code : Code)
-    → ¬ IsAssembled pair_names (places_for [ gpr 6, gpr 7 ] [ gpr 0 ]) first_word constants code
-places_follow_names _ _ it =
+pub places_follow_names : (red_zone : ℕ) (constants : List ℕ) (code : Code)
+    → ¬ IsAssembled red_zone pair_names (places_for [ gpr 6, gpr 7 ] [ gpr 0 ]) first_word
+        constants code
+places_follow_names _ _ _ it =
     let swapped : [ gpr 6, gpr 7 ] ≡ [ gpr 7, gpr 6 ] = it.rewritten.receives.parameters in
     grind_qf only swapped
 
-pub limit_is_reserved : (size : ℕ) (lines : List Line)
-    → ¬ Rewritten pair_names pair_places first_word [ Item.Inst (move 15 7) ] size lines
+pub limit_is_reserved : (red_zone size : ℕ) (lines : List Line)
+    → ¬ Rewritten red_zone pair_names pair_places first_word [ Item.Inst (move 15 7) ] size lines
 unfolding meaning
-limit_is_reserved _ _ it = it.spares_reserved.0.0.1 refl
+limit_is_reserved _ _ _ it = it.spares_reserved.0.0.1 refl
 
 -- Emission moves the stack pointer under code that names it, so a load may not be aimed by it.
 pub aim_spares_rsp : (line : LowInst) (distance : ℤ) → ¬ Aims line (Mem.Base rsp_reg distance)
@@ -114,11 +115,11 @@ store_is_not_aimed w _ is_store (step, is_step, _, has_row) =
       ap row (some-injective _ _ (sym is_store ∙ is_step)) ∙ has_row in
     cc only never
 
-pub other_code_clobbers : (items : List Item) (size : ℕ) (lines : List Line)
-    → ¬ Rewritten relay_names
+pub other_code_clobbers : (red_zone : ℕ) (items : List Item) (size : ℕ) (lines : List Line)
+    → ¬ Rewritten red_zone relay_names
         (λ callee. record (relay_places callee) { in_line = true })
         relay items size lines
-other_code_clobbers _ _ _ it = cc only it.matches.0.1.0.1
+other_code_clobbers _ _ _ _ it = cc only it.matches.0.1.0.1
 
 -- ## The stack check
 
@@ -134,8 +135,9 @@ abort_if_less = branch_to Cond.L (symbol (Symbol.Runtime Runtime.Overflow))
 abbrev HasCheck : List Line → Type 0
 HasCheck lines = (k : ℕ) × (get_elem? lines k ≡ some abort_if_less)
 
-mod _ {items : List Item} {size : ℕ} {lines : List Line} (laid : Laid relay_places relay items size)
-    (it : Rewritten relay_names relay_places relay items size lines) where
+mod _ {red_zone : ℕ} {items : List Item} {size : ℕ} {lines : List Line}
+    (laid : Laid relay_places relay items size)
+    (it : Rewritten red_zone relay_names relay_places relay items size lines) where
   abbrev Relays : ℕ → List LowInst → LowEnd → Type 0
   Relays = At relay_places relay items laid.layout laid.home
 
@@ -259,10 +261,10 @@ mod _ {items : List Item} {size : ℕ} {lines : List Line} (laid : Laid relay_pl
     ]
 
 pub caller_checks_stack :
-    (constants : List ℕ) (code : Code)
-    (it : IsAssembled relay_names relay_places relay constants code)
+    (red_zone : ℕ) (constants : List ℕ) (code : Code)
+    (it : IsAssembled red_zone relay_names relay_places relay constants code)
     → HasCheck it.lines
-caller_checks_stack _ _ it = by_cases _ refl
+caller_checks_stack _ _ _ it = by_cases _ refl
   where
     by_cases : (is_checked : Bool) → it.rewritten.is_checked ≡ is_checked → HasCheck it.lines
     by_cases true checked = checks_at_entry it.laid it.rewritten checked _ refl

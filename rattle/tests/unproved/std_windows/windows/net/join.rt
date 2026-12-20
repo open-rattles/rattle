@@ -1,0 +1,84 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What `close`, `read`, `write` and `lseek` of `os/windows/files/io.rt` do with a socket (the first three call
+//! `net::close_socket`, `net::read_socket` and `net::write_socket`), asked as `std::os::linux` asks them. Run on
+//! Windows only. It prints one line for each check that fails, or `join ok`, and exits with the number of the first
+//! check that failed, 0 if none.
+
+use std::os::linux;
+
+const SOCK_STREAM_CLOEXEC: u32 = 0x8_0001;
+const EBADF: isize = 9;
+
+#[derive(Drop)]
+struct Report {
+    text: Vec<u8>,
+    first: u8,
+}
+
+impl Report {
+    fn check(&mut self, number: u8, what: &str, ok: bool) {
+        if !ok {
+            self.text.extend_from_slice(b"FAIL ");
+            self.text.extend_from_slice(what.as_bytes());
+            self.text.push(b'\n');
+            if self.first == 0 {
+                self.first = number;
+            }
+        }
+    }
+}
+
+/// One `pollfd` of Linux: the descriptor, the events and no answer yet, little-endian.
+fn entry(descriptor: u32, events: u8) -> [u8; 8] {
+    let [a, b, c, d] = descriptor.to_le_bytes();
+    [a, b, c, d, events, 0, 0, 0]
+}
+
+fn main() -> u8 {
+    let mut report = Report { text: Vec::new(), first: 0 };
+    let r = &mut report;
+    let v4 = [2u8, 0, 0, 0, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+    let listener = linux::socket(2, SOCK_STREAM_CLOEXEC, 0) as u32;
+    linux::bind(listener, Some(&v4), 16);
+    linux::listen(listener, 5);
+    let mut name = [0u8; 128];
+    linux::getsockname(listener, &mut name, &mut [128, 0, 0, 0]);
+    let mut to = v4;
+    to[2] = name[2];
+    to[3] = name[3];
+    let client = linux::socket(2, SOCK_STREAM_CLOEXEC, 0) as u32;
+    linux::connect(client, Some(&to), 16);
+    let accepted = linux::accept4(listener, &mut [0u8; 128], &mut [128, 0, 0, 0], 0x8_0000) as u32;
+
+    r.check(1, "write of a socket", linux::write(client, b"abc") == 3);
+    let mut buffer = [0u8; 8];
+    r.check(1, "read of a socket", linux::read(accepted, &mut buffer) == 3 && &buffer[..3] == b"abc");
+    r.check(1, "write of zero bytes", linux::write(client, b"") == 0);
+    r.check(1, "read of zero bytes", linux::read(accepted, &mut []) == 0);
+    r.check(2, "close of a socket", unsafe { linux::close(client) } == 0);
+    r.check(2, "the other side reads the end", linux::read(accepted, &mut buffer) == 0);
+    r.check(2, "close of the same one again is EBADF", unsafe { linux::close(client) } == -EBADF);
+    r.check(2, "write of a closed socket is EBADF", linux::write(client, b"x") == -EBADF);
+    r.check(2, "close of a number that is no descriptor is EBADF", unsafe { linux::close(1234) } == -EBADF);
+    r.check(2, "lseek of a socket is ESPIPE (29)", linux::lseek(accepted, 0, 0) == -29);
+    r.check(2, "close of the others", unsafe { linux::close(accepted) } == 0 && unsafe { linux::close(listener) } == 0);
+    // poll with a descriptor that was a socket and is closed: POLLNVAL (0x20), beside a valid socket and alone, at once
+    let open = linux::socket(2, 0x8_0002, 0) as u32;
+    let mut entries = [0u8; 16];
+    entries[..8].copy_from_slice(&entry(open, 4));
+    entries[8..].copy_from_slice(&entry(client, 1));
+    let start = std::time::Instant::now();
+    r.check(3, "a valid and a closed socket: 2", linux::poll(&mut entries, 2, 5_000) == 2);
+    r.check(3, "the valid one is writable", entries[6] == 4 && entries[7] == 0);
+    r.check(3, "the closed one is POLLNVAL", entries[14] == 0x20 && entries[15] == 0);
+    let mut alone = entry(client, 1);
+    r.check(3, "a closed socket alone: 1", linux::poll(&mut alone, 1, 5_000) == 1 && alone[6] == 0x20);
+    r.check(3, "and it does not wait", start.elapsed().as_millis() < 1_000);
+    if report.first == 0 {
+        report.text.extend_from_slice(b"join ok\n");
+    }
+    std::io::Write::write_all(&mut std::io::stdout(), report.text.as_slice()).unwrap();
+    report.first
+}

@@ -1,0 +1,7 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+fn main() -> u8 {
+    println!("Hello from Rattle on Windows");
+    0
+}

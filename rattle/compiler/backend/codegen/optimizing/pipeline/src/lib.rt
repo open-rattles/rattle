@@ -69,11 +69,13 @@ where
         Err(pass) => return Err(Declined::Pass(pass)),
     };
     tables.emitter.layout.take_counts(&counts);
+    let red_zone = if options.red_zone < 128 { options.red_zone } else { 128 };
     let emitted = o3_emit::emit(
         graph,
         tables.passes.back.allocated,
         tables.passes.signatures,
         &pool,
+        red_zone,
         tables.emitter,
     );
 

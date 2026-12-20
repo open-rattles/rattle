@@ -1,7 +1,7 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::fixture::{accepted, core, resolve};
+use crate::fixture::{accepted, core, core_listing, resolve};
 use limits::Limit;
 use resolve::{BuildTarget, Error, ImplError, Interface};
 
@@ -395,6 +395,52 @@ fn editions_and_targets() {
             Some(Error::DependencyLacksTarget(BuildTarget::X64Linux))
         );
     }
+}
+
+fn names_of(targets: &[BuildTarget]) -> Vec<&'static str> {
+    targets.iter().map(|it| it.name()).collect()
+}
+
+#[test]
+fn windows_is_a_target_to_list() {
+    let both = "#![targets(\"x86_64-windows\", \"x86_64-linux\", \"x86_64-windows\")]";
+    let windows = "#![targets(\"x86_64-windows\")]";
+    let linux = "#![targets(\"x86_64-linux\")]";
+    let first_error = |text: &str, below: &Interface| {
+        resolve("app", text, &[below.clone()]).1.first().map(|it| it.error)
+    };
+
+    // The core of the fixture lists the default, which is Linux. So Windows needs a core that lists it.
+    let lacks_windows = Some(Error::DependencyLacksTarget(BuildTarget::X64Windows));
+    assert_eq!(first_error(both, &core()), lacks_windows);
+    assert_eq!(first_error(windows, &core()), lacks_windows);
+
+    // Each is listed once, in a fixed order, whichever way it was written.
+    let below = core_listing("\"x86_64-linux\", \"x86_64-windows\"");
+    let (definitions, errors) = resolve("app", both, &[below.clone()]);
+    assert!(errors.is_empty());
+    assert_eq!(
+        names_of(definitions.targets()),
+        vec!["x86_64-linux", "x86_64-windows"]
+    );
+
+    // A crate may list fewer than its dependencies do, and not more.
+    assert!(first_error(linux, &below).is_none());
+    assert!(first_error(windows, &below).is_none());
+    let only_windows = core_listing("\"x86_64-windows\"");
+    assert!(first_error(windows, &only_windows).is_none());
+    assert_eq!(
+        first_error(both, &only_windows),
+        Some(Error::DependencyLacksTarget(BuildTarget::X64Linux))
+    );
+
+    // The interface file keeps the list, and a different list is a different file.
+    let again = Interface::from_bytes(below.to_bytes());
+    assert!(again.is_ok_and(|it| {
+        it.is_same(&below)
+            && names_of(it.targets()) == vec!["x86_64-linux", "x86_64-windows"]
+    }));
+    assert_ne!(core_listing("\"x86_64-linux\"").to_bytes(), below.to_bytes());
 }
 
 fn assert_invalid_intrinsic(text: &str) {

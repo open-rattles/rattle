@@ -88,7 +88,7 @@ fn add_name(name: &[u8], out: &mut Calls)
 
 /// For a build with no theorem, which has no MIR to read.
 #[never_panics]
-pub(crate) fn in_objects(objects: &[Object], pool: &Pool) -> Calls {
+pub fn in_objects(objects: &[Object], pool: &Pool) -> Calls {
     let mut calls = Calls::none();
     'objects: for ids in pool.map(objects, |object| in_object(object, pool)) {
         'ids: for id in ids {

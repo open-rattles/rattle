@@ -33,7 +33,7 @@ emit-returns-clause-assembled known =
                   ((rw known.if-not-is_ok.is at known.is_ok.ensures.value) refl)).1;
           rewritten =
               is_rewritten known.args.graph.now known.args.signatures.now known.args.function.now
-                items _ known.choose-plan.result known.choose-bases.result
+                known.args.red_zone items _ known.choose-plan.result known.choose-bases.result
                 known.rewrite-lines.result (refl, refl)
                 ((rw known.if-not-receives.is at known.receives.ensures).receives refl)
                 ((rw known.if-not-calls_match.is at known.calls_match.ensures.value) refl)

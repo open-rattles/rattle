@@ -16,7 +16,11 @@ pub const CREATE_WAITABLE_TIMER_HIGH_RESOLUTION: u32 = 2;
 pub const TIMER_ALL_ACCESS: u32 = 0x1F0003;
 
 // ---- files
+pub const FILE_WRITE_DATA: u32 = 2;
 pub const FILE_READ_ATTRIBUTES: u32 = 0x80;
+pub const GENERIC_READ: u32 = 0x80000000;
+pub const GENERIC_WRITE: u32 = 0x40000000;
+pub const FILE_GENERIC_WRITE: u32 = 0x120116;
 pub const DELETE: u32 = 0x10000;
 pub const FILE_SHARE_READ: u32 = 1;
 pub const FILE_SHARE_WRITE: u32 = 2;
@@ -33,6 +37,7 @@ pub const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 pub const INVALID_FILE_ATTRIBUTES: u32 = 0xFFFFFFFF;
 pub const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x2000000;
 pub const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x200000;
+pub const FILE_FLAG_WRITE_THROUGH: u32 = 0x80000000;
 pub const FILE_BEGIN: u32 = 0;
 pub const FILE_CURRENT: u32 = 1;
 pub const FILE_END: u32 = 2;
@@ -47,6 +52,7 @@ pub const FILE_TYPE_DISK: u32 = 1;
 pub const FILE_TYPE_CHAR: u32 = 2;
 pub const FILE_TYPE_PIPE: u32 = 3;
 pub const FileBasicInfo: u32 = 0;
+pub const FileAttributeTagInfo: u32 = 9;
 pub const FileDispositionInfo: u32 = 4;
 pub const FileIdBothDirectoryInfo: u32 = 0xA;
 pub const FileDispositionInfoEx: u32 = 0x15;
@@ -58,6 +64,7 @@ pub const MAXIMUM_REPARSE_DATA_BUFFER_SIZE: usize = 0x4000;
 
 // ---- Win32 error codes
 pub const ERROR_SUCCESS: u32 = 0;
+pub const ERROR_INVALID_FUNCTION: u32 = 1;
 pub const ERROR_ACCESS_DENIED: u32 = 5;
 pub const ERROR_NO_MORE_FILES: u32 = 0x12;
 pub const ERROR_HANDLE_EOF: u32 = 0x26;
@@ -69,6 +76,8 @@ pub const ERROR_MORE_DATA: u32 = 0xEA;
 // differ from Linux's: `AF_INET6` is 23 (Linux 10), `SOL_SOCKET` is 0xFFFF (Linux 1), and an option's number is
 // its own (`SO_RCVBUF` is 0x1002, Linux 8). An option or level is an `int`, as the pages give it to `setsockopt`.
 pub const WINSOCK_VERSION: u16 = 0x202;
+/// win32/api/handleapi/nf-handleapi-sethandleinformation: a child process inherits the handle.
+pub const HANDLE_FLAG_INHERIT: u32 = 1;
 pub const INVALID_SOCKET: usize = 0xFFFFFFFFFFFFFFFF;
 pub const SOCKET_ERROR: i32 = -1;
 pub const SOMAXCONN: i32 = 0x7FFFFFFF;

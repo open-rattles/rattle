@@ -20,17 +20,17 @@ ghost { from Rattle.link.specs.Stubs use as_linked };
 ghost { from RattleLemmas.Results use IfOk, IsOk };
 
 mod align;
-mod contents;
-mod elf;
-mod layout;
+pub mod contents;
+pub mod elf;
+pub mod layout;
 mod locals;
-mod parts;
-mod reach;
+pub mod parts;
+pub mod reach;
 mod recent;
 mod references;
 mod relink;
-mod section;
-mod stubs;
+pub mod section;
+pub mod stubs;
 
 use base::Name;
 use layout::Layout;

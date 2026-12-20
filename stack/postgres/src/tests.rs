@@ -1165,23 +1165,26 @@ fn a_server_that_trickles_bytes_cannot_hold_the_caller_past_the_deadline() {
 #[test]
 fn a_server_that_reads_slowly_cannot_hold_a_write_past_the_deadline() {
     // A parameter far bigger than the socket buffers, and a server that
-    // takes 64 KiB every 50 ms and gives up after 3 s. Each `write` call
+    // takes 64 KiB every 5 ms and gives up after 3 s. Each `write` call
     // makes some progress, so a timeout that is set once, before the
     // loop in `write_all`, never fires: the caller would wait for the
     // server to give up, and then see a broken connection, not a timeout.
+    // A slower server would not do: Linux wakes a writer when a third of
+    // its buffer is free, up to 1.3 MiB, and one wait for that could pass
+    // the timeout.
     let fake = Fake::start(|p| {
         p.trust_login();
         let start = Instant::now();
         let mut buf = vec![0u8; 64 * 1024];
         while start.elapsed() < Duration::from_secs(3) {
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(5));
             if p.stream.read(&mut buf).unwrap_or(0) == 0 {
                 break;
             }
         }
     });
     let mut conn = Connection::connect(&fake.config(), &Options { timeout: Duration::from_millis(500), ..options() }).unwrap();
-    let big = "x".repeat(32 * 1024 * 1024);
+    let big = "x".repeat(40 * 1024 * 1024);
     let start = Instant::now();
     let result = conn.query("SELECT length($1::text)", &[&big]);
     assert_eq!(result, Err(Error::Timeout));

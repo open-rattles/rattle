@@ -1,0 +1,154 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `std::fs::File` and `OpenOptions` on the calls of `std::os::windows::files`, through the public interface of `std`
+//! only: `File::open`, `File::create`, `read`, `read_to_end`, `read_to_string`, `write_all`, `seek`, `OpenOptions`, and
+//! `Drop`. Run on Windows only (it needs `std` built for `--target x86_64-windows` and a compiler that links for it).
+//! It writes `public.txt` (one line for each check that fails, or `public ok`), and exits with the number of the first
+//! check that failed, 0 if none. It makes its files in the folder that it runs in, which can be empty and needs nothing
+//! else: `public.exe` there, then `type public.txt`.
+
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+
+#[derive(Drop)]
+struct Report {
+    text: String,
+    first: u8,
+}
+
+impl Report {
+    fn check(&mut self, number: u8, what: &str, ok: bool) {
+        if !ok {
+            self.text.push_str("FAIL ");
+            self.text.push_str(what);
+            self.text.push('\n');
+            if self.first == 0 {
+                self.first = number;
+            }
+        }
+    }
+}
+
+fn code_of<T: Drop>(result: Result<T, std::io::Error>) -> Option<i32> {
+    match result {
+        Ok(_) => None,
+        Err(error) => error.raw_os_error(),
+    }
+}
+
+fn main() -> u8 {
+    let mut report = Report { text: String::new(), first: 0 };
+    let r = &mut report;
+
+    // create, write_all, read back with read_to_end and read_to_string
+    {
+        let mut file = File::create("p1.txt").unwrap();
+        r.check(1, "write_all", file.write_all(b"hello, files\n").is_ok());
+        r.check(1, "write_all again", file.write_all(b"second line\n").is_ok());
+    }
+    let mut bytes = Vec::new();
+    r.check(1, "read_to_end", File::open("p1.txt").unwrap().read_to_end(&mut bytes).is_ok());
+    r.check(1, "the bytes", bytes == b"hello, files\nsecond line\n");
+    let mut text = String::new();
+    r.check(1, "read_to_string", File::open("p1.txt").unwrap().read_to_string(&mut text).is_ok());
+    r.check(1, "the text", text == "hello, files\nsecond line\n");
+
+    // seek, in each direction, and a read from there
+    {
+        let mut file = File::open("p1.txt").unwrap();
+        r.check(2, "seek from the start", file.seek(SeekFrom::Start(7)).unwrap() == 7);
+        let mut four = [0u8; 5];
+        r.check(2, "read_exact there", file.read_exact(&mut four).is_ok() && &four == b"files");
+        r.check(2, "stream_position", file.stream_position().unwrap() == 12);
+        r.check(2, "seek from the end", file.seek(SeekFrom::End(-5)).unwrap() == 20);
+        let mut rest = String::new();
+        file.read_to_string(&mut rest).unwrap();
+        r.check(2, "the rest", rest == "line\n");
+        r.check(2, "seek from here", file.seek(SeekFrom::Current(-4)).unwrap() == 21);
+        r.check(2, "seek before the start fails", file.seek(SeekFrom::Current(-100)).is_err());
+        r.check(2, "rewind", file.rewind().is_ok() && file.stream_position().unwrap() == 0);
+    }
+
+    // OpenOptions
+    {
+        let mut file = OpenOptions::new().append(true).open("p1.txt").unwrap();
+        r.check(3, "append", file.write_all(b"third\n").is_ok());
+    }
+    let mut after = String::new();
+    File::open("p1.txt").unwrap().read_to_string(&mut after).unwrap();
+    r.check(3, "append wrote at the end", after == "hello, files\nsecond line\nthird\n");
+    {
+        let mut file = OpenOptions::new().read(true).write(true).open("p1.txt").unwrap();
+        file.seek(SeekFrom::Start(0)).unwrap();
+        file.write_all(b"HELLO").unwrap();
+        file.seek(SeekFrom::Start(0)).unwrap();
+        let mut five = [0u8; 5];
+        file.read_exact(&mut five).unwrap();
+        r.check(3, "read and write on one file", &five == b"HELLO");
+    }
+    r.check(
+        3,
+        "create_new on an existing file is EEXIST (17)",
+        code_of(OpenOptions::new().write(true).create_new(true).open("p1.txt")) == Some(17),
+    );
+    {
+        let _cut = OpenOptions::new().write(true).truncate(true).open("p1.txt").unwrap();
+    }
+    let mut empty = Vec::new();
+    File::open("p1.txt").unwrap().read_to_end(&mut empty).unwrap();
+    r.check(3, "truncate", empty.len() == 0);
+    r.check(3, "a missing file is ENOENT (2)", code_of(File::open("nothing-here.txt")) == Some(2));
+    r.check(
+        3,
+        "write(true) on a missing file is ENOENT",
+        code_of(OpenOptions::new().write(true).open("nothing-here.txt")) == Some(2),
+    );
+    {
+        let mut file = OpenOptions::new().write(true).create(true).open("p2.txt").unwrap();
+        r.check(3, "create(true) makes a file", file.write_all(b"two").is_ok());
+    }
+    r.check(3, "and it is there", std::fs::read("p2.txt").map(|b| b == b"two").unwrap_or(false));
+    r.check(
+        3,
+        "a read-only open cannot write (EBADF 9)",
+        { let mut f = File::open("p2.txt").unwrap(); code_of(f.write(b"x")) == Some(9) },
+    );
+    r.check(
+        3,
+        "a write-only open cannot read (EBADF 9)",
+        {
+            let mut f = OpenOptions::new().write(true).open("p2.txt").unwrap();
+            let mut b = [0u8; 1];
+            code_of(f.read(&mut b)) == Some(9)
+        },
+    );
+
+    // a file of many blocks: read_to_end grows its buffer, write_all loops
+    {
+        let mut data = Vec::new();
+        for i in 0..3_000_000u32 {
+            data.push((i % 251) as u8);
+        }
+        let mut file = File::create("p3.bin").unwrap();
+        r.check(4, "write_all of 3 MB", file.write_all(&data).is_ok());
+        drop(file);
+        let mut back = Vec::new();
+        File::open("p3.bin").unwrap().read_to_end(&mut back).unwrap();
+        r.check(4, "read_to_end of 3 MB", back == data);
+    }
+
+    // sync_all and set_len are other calls (fsync, ftruncate): they answer ENOSYS (38), as they are not written yet
+    r.check(
+        5,
+        "a call that is not written yet is ENOSYS (38)",
+        code_of(File::open("p2.txt").unwrap().sync_all()) == Some(38),
+    );
+
+    if report.first == 0 {
+        report.text.push_str("public ok\n");
+    }
+    let _ = std::fs::write("public.txt", report.text.as_bytes());
+    let first = report.first;
+    first
+}

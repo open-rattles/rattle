@@ -101,7 +101,7 @@ fn main() {
     for (saves, others) in [(3, 0), (3, 1), (1, 2), (2, 20)] {
         write(f, saves, others);
         saves::raise(f, sigs).gather(f);
-        let code = emit(&graph, f, sigs, &[], scratch).unwrap();
+        let code = emit(&graph, f, sigs, &[], 128, scratch).unwrap();
         let bytes = code.bytes();
         let (start, end) = (&bytes[..24], &bytes[bytes.len() - 14..]);
         println!("{} and {}:{} ..{}", saves, others, show(start), show(end));

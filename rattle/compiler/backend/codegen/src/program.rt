@@ -318,7 +318,7 @@ fn unproved_runtime(
 
 /// The link fails unless `main` is a `fn() -> u8`.
 #[never_panics]
-fn declare_main(main_crate: &str) -> Declaration {
+pub fn declare_main(main_crate: &str) -> Declaration {
     let symbol = Symbol::Function(ItemId::root(main_crate).child("main"));
     Declaration::new(
         symbol,
@@ -349,7 +349,7 @@ fn declare_routine(routine: Runtime, name: &str) -> Declaration {
 }
 
 #[never_panics]
-pub(crate) fn byte_routines() -> Object
+pub fn byte_routines() -> Object
     ensures { HasByteRoutines result.definitions }
 {
     let mut definitions = Vec::new();

@@ -24,14 +24,14 @@ impl State {
 
     /// This state with `value` added. A second value of one type is a
     /// mistake in the program, so it panics at start, not at a call.
-    pub fn with<T: Send + Sync + 'static>(mut self, value: T) -> State {
+    pub fn with<T: Send + Sync + Any>(mut self, value: T) -> State {
         let added = self.values.insert(TypeId::of::<T>(), Arc::new(value));
         assert!(added.is_none(), "the state has two values of type {}", std::any::type_name::<T>());
         self
     }
 
     /// The value of type `T`, or None when none was added.
-    pub fn get<T: 'static>(&self) -> Option<&T> {
+    pub fn get<T: Any>(&self) -> Option<&T> {
         self.values.get(&TypeId::of::<T>())?.downcast_ref()
     }
 }

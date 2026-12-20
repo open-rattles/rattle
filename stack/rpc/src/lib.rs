@@ -77,6 +77,7 @@ pub use json::{wire_enum, wire_struct, Mismatch, Wire};
 use http::response::Response;
 use http::router::Router;
 use server::{Call, Handler};
+use std::any::Any;
 
 /// Where every server function is mounted: `POST /rpc/NAME`.
 pub const PREFIX: &str = "/rpc/";
@@ -269,7 +270,7 @@ impl Route {
     /// signed in (a 401, or a 403 for one who may not call this). It runs
     /// before the arguments are read; its user is `cx.user::<U>()` in the
     /// body. Checks run in the order they were added.
-    pub fn require<U: Send + 'static>(
+    pub fn require<U: Send + Any>(
         mut self,
         sign_in: impl Fn(&Context<'_>) -> Result<U, Response> + Send + Sync + 'static,
     ) -> Route {

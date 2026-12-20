@@ -5774,7 +5774,7 @@ mod raw {
     }
 
     pub unsafe fn openat(number_1: u32, string_2: *const u8, number_3: u32, number_4: u32, string_2_size: usize) -> isize {
-        -38
+        unsafe { crate::os::windows::files::openat(number_1, string_2, number_3, number_4, string_2_size) }
     }
 
     pub unsafe fn openat2(number_1: u32, string_2: *const u8, bytes_3: *const u8, number_4: usize, string_2_size: usize) -> isize {
@@ -5782,7 +5782,7 @@ mod raw {
     }
 
     pub unsafe fn lseek(number_1: u32, number_2: usize, number_3: u32) -> isize {
-        -38
+        unsafe { crate::os::windows::files::lseek(number_1, number_2, number_3) }
     }
 
     pub unsafe fn pread64(number_1: u32, buffer_2: *mut u8, buffer_2_size: usize, number_3: usize) -> isize {
@@ -5810,7 +5810,7 @@ mod raw {
     }
 
     pub unsafe fn close(number_1: u32) -> isize {
-        -38
+        unsafe { crate::os::windows::files::close(number_1) }
     }
 
     pub unsafe fn dup(number_1: u32) -> isize {
@@ -6210,23 +6210,23 @@ mod raw {
     }
 
     pub unsafe fn listen(number_1: u32, number_2: u32) -> isize {
-        -38
+        unsafe { crate::os::windows::net::listen(number_1, number_2) }
     }
 
     pub unsafe fn shutdown(number_1: u32, number_2: u32) -> isize {
-        -38
+        unsafe { crate::os::windows::net::shutdown(number_1, number_2) }
     }
 
     pub unsafe fn bind(number_1: u32, bytes_2: *const u8, number_3: u32) -> isize {
-        -38
+        unsafe { crate::os::windows::net::bind(number_1, bytes_2, number_3) }
     }
 
     pub unsafe fn connect(number_1: u32, bytes_2: *const u8, number_3: u32) -> isize {
-        -38
+        unsafe { crate::os::windows::net::connect(number_1, bytes_2, number_3) }
     }
 
     pub unsafe fn socket(number_1: u32, number_2: u32, number_3: u32) -> isize {
-        -38
+        unsafe { crate::os::windows::net::socket(number_1, number_2, number_3) }
     }
 
     pub unsafe fn socketpair(number_1: u32, number_2: u32, number_3: u32, buffer_4: *mut u8) -> isize {
@@ -6242,27 +6242,27 @@ mod raw {
     }
 
     pub unsafe fn accept4(number_1: u32, buffer_2: *mut u8, buffer_3: *mut u8, number_4: u32) -> isize {
-        -38
+        unsafe { crate::os::windows::net::accept4(number_1, buffer_2, buffer_3, number_4) }
     }
 
     pub unsafe fn recvfrom_no_address(number_1: u32, buffer_2: *mut u8, buffer_2_size: usize, number_3: u32, number_4: usize) -> isize {
-        -38
+        unsafe { crate::os::windows::net::recvfrom_no_address(number_1, buffer_2, buffer_2_size, number_3, number_4) }
     }
 
     pub unsafe fn recvfrom(number_1: u32, buffer_2: *mut u8, buffer_2_size: usize, number_3: u32, buffer_4: *mut u8, buffer_5: *mut u8) -> isize {
-        -38
+        unsafe { crate::os::windows::net::recvfrom(number_1, buffer_2, buffer_2_size, number_3, buffer_4, buffer_5) }
     }
 
     pub unsafe fn sendto(number_1: u32, bytes_2: *const u8, bytes_2_size: usize, number_3: u32, bytes_4: *const u8, number_5: u32) -> isize {
-        -38
+        unsafe { crate::os::windows::net::sendto(number_1, bytes_2, bytes_2_size, number_3, bytes_4, number_5) }
     }
 
     pub unsafe fn getsockname(number_1: u32, buffer_2: *mut u8, buffer_3: *mut u8) -> isize {
-        -38
+        unsafe { crate::os::windows::net::getsockname(number_1, buffer_2, buffer_3) }
     }
 
     pub unsafe fn getpeername(number_1: u32, buffer_2: *mut u8, buffer_3: *mut u8) -> isize {
-        -38
+        unsafe { crate::os::windows::net::getpeername(number_1, buffer_2, buffer_3) }
     }
 
     pub unsafe fn time(buffer_1: *mut u8) -> isize {
@@ -6630,7 +6630,7 @@ mod raw {
     }
 
     pub unsafe fn ioctl_fionbio(number_1: u32, number_2: u32, bytes_3: *const u8) -> isize {
-        -38
+        unsafe { crate::os::windows::net::ioctl_fionbio(number_1, number_2, bytes_3) }
     }
 
     pub unsafe fn ioctl_ficlone(number_1: u32, number_2: u32, number_3: u32) -> isize {
@@ -6638,7 +6638,7 @@ mod raw {
     }
 
     pub unsafe fn setsockopt_reuseaddr(number_1: u32, number_2: u32, number_3: u32, bytes_4: *const u8, number_5: u32) -> isize {
-        -38
+        unsafe { crate::os::windows::net::setsockopt_reuseaddr(number_1, number_2, number_3, bytes_4, number_5) }
     }
 
     pub unsafe fn setsockopt_broadcast(number_1: u32, number_2: u32, number_3: u32, bytes_4: *const u8, number_5: u32) -> isize {
@@ -6758,7 +6758,7 @@ mod raw {
     }
 
     pub unsafe fn getsockopt_error(number_1: u32, number_2: u32, number_3: u32, buffer_4: *mut u8, buffer_5: *mut u8) -> isize {
-        -38
+        unsafe { crate::os::windows::net::getsockopt_error(number_1, number_2, number_3, buffer_4, buffer_5) }
     }
 
     pub unsafe fn getsockopt_broadcast(number_1: u32, number_2: u32, number_3: u32, buffer_4: *mut u8, buffer_5: *mut u8) -> isize {
@@ -6870,7 +6870,7 @@ mod raw {
     }
 
     pub unsafe fn poll(buffer_1: *mut u8, number_2: u32, number_3: u32) -> isize {
-        -38
+        unsafe { crate::os::windows::net::poll(buffer_1, number_2, number_3) }
     }
 
     pub unsafe fn ppoll(buffer_1: *mut u8, number_2: u32, buffer_3: *mut u8, number_4: usize) -> isize {

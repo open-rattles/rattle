@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! #![edition = "2026"]         // only in a crate's root
-//! #![targets("x86_64-linux")]  // likewise
+//! #![targets("x86_64-linux")]  // likewise, and `"x86_64-windows"` may stand beside it
 //! #![dialect(Rust)]            // in any module
 //! ```
 
@@ -166,12 +166,14 @@ impl CrateSettings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BuildTarget {
     X64Linux,
+    X64Windows,
 }
 
 impl BuildTarget {
     fn named(name: &str) -> Option<BuildTarget> {
         match name {
             "x86_64-linux" => Some(BuildTarget::X64Linux),
+            "x86_64-windows" => Some(BuildTarget::X64Windows),
             _ => None,
         }
     }
@@ -179,6 +181,7 @@ impl BuildTarget {
     pub fn name(self) -> &'static str {
         match self {
             BuildTarget::X64Linux => "x86_64-linux",
+            BuildTarget::X64Windows => "x86_64-windows",
         }
     }
 }
@@ -420,6 +423,7 @@ impl Encode for BuildTarget {
     fn encode(&self, out: &mut Encoder) {
         match self {
             BuildTarget::X64Linux => 0u8.encode(out),
+            BuildTarget::X64Windows => 1u8.encode(out),
         }
     }
 
@@ -427,6 +431,7 @@ impl Encode for BuildTarget {
     fn decode(input: &mut Decoder<'_>) -> Result<Self, DecodeError> {
         match u8::decode(input)? {
             0 => Ok(BuildTarget::X64Linux),
+            1 => Ok(BuildTarget::X64Windows),
             _ => Err(input.error(DecodeErrorKind::InvalidValue)),
         }
     }

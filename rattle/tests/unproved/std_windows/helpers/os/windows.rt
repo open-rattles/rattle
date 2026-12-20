@@ -1,10 +1,25 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! The modules of `std::os::windows` that the program runs (`error` and `wide`, copied here by the test), and a
-//! `kernel32` of its own, since the real one imports from Windows.
+//! The modules of `std::os::windows` that the program runs (`consts`, `error`, `files/pure`, `net/descriptor`,
+//! `net/pure`, `paths/pure` and `wide`, copied here by the test), and a `kernel32` of its own, since the real one
+//! imports from Windows.
 
+pub mod consts;
 pub mod error;
+/// Only the plain part of `std::os::windows::files` (`files/pure.rt`, copied here by the test): the rest calls Windows.
+pub mod files {
+    pub mod pure;
+}
+/// Only the plain parts of `std::os::windows::net` (`net/descriptor.rt` and `net/pure.rt`, copied here by the test).
+pub mod net {
+    pub mod descriptor;
+    pub mod pure;
+}
+/// Only the plain part of `std::os::windows::paths` (`paths/pure.rt`, copied here by the test).
+pub mod paths {
+    pub mod pure;
+}
 pub mod wide;
 
 pub mod kernel32 {

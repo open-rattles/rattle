@@ -49,7 +49,7 @@ pub(crate) fn of_statics(
 
 /// With no verdict, a copy is marked by a static that points to its recipe.
 #[never_panics]
-pub(crate) fn unproved(objects: &[Object]) -> Result<Fills, BuildError>
+pub fn unproved(objects: &[Object]) -> Result<Fills, BuildError>
     ensures { IfOk result λ it. AreFew it.ids it.holes }
 {
     let holes = in_objects(objects)?;
@@ -67,7 +67,7 @@ pub(crate) fn unproved(objects: &[Object]) -> Result<Fills, BuildError>
 }
 
 #[never_panics]
-pub(crate) fn check_short(fills: &Fills) -> Result<(), BuildError>
+pub fn check_short(fills: &Fills) -> Result<(), BuildError>
     ensures { OnOk result (AreFew fills.now.ids fills.now.holes) }
 {
     if !fills.is_short() {
@@ -268,7 +268,7 @@ fn add_ids(all: &[ItemId], out: &mut Vec<ItemId>)
 /// The batches in which [`unproved`] may find something. An item's definitions share a batch. If
 /// they didn't, the runtime would lack an import, and the link would fail.
 #[never_panics]
-pub(crate) fn holders(objects: &[Object], pool: &Pool) -> Object {
+pub fn holders(objects: &[Object], pool: &Pool) -> Object {
     let mut batches = Vec::new();
     for mut found in pool.map(objects, |object| holders_in(object)) {
         batches.append(&mut found);

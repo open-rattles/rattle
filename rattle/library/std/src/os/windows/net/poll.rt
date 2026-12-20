@@ -1,0 +1,180 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `poll` for sockets, with `WSAPoll` (win32/api/winsock2/nf-winsock2-wsapoll). `std` passes an array of 8-byte
+//! Linux `pollfd`s (descriptor, 16-bit events, 16-bit revents, little-endian) and a timeout in milliseconds, and
+//! uses it for `connect_timeout` and the timed waits. Windows' `WSAPOLLFD` has a 64-bit socket (16 bytes), so the
+//! sockets are copied to a `Vec` of `PollFd` and the answers copied back.
+//!
+//! What Linux does with an entry that is not a socket of this layer, and what this does:
+//!
+//! | Entry | Linux | Here |
+//! |---|---|---|
+//! | a descriptor that is a socket | its events | `WSAPoll` |
+//! | a negative descriptor (bit 31 set) | ignored, `revents` 0 | the same: not given to `WSAPoll` |
+//! | a socket that is closed | `POLLNVAL`, and the call does not wait | the same (`getsockopt` finds it out) |
+//! | any other number (a file, a closed one) | `POLLNVAL`, and the call does not wait | the same |
+//! | `count` 0 | waits for the timeout, answers 0 | the same: a sleep |
+//!
+//! `WSAPoll` is not asked about the other entries: its two pages disagree about a negative `fd` (the structure's page
+//! says `revents` is cleared, the function's says `POLLNVAL`) and the function's page says that the array "must
+//! contain at least one structure with a valid socket". A call that has an entry of `POLLNVAL` asks `WSAPoll` with a
+//! timeout of 0, as Linux does not wait either. A file's handle in an entry is `POLLNVAL` here, where Linux would
+//! poll it: this layer polls sockets only.
+//!
+//! **Floor: Windows 10 version 2004.** Before it `WSAPoll` never reported a failed non-blocking connect (the page:
+//! "Prior to Windows 10 version 2004, when a TCP socket fails to connect, WSAPoll doesn't report any flags"), so a
+//! timed connect to a closed port would wait out its whole timeout. The wait is not sliced to read `SO_ERROR`
+//! meanwhile.
+//!
+//! What `WSAPoll` itself answers (measured on Windows 11): a valid socket and a closed one give 1, with `POLLNVAL` on
+//! the closed one; a closed socket alone, or a negative `fd` alone, is an error (`WSAENOTSOCK`); a negative `fd` beside
+//! a valid socket gets `POLLNVAL` and is not cleared. That is why entries that are no socket are not handed to it.
+
+use crate::os::windows::consts::{SO_TYPE, SOL_SOCKET, WSAENOTSOCK};
+use crate::os::windows::error::{EFAULT, EINVAL};
+use crate::os::windows::threads::nanosleep;
+use crate::os::windows::types::PollFd;
+use crate::os::windows::ws2_32 as sys;
+use crate::os::windows::ws2_32::WSAGetLastError;
+use crate::vec::Vec;
+
+use super::descriptor::socket_of;
+use super::pure::{POLL_NVAL, poll_events_to_windows, poll_revents_to_linux};
+use super::sockets::fail;
+
+/// Most entries one call takes. Linux refuses more than the limit of open files (`EINVAL`); this is a number that a
+/// program does not reach.
+const MOST_ENTRIES: u32 = 1024;
+
+/// What one entry is.
+#[derive(Clone, Copy)]
+enum Kind {
+    Socket,
+    Negative,
+    Invalid,
+}
+
+/// `poll(entries, count, timeout)`: the number of entries that have an event, 0 for a timeout, or minus an errno. A
+/// timeout above `i32::MAX` waits for ever (Linux's `-1` as a `u32`).
+#[partial]
+#[unconfined]
+pub unsafe fn poll(buffer_1: *mut u8, number_2: u32, number_3: u32) -> isize {
+    if number_2 > MOST_ENTRIES {
+        return -(EINVAL as isize);
+    }
+    if number_2 != 0 && buffer_1.is_null() {
+        return -(EFAULT as isize);
+    }
+    let count = number_2 as usize;
+    let mut entries: Vec<PollFd> = Vec::with_capacity(count);
+    let mut kinds: Vec<Kind> = Vec::with_capacity(count);
+    let mut asked: Vec<u16> = Vec::with_capacity(count);
+    let mut index = 0;
+    while index < count {
+        let base = unsafe { buffer_1.add(8 * index) };
+        let descriptor = unsafe { u32::from_le_bytes([*base, *base.add(1), *base.add(2), *base.add(3)]) };
+        let events = unsafe { u16::from_le_bytes([*base.add(4), *base.add(5)]) };
+        asked.push(events);
+        match socket_of(descriptor) {
+            // A descriptor that was a socket and is closed is `POLLNVAL` too: `getsockopt` says whether it is open.
+            Some(socket) if is_open(socket) => {
+                kinds.push(Kind::Socket);
+                entries.push(PollFd { socket, events: poll_events_to_windows(events), revents: 0 });
+            }
+            Some(_) => kinds.push(Kind::Invalid),
+            None => {
+                kinds.push(if descriptor > 0x7FFF_FFFF { Kind::Negative } else { Kind::Invalid });
+            }
+        }
+        index += 1;
+    }
+
+    let mut invalid = 0;
+    index = 0;
+    while index < count {
+        if let Kind::Invalid = kinds[index] {
+            invalid += 1;
+        }
+        index += 1;
+    }
+    let mut ready: i32 = 0;
+    if !entries.is_empty() {
+        // Linux does not wait for a call that already has an answer: an entry of `POLLNVAL`.
+        let timeout: i32 = if invalid > 0 {
+            0
+        } else if number_3 > 0x7FFF_FFFF {
+            -1
+        } else {
+            number_3.cast_signed()
+        };
+        ready = unsafe { sys::WSAPoll(entries.as_mut_ptr(), entries.len() as u32, timeout) };
+        if ready < 0 {
+            return fail();
+        }
+    } else if invalid == 0 {
+        // Nothing to ask about: Linux sleeps for the timeout and answers 0.
+        sleep(number_3);
+    }
+
+    let mut total: isize = 0;
+    let mut next = 0;
+    index = 0;
+    while index < count {
+        let revents = match kinds[index] {
+            Kind::Socket => {
+                let found = poll_revents_to_linux(entries[next].revents, asked[index]);
+                next += 1;
+                found
+            }
+            Kind::Negative => 0,
+            Kind::Invalid => POLL_NVAL,
+        };
+        if revents != 0 {
+            total += 1;
+        }
+        let [low, high] = revents.to_le_bytes();
+        unsafe {
+            *buffer_1.add(8 * index + 6) = low;
+            *buffer_1.add(8 * index + 7) = high;
+        }
+        index += 1;
+    }
+    total
+}
+
+/// Whether `socket` is open: `getsockopt(SO_TYPE)` fails with `WSAENOTSOCK` for a closed one.
+#[partial]
+#[unconfined]
+fn is_open(socket: usize) -> bool {
+    let mut kind: u32 = 0;
+    let mut length: i32 = 4;
+    let value = &mut kind as *mut u32 as *mut u8;
+    let answer = unsafe { sys::getsockopt(socket, SOL_SOCKET, SO_TYPE, value, &mut length as *mut i32) };
+    answer == 0 || WSAGetLastError() != WSAENOTSOCK
+}
+
+/// Waits for `milliseconds`, for ever above `i32::MAX`, with `threads::nanosleep`, which is never short (Linux's `poll`
+/// never returns early either).
+#[partial]
+#[unconfined]
+fn sleep(milliseconds: u32) {
+    if milliseconds > 0x7FFF_FFFF {
+        loop {
+            wait(0x7FFF_FFFF);
+        }
+    }
+    wait(milliseconds);
+}
+
+/// One `nanosleep` of `milliseconds`, as a `timespec` of seconds and nanoseconds, 8 bytes each, little-endian.
+#[partial]
+#[unconfined]
+fn wait(milliseconds: u32) {
+    let seconds = (milliseconds / 1000) as u64;
+    let nanoseconds = (milliseconds % 1000) as u64 * 1_000_000;
+    let mut request = [0u8; 16];
+    request[..8].copy_from_slice(&seconds.to_le_bytes());
+    request[8..].copy_from_slice(&nanoseconds.to_le_bytes());
+    unsafe { nanosleep(request.as_ptr(), 0 as *mut u8) };
+}

@@ -62,6 +62,12 @@ pub fn core() -> Interface {
     Interface::new(&accepted("core", CORE, &[]), &pool::Pool::new(1))
 }
 
+/// The same core, with a `#![targets(..)]` line that has these targets between its brackets.
+pub fn core_listing(targets: &str) -> Interface {
+    let text = format!("#![targets({targets})] {CORE}");
+    Interface::new(&accepted("core", &text, &[]), &pool::Pool::new(1))
+}
+
 pub fn core_with(more: &str) -> Interface {
     let text = format!("{CORE} {more}");
     Interface::new(&accepted("core", &text, &[]), &pool::Pool::new(1))

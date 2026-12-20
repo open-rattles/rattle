@@ -1,0 +1,248 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Runs the plain code of `std::os::windows::net` (`net/pure.rt` and `net/descriptor.rt`) and the Winsock rows of
+//! `error.rt`. `run` returns 0, or the number of the first check that fails (at most 155, so that `main` can add 100).
+//! The expected numbers are written out here from Linux's `errno.h`, not taken from `error.rt`'s constants, and
+//! `check.py errno` compares those with the host's.
+
+use crate::os::windows::error;
+use crate::os::windows::net::descriptor::{descriptor_of, is_socket, socket_of};
+use crate::os::windows::net::pure;
+
+/// Winsock code and Linux errno, one pair for each Winsock row of `errno_of`.
+fn errors_of_net() -> u8 {
+    let pairs: [(u32, u16); 34] = [
+        (10004, 4),
+        (10009, 9),
+        (10013, 13),
+        (10014, 14),
+        (10022, 22),
+        (10024, 24),
+        (10035, 11),
+        (10036, 115),
+        (10037, 114),
+        (10038, 88),
+        (10039, 89),
+        (10040, 90),
+        (10041, 91),
+        (10042, 92),
+        (10043, 93),
+        (10044, 94),
+        (10045, 95),
+        (10046, 96),
+        (10047, 97),
+        (10048, 98),
+        (10049, 99),
+        (10050, 100),
+        (10051, 101),
+        (10052, 102),
+        (10053, 103),
+        (10054, 104),
+        (10055, 105),
+        (10056, 106),
+        (10057, 107),
+        (10058, 32),
+        (10060, 110),
+        (10061, 111),
+        (10064, 112),
+        (10065, 113),
+    ];
+    let mut at = 0;
+    while at < pairs.len() {
+        if error::errno_of(pairs[at].0) != pairs[at].1 {
+            return at as u8 + 1;
+        }
+        at += 1;
+    }
+    0
+}
+
+pub fn run() -> u8 {
+    let failed = errors_of_net();
+    if failed != 0 {
+        return failed;
+    }
+    // A code between Win32's and Winsock's, and one above both, are not rows.
+    if error::errno_of(10000) != error::EIO || error::errno_of(11001) != error::EIO {
+        return 35;
+    }
+    // Families: only AF_INET6 differs (10 and 23).
+    if pure::family_to_windows(10) != Some(23)
+        || pure::family_to_windows(2) != Some(2)
+        || pure::family_to_windows(1) != Some(1)
+        || pure::family_to_windows(0) != Some(0)
+    {
+        return 36;
+    }
+    if pure::family_to_windows(3).is_some() || pure::family_to_windows(23).is_some() {
+        return 37;
+    }
+    if pure::family_to_linux(23) != 10 || pure::family_to_linux(2) != 2 {
+        return 38;
+    }
+    // A sockaddr_in6 of Linux (28 bytes) becomes Windows': only the family changes.
+    let mut linux = [0u8; 28];
+    linux[0] = 10;
+    linux[2] = 0x1F;
+    linux[3] = 0x90;
+    linux[23] = 1;
+    let mut wide = [0xEEu8; 128];
+    match pure::address_to_windows(&linux, &mut wide) {
+        Ok(28) => {}
+        _ => return 39,
+    }
+    if wide[0] != 23 || wide[1] != 0 || wide[2] != 0x1F || wide[3] != 0x90 || wide[23] != 1 || wide[28] != 0xEE {
+        return 40;
+    }
+    match pure::address_to_windows(&linux[..1], &mut wide) {
+        Err(error::EINVAL) => {}
+        _ => return 41,
+    }
+    let long = [2u8; 129];
+    match pure::address_to_windows(&long, &mut wide) {
+        Err(error::EINVAL) => {}
+        _ => return 42,
+    }
+    linux[0] = 3;
+    match pure::address_to_windows(&linux, &mut wide) {
+        Err(error::EAFNOSUPPORT) => {}
+        _ => return 43,
+    }
+    // Windows' family back to Linux's, for as many bytes as were filled.
+    let mut back = [0u8; 128];
+    back[0] = 23;
+    back[2] = 7;
+    pure::address_to_linux(&mut back, 28);
+    if back[0] != 10 || back[1] != 0 || back[2] != 7 {
+        return 44;
+    }
+    let mut untouched = [23u8, 0, 0, 0];
+    pure::address_to_linux(&mut untouched, 1);
+    if untouched[0] != 23 {
+        return 45;
+    }
+    // Flags: MSG_NOSIGNAL is dropped, MSG_PEEK and MSG_OOB are kept, MSG_DONTWAIT (0x40) is refused.
+    match pure::flags_to_windows(0x4000) {
+        Ok(0) => {}
+        _ => return 46,
+    }
+    match pure::flags_to_windows(0x4002) {
+        Ok(2) => {}
+        _ => return 47,
+    }
+    match pure::flags_to_windows(1) {
+        Ok(1) => {}
+        _ => return 48,
+    }
+    match pure::flags_to_windows(0x40) {
+        Err(error::EOPNOTSUPP) => {}
+        _ => return 49,
+    }
+    // The type of a socket: kind, non-blocking, close-on-exec.
+    match pure::split_type(0x8_0001) {
+        Ok((1, false, true)) => {}
+        _ => return 50,
+    }
+    match pure::split_type(0x8_0802) {
+        Ok((2, true, true)) => {}
+        _ => return 51,
+    }
+    match pure::split_type(1) {
+        Ok((1, false, false)) => {}
+        _ => return 52,
+    }
+    match pure::split_type(0x1000) {
+        Err(error::EINVAL) => {}
+        _ => return 53,
+    }
+    if pure::backlog_to_windows(128) != 128
+        || pure::backlog_to_windows(0x8000_0000) != 0x7FFF_FFFF
+        || pure::backlog_to_windows(u32::MAX) != 0x7FFF_FFFF
+    {
+        return 54;
+    }
+    // poll: Linux's events to Windows', and back. POLLIN is POLLRDNORM and POLLPRI is POLLRDBAND, both ways.
+    if pure::poll_events_to_windows(1) != 0x100
+        || pure::poll_events_to_windows(4) != 0x10
+        || pure::poll_events_to_windows(2) != 0x200
+        || pure::poll_events_to_windows(0x1D) != 0x110
+    {
+        return 55;
+    }
+    // What was not asked for is cut: POLLRDNORM beside POLLRDBAND only, and POLLRDBAND alone, as Linux's mask does.
+    if pure::poll_revents_to_linux(0x100, 1) != 1
+        || pure::poll_revents_to_linux(0x10, 4) != 4
+        || pure::poll_revents_to_linux(0x200, 2) != 2
+        || pure::poll_revents_to_linux(0x300, 1) != 1
+        || pure::poll_revents_to_linux(0x300, 2) != 2
+        || pure::poll_revents_to_linux(0x200, 1) != 0
+        || pure::poll_revents_to_linux(0x100, 0) != 0
+        || pure::poll_revents_to_linux(0x10, 0) != 0
+    {
+        return 56;
+    }
+    // A hang up is POLLHUP, and POLLIN too if the caller asked to read: a read would answer 0.
+    if pure::poll_revents_to_linux(2, 1) != 0x11
+        || pure::poll_revents_to_linux(2, 4) != 0x10
+        || pure::poll_revents_to_linux(2, 0) != 0x10
+    {
+        return 57;
+    }
+    if pure::poll_revents_to_linux(1 | 2 | 0x10, 5) != 0x1D || pure::poll_revents_to_linux(4, 0) != 0x20 {
+        return 58;
+    }
+    // Counts: at most MOST, which is below 2^31.
+    if pure::clamp_count(5) != 5
+        || pure::clamp_count(0) != 0
+        || pure::clamp_count(0x8000_0000) != 0x7FFF_F000
+        || pure::clamp_count(usize::MAX) != 0x7FFF_F000
+        || pure::clamp_count(0x7FFF_F000) != 0x7FFF_F000
+    {
+        return 59;
+    }
+    if pure::length_from([128, 0, 0, 0]) != 128 || pure::length_from([0xFF, 0xFF, 0xFF, 0xFF]) != -1 {
+        return 60;
+    }
+    // Descriptors of sockets: a SOCKET that is a multiple of 4 below 2^31, plus 1.
+    if descriptor_of(4) != Some(5) || descriptor_of(8) != Some(9) || descriptor_of(0x7FFF_FFFC) != Some(0x7FFF_FFFD) {
+        return 61;
+    }
+    if descriptor_of(0).is_some()
+        || descriptor_of(5).is_some()
+        || descriptor_of(6).is_some()
+        || descriptor_of(0x8000_0000).is_some()
+        || descriptor_of(0x1_0000_0000).is_some()
+        || descriptor_of(usize::MAX).is_some()
+    {
+        return 62;
+    }
+    if !is_socket(5) || !is_socket(9) || !is_socket(0x7FFF_FFFD) {
+        return 63;
+    }
+    // Not sockets: the standard streams, a file's handle (a multiple of 4), the other two residues, and bit 31.
+    if is_socket(0)
+        || is_socket(1)
+        || is_socket(2)
+        || is_socket(4)
+        || is_socket(6)
+        || is_socket(7)
+        || is_socket(0x8000_0005)
+        || is_socket(u32::MAX)
+    {
+        return 64;
+    }
+    if socket_of(9) != Some(8) || socket_of(8).is_some() || socket_of(1).is_some() {
+        return 65;
+    }
+    // Every socket that has a descriptor is given back by it.
+    let mut socket = 4usize;
+    while socket < 0x1000 {
+        match descriptor_of(socket) {
+            Some(descriptor) if socket_of(descriptor) == Some(socket) => {}
+            _ => return 66,
+        }
+        socket += 4;
+    }
+    0
+}

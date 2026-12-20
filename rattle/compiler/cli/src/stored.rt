@@ -128,7 +128,7 @@ pub fn imported_items(inputs: &[Input]) -> HashSet<ItemId> {
 
 /// They have each crossing to or from foreign code, and no imports.
 #[unconfined]
-pub(crate) fn load_crossings(inputs: &[Input], pool: &Pool) -> Result<Vec<Object>, String> {
+pub fn load_crossings(inputs: &[Input], pool: &Pool) -> Result<Vec<Object>, String> {
     let mut objects = Vec::new();
     for object in pool.map(inputs, |input| input.crossings(pool)) {
         objects.push(object?);
@@ -138,7 +138,7 @@ pub(crate) fn load_crossings(inputs: &[Input], pool: &Pool) -> Result<Vec<Object
 
 /// What `link_prune::prune` would keep of the whole objects.
 #[unconfined]
-pub(crate) fn load_reached(
+pub fn load_reached(
     inputs: &[Input],
     main: ItemId,
     pool: &Pool,

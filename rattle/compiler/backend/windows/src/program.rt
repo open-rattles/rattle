@@ -1,0 +1,50 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Linking a whole program for Windows. No theorem covers this module.
+
+use crate::image::{Dll, link_pe};
+use crate::routines::{self, MAX_RESERVE};
+use codegen::program::{byte_routines, declare_main};
+use codegen::{BuildError, fills, system_calls};
+use limits::CompilationConfig;
+use link::Rope;
+use object::Object;
+use pool::Pool;
+use runtime::RuntimeConfig;
+
+/// Like `codegen::link_program`, for Windows: the runtime is written over `kernel32.dll`, and the file is a PE
+/// executable. A system call that the Windows runtime lacks fails the link as undefined.
+///
+/// No theorem covers it, and no proved program calls it.
+pub fn link_windows(
+    mut objects: Vec<Object>,
+    main_crate: &str,
+    limits: CompilationConfig,
+    config: RuntimeConfig,
+    pool: &Pool,
+) -> Result<Rope, BuildError> {
+    let main = declare_main(main_crate);
+    let fills = fills::unproved(&[fills::holders(&objects, pool)])?;
+    let reserve = tables::stack_reserve();
+    if reserve > MAX_RESERVE || !config.is_for(reserve) {
+        return Err(BuildError::OtherReserve);
+    }
+    fills::check_short(&fills)?;
+    let calls = system_calls::in_objects(&objects, pool);
+    objects.push(routines::object(main, &calls, &fills, config, reserve));
+    objects.push(tables::object(limits));
+    objects.push(byte_routines());
+
+    let dlls = [Dll {
+        name: routines::DLL,
+        functions: &routines::IMPORTS,
+    }];
+    let linked = link_pe(&objects, &dlls, pool);
+    let mut batches = Vec::new();
+    for object in objects {
+        batches.append(&mut object.into_batches());
+    }
+    parallel::leave(pool, batches);
+    linked.map_err(|error| BuildError::Link(error))
+}

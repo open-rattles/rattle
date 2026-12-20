@@ -1,0 +1,22 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+fn main() {
+    let mut total = 0u64;
+    let mut keep: Vec<Vec<u8>> = Vec::new();
+    for round in 0..40u64 {
+        let mut v = vec![0u8; 3_000_000 + round as usize];
+        v[round as usize] = 7;
+        total += v.iter().map(|b| *b as u64).sum::<u64>();
+        if round % 4 == 0 {
+            keep.push(v);
+        }
+    }
+    let mut s = String::new();
+    for i in 0..1000 {
+        s.push_str(&format!("{i},"));
+    }
+    eprintln!("to stderr: {}", s.len());
+    println!("total {} kept {} text {}", total, keep.len(), s.len());
+    std::process::exit(3);
+}

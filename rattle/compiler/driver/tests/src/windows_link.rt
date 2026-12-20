@@ -1,0 +1,79 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `link --target x86_64-windows` writes a Windows executable, through the program `link_windows`. These tests read
+//! the command line only: that the target is taken by `link` with no `--image`, and what is refused. That the
+//! programs refuse, link and run is checked by `tests/windows/build.sh` and `run.cmd`.
+
+use cli::arguments::Arguments;
+
+fn words(all: &[&str]) -> Vec<String> {
+    all.iter().map(|it| String::from(*it)).collect()
+}
+
+/// Whether the command line is for Windows, or the message that refuses it.
+fn is_windows(all: &[String]) -> Result<bool, String> {
+    match Arguments::parse(all) {
+        Ok(arguments) => Ok(arguments.is_windows),
+        Err(message) => Err(message),
+    }
+}
+
+/// A `link` with its one object file, and the options of `more` before it.
+fn link_with(more: &[&str]) -> Vec<String> {
+    let mut all = words(&["link", "--crate-name", "app", "--output", "app.exe", "--unproved"]);
+    all.append(&mut words(more));
+    all.push(String::from("a.object"));
+    all
+}
+
+#[test]
+fn link_writes_for_linux_unless_told_otherwise() {
+    assert_eq!(is_windows(&link_with(&[])), Ok(false));
+    assert_eq!(is_windows(&link_with(&["--target", "x86_64-linux"])), Ok(false));
+}
+
+#[test]
+fn link_takes_the_windows_target() {
+    assert_eq!(is_windows(&link_with(&["--target", "x86_64-windows"])), Ok(true));
+}
+
+#[test]
+fn link_for_windows_takes_no_image() {
+    let all = link_with(&["--target", "x86_64-windows", "--image", "app.image"]);
+    assert_eq!(
+        is_windows(&all),
+        Err(String::from("error: `link` with an `--image` takes no `--target x86_64-windows`")),
+    );
+    // With the Linux target an image is what it was.
+    assert_eq!(is_windows(&link_with(&["--target", "x86_64-linux", "--image", "app.image"])), Ok(false));
+    assert_eq!(is_windows(&link_with(&["--image", "app.image"])), Ok(false));
+}
+
+#[test]
+fn another_target_is_unknown() {
+    for target in ["x86_64-macos", "aarch64-linux", "windows", "x86_64-windows-msvc", ""] {
+        assert_eq!(
+            is_windows(&link_with(&["--target", target])),
+            Err(format!("error: unknown target `{target}`")),
+        );
+    }
+}
+
+#[test]
+fn link_for_windows_still_needs_unproved() {
+    let all = words(&["link", "--crate-name", "app", "--output", "app.exe", "--target", "x86_64-windows", "a.object"]);
+    assert_eq!(
+        is_windows(&all),
+        Err(String::from("error: this step's executable has no verdict, so it needs `--unproved`")),
+    );
+}
+
+#[test]
+fn the_other_steps_that_read_no_source_still_refuse_windows() {
+    let reads_no_source = String::from("error: this step reads no source, so it takes no `--target x86_64-windows`");
+    for step in ["export", "imports", "interpret"] {
+        let all = words(&[step, "--crate-name", "app", "--output", "o", "--target", "x86_64-windows", "a"]);
+        assert_eq!(is_windows(&all), Err(reads_no_source.clone()), "{step}");
+    }
+}

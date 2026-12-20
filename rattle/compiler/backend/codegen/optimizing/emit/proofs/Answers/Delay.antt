@@ -164,7 +164,7 @@ delay-needs-in_bounds-value-2 known =
 
 pub delay-needs-needs_frame-requires : goal.delay-needs-needs_frame-requires-goal
 delay-needs-needs_frame-requires known =
-    (known.requires.0, each_at _ _ _ _ known.requires.1 known.element-pieces.is)
+    (known.requires.0, each_at _ _ _ _ known.requires.1 known.element-pieces.is, known.requires.4)
 
 pub delay-root-loop-parents-preserved : goal.delay-root-loop-parents-preserved-goal
 delay-root-loop-parents-preserved known = grind (usual, elements)

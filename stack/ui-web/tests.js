@@ -535,3 +535,64 @@ async function scripts_talk_both_ways(wasm) {
     unmount();
     host.remove();
 }
+
+// What a component logs reaches the console once, source and message as
+// %s arguments, or the `log` option when the page gives one.
+function logs_reach_the_console(host, wasm) {
+    const seen = [];
+    const saved = {debug: console.debug, warn: console.warn};
+    console.debug = (...args) => seen.push(["debug", ...args]);
+    console.warn = (...args) => seen.push(["warn", ...args]);
+    try {
+        const stop = mount(host, new WebAssembly.Instance(wasm).exports);
+        host.querySelector("button").click();
+        stop();
+    } finally {
+        Object.assign(console, saved);
+    }
+    check(JSON.stringify(seen) === JSON.stringify([
+        ["debug", "%s: %s", "view", "shown 0"],
+        ["warn", "%s: %s", "chatty", "count %c1"],
+        ["debug", "%s: %s", "view", "shown 1"],
+    ]), "console got " + JSON.stringify(seen));
+
+    const records = [];
+    const stop = mount(host, new WebAssembly.Instance(wasm).exports, {log: (...r) => records.push(r)});
+    host.querySelector("button").click();
+    host.querySelector("button").click();
+    stop();
+    check(JSON.stringify(records) === JSON.stringify([
+        ["debug", "view", "shown 0"],
+        ["warn", "chatty", "count %c1"], ["debug", "view", "shown 1"],
+        ["warn", "chatty", "count %c2"], ["debug", "view", "shown 2"],
+    ]), "log option got " + JSON.stringify(records));
+}
+
+// ui_web::js: a fetch the app awaits, a page timer that calls back into
+// it, and a call with JSON arguments, each answer read on the Rust side.
+async function rust_calls_javascript_and_hears_back(wasm) {
+    const host = document.createElement("section");
+    document.body.append(host);
+    const unmount = mount(host, new WebAssembly.Instance(wasm).exports);
+    const log = () => Array.from(host.querySelectorAll("li"), li => li.textContent);
+    const settled = async count => {
+        for (let i = 0; i < 200 && log().length < count; i++) await new Promise(done => setTimeout(done, 5));
+    };
+    host.querySelector("#load").click();
+    check(log().length === 0, "a fetch starts after the event is handled");
+    await settled(1);
+    check(log()[0] === "load 200 hello there", "the fetch came back as a response: " + log());
+    host.querySelector("#tick").click();
+    await settled(5);
+    check(JSON.stringify(log().slice(1)) === JSON.stringify([
+        "tick message 1", "tick message 2", "tick message 3", "tick done 3",
+    ]), "the timer called back three times, then ended: " + log());
+    host.querySelector("#max").click();
+    await settled(6);
+    check(log()[5] === "max done 5", "Math.max got the JSON arguments: " + log());
+    host.querySelector("#missing").click();
+    await settled(7);
+    check(log()[6] === "max failed Cannot", "a missing function fails with its reason: " + log());
+    unmount();
+    host.remove();
+}

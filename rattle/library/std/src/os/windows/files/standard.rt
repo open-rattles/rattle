@@ -1,0 +1,32 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The three standard streams are not files to this part. Descriptors 0 to 2 are the console, a pipe or a file that the
+//! process was started with, and reading and writing them needs the console's own functions (`ReadConsoleW`,
+//! `WriteConsoleW`), which the part `streams` has. These three functions are the only places where `files` meets it.
+//! `stream_read` and `stream_write` call the functions of `streams` of the same names, and `close` of them does
+//! nothing.
+
+use crate::os::windows::streams;
+
+/// `read` of descriptor 0, 1 or 2.
+#[partial]
+#[unconfined]
+pub(super) unsafe fn stream_read(file: u32, buffer: *mut u8, size: usize) -> isize {
+    unsafe { streams::stream_read(file, buffer, size) }
+}
+
+/// `write` of descriptor 0, 1 or 2.
+#[partial]
+#[unconfined]
+pub(super) unsafe fn stream_write(file: u32, bytes: *const u8, size: usize) -> isize {
+    unsafe { streams::stream_write(file, bytes, size) }
+}
+
+/// `close` of descriptor 0, 1 or 2: 0, and the handle stays open. The standard handles of a process are shared (the
+/// output and the error are often one handle), and closing one would close the other's. Windows could not give the
+/// number to a later open anyway, since a descriptor here is a handle.
+pub(super) fn close_stream(file: u32) -> isize {
+    let _ = file;
+    0
+}

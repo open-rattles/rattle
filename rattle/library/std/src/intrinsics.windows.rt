@@ -177,11 +177,11 @@ pub unsafe fn pwritev2(
 }
 
 pub unsafe fn openat(directory: u32, path: *const u8, flags: u32, mode: u32, path_size: usize) -> isize {
-    -38
+    unsafe { crate::os::windows::files::openat(directory, path, flags, mode, path_size) }
 }
 
 pub unsafe fn close(file: u32) -> isize {
-    -38
+    unsafe { crate::os::windows::files::close(file) }
 }
 
 pub unsafe fn fstat(file: u32, status: *mut u8) -> isize {
@@ -201,7 +201,7 @@ pub unsafe fn ftruncate(file: u32, size: usize) -> isize {
 }
 
 pub unsafe fn lseek(file: u32, offset: usize, origin: u32) -> isize {
-    -38
+    unsafe { crate::os::windows::files::lseek(file, offset, origin) }
 }
 
 pub unsafe fn pread64(file: u32, buffer: *mut u8, size: usize, offset: usize) -> isize {

@@ -4,7 +4,6 @@
 -- Which operations are written for a stack pointer above the frame, and how.
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
-from Rattle.o3_emission.specs.Stances use red_zone
 from Rattle.wide_low.types use Loc
 from Rattle.x64.specs.State use rsp
 from Rattle.x64.types use Mem-Type as Mem, Op-Type as Op, Rm, Xm, vector-Long as Long
@@ -95,12 +94,14 @@ mod _ (top : ℕ) where
       Mem.Indexed base index scale (cond (eqb base.n rsp) (pos old -ℤ pos top) (pos old))
   lowered it = it
 
+  abbrev pub shift_of : Op → Op
+  shift_of it = elim (operand_of it) [ Some place ↦ with_operand it (lowered place) | None ↦ it ]
+
+-- `red_zone` is how many bytes below the stack pointer the code may use.
+mod _ (red_zone top : ℕ) where
   abbrev pub MayLower : (is_taken : Bool) → Mem → Type 0
   MayLower is_taken (Mem.Base base (pos old)) =
       (base.n ≡ rsp) × ((top ≤ red_zone) ⊎ ((is_taken ≡ false) × (top ≤ old + red_zone)))
   MayLower _ (Mem.Indexed base index _ (pos _)) =
       (base.n ≡ rsp) × ¬ (index.n ≡ rsp) × (top ≤ red_zone)
   MayLower _ _ = ⊥
-
-  abbrev pub shift_of : Op → Op
-  shift_of it = elim (operand_of it) [ Some place ↦ with_operand it (lowered place) | None ↦ it ]

@@ -39,6 +39,7 @@ STRUCTS = {
          "nFileSizeHigh", "nFileSizeLow", "nNumberOfLinks", "nFileIndexHigh", "nFileIndexLow"],
     ),
     "FileBasicInfo": ("FILE_BASIC_INFO", ["CreationTime", "LastAccessTime", "LastWriteTime", "ChangeTime", "FileAttributes"]),
+    "FileAttributeTagInfo": ("FILE_ATTRIBUTE_TAG_INFO", ["FileAttributes", "ReparseTag"]),
     "FileDispositionInfo": ("FILE_DISPOSITION_INFO", ["DeleteFile"]),
     "FileDispositionInfoEx": ("FILE_DISPOSITION_INFO_EX", ["Flags"]),
     "FileRenameInfo": ("FILE_RENAME_INFO", ["Flags", "RootDirectory", "FileNameLength", "FileName"]),
@@ -143,7 +144,7 @@ def parse_rows():
     """[(name, number)] of the arms of `errno_of`: the comment lines above an arm name its codes, in order."""
     text = read("error.rt")
     rows, named = [], 0
-    for m in re.finditer(r"((?:^ +// ERROR_[^\n]*\n)+) +([0-9 |]+) => E[A-Z]+,", text, re.M):
+    for m in re.finditer(r"((?:^ +// (?:ERROR_|WSAE)[^\n]*\n)+) +([0-9 |]+) => E[A-Z]+,", text, re.M):
         names = [n.strip() for n in re.sub(r"^ +// ", "", m.group(1), flags=re.M).replace("\n", " ").split(",") if n.strip()]
         numbers = [int(n) for n in m.group(2).split("|")]
         if len(names) != len(numbers):

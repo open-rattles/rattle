@@ -62,6 +62,17 @@ impl<T> Signals<T> {
         self.store
     }
 
+    /// Every live signal and how many readers it would wake, oldest slot
+    /// first, for a developer to inspect.
+    pub fn census(&self) -> Vec<(Signal, usize)> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| it.value.is_some())
+            .map(|(slot, it)| (Signal { store: self.store, slot, generation: it.generation }, it.readers.len()))
+            .collect()
+    }
+
     /// A new signal holding `value`.
     pub fn create(&mut self, value: T) -> Signal {
         match self.free.pop() {

@@ -1,0 +1,21 @@
+== exit_code
+exit=7
+== hello
+Hello from Rattle on Windows
+exit=0
+== heap
+Hello from Rattle (15 letters)
+exit=0
+== panic
+before
+exit=-1073741795
+== overflow
+depth 10000
+exit=-2147483645
+== memory
+to stderr: 3890
+total 280 kept 10 text 3890
+exit=3
+== exact
+pad ok
+exit=0

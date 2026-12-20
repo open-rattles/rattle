@@ -1,0 +1,109 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The parts of `files` that are only arithmetic: Linux's `open` flags as the arguments of `CreateFileW`, and the
+//! shape of a Windows name. They call no Windows function, so `tests/unproved/std_windows.sh` runs them on Linux.
+
+use crate::os::windows::consts::{
+    CREATE_ALWAYS, CREATE_NEW, FILE_ATTRIBUTE_READONLY, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_FLAG_WRITE_THROUGH, FILE_GENERIC_WRITE, FILE_WRITE_DATA, GENERIC_READ, GENERIC_WRITE, OPEN_ALWAYS,
+    OPEN_EXISTING, TRUNCATE_EXISTING,
+};
+use crate::os::windows::error::{EINVAL, EOPNOTSUPP};
+
+// ---- Linux's `open` flags (octal, `asm-generic/fcntl.h`, x86-64)
+
+pub const O_WRONLY: u32 = 0o1;
+pub const O_RDWR: u32 = 0o2;
+pub const O_CREAT: u32 = 0o100;
+pub const O_EXCL: u32 = 0o200;
+pub const O_TRUNC: u32 = 0o1000;
+pub const O_APPEND: u32 = 0o2000;
+pub const O_ASYNC: u32 = 0o20000;
+pub const O_DIRECT: u32 = 0o40000;
+pub const O_DSYNC: u32 = 0o10000;
+pub const O_DIRECTORY: u32 = 0o200000;
+pub const O_NOFOLLOW: u32 = 0o400000;
+pub const O_PATH: u32 = 0o10000000;
+/// `__O_TMPFILE | O_DIRECTORY`: the one flag that is two bits.
+pub const O_TMPFILE: u32 = 0o20200000;
+
+/// What `openat`'s `flags` and `mode` say, as `CreateFileW` takes them.
+#[derive(Clone, Copy)]
+pub struct Plan {
+    pub readable: bool,
+    pub writable: bool,
+    pub directory: bool,
+    pub nofollow: bool,
+    pub access: u32,
+    pub disposition: u32,
+    /// `FILE_FLAG_*` and `FILE_ATTRIBUTE_*` together, as the one argument of `CreateFileW`.
+    pub attributes: u32,
+}
+
+/// Linux's `flags` and `mode` of `openat` as a `Plan`, or the errno that refuses them. The table of the choices, each
+/// with the page that gives the Windows side, is in `open.rt`.
+pub fn plan_open(flags: u32, mode: u32) -> Result<Plan, u16> {
+    if flags & O_TMPFILE == O_TMPFILE || flags & O_PATH != 0 {
+        return Err(EOPNOTSUPP);
+    }
+    if flags & (O_DIRECT | O_ASYNC) != 0 || flags & 3 == 3 {
+        return Err(EINVAL);
+    }
+    let readable = flags & 3 != O_WRONLY;
+    let writable = flags & 3 != 0;
+    let append = writable && flags & O_APPEND != 0;
+    let create = flags & O_CREAT != 0;
+    let truncate = flags & O_TRUNC != 0;
+    let directory = flags & O_DIRECTORY != 0;
+    let nofollow = flags & O_NOFOLLOW != 0;
+    if truncate && !writable {
+        return Err(EINVAL);
+    }
+    // Linux checks the kind of the file before it truncates; here the kind is known only after the open, so a file that
+    // could be truncated by mistake is not opened at all.
+    if directory && (create || truncate) {
+        return Err(EINVAL);
+    }
+    // `FILE_FLAG_OPEN_REPARSE_POINT` "cannot be used with CREATE_ALWAYS" (the page of `CreateFileW`), and the
+    // truncation of a link itself is not something that Linux's flag means.
+    if nofollow && truncate {
+        return Err(EOPNOTSUPP);
+    }
+    let disposition = if create && flags & O_EXCL != 0 {
+        CREATE_NEW
+    } else if create && truncate {
+        CREATE_ALWAYS
+    } else if create {
+        OPEN_ALWAYS
+    } else if truncate {
+        TRUNCATE_EXISTING
+    } else {
+        OPEN_EXISTING
+    };
+    // `TRUNCATE_EXISTING` needs `FILE_WRITE_DATA`, which an append handle lacks (see `open.rt`). `std` never asks for
+    // it: its `OpenOptions` refuse `append` with `truncate` unless the file is new.
+    if append && disposition == TRUNCATE_EXISTING {
+        return Err(EOPNOTSUPP);
+    }
+    // As Rust's `OpenOptions` does. `TRUNCATE_EXISTING` has to have the bit `GENERIC_WRITE` itself: `CreateFileW`
+    // answers `ERROR_INVALID_PARAMETER` for `FILE_GENERIC_WRITE`, which holds the same file rights (measured).
+    let mut access: u32 = 0;
+    if readable {
+        access |= GENERIC_READ;
+    }
+    if writable {
+        access |= if append { FILE_GENERIC_WRITE & !FILE_WRITE_DATA } else { GENERIC_WRITE };
+    }
+    let mut attributes: u32 = FILE_FLAG_BACKUP_SEMANTICS;
+    if nofollow {
+        attributes |= FILE_FLAG_OPEN_REPARSE_POINT;
+    }
+    if flags & O_DSYNC != 0 {
+        attributes |= FILE_FLAG_WRITE_THROUGH;
+    }
+    if create && mode & 0o200 == 0 {
+        attributes |= FILE_ATTRIBUTE_READONLY;
+    }
+    Ok(Plan { readable, writable, directory, nofollow, access, disposition, attributes })
+}

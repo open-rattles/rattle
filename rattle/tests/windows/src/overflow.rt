@@ -1,0 +1,11 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+fn deep(n: u64) -> u64 {
+    if n == 0 { 0 } else { deep(n - 1) + std::hint::black_box(1) }
+}
+
+fn main() {
+    println!("depth {}", deep(std::hint::black_box(10_000)));
+    println!("depth {}", deep(std::hint::black_box(1_000_000_000)));
+}

@@ -15,7 +15,7 @@ Rules:
 | `NOTICE` | edited | Upstream's notice kept; a paragraph saying this is a community fork added |
 | `README.md` | edited | Fork name, how to contribute, roadmap and governance links |
 | `rattle/REPO.bazel` | edited | `tests/packages` is a module of its own (#69) |
-| `rattle/docs/REFERENCE.md` | edited | How to use a package through Buzztail (#69); `--target x86_64-windows`, which `build` refuses, and the files `NAME.windows.rt` (#294); a Windows `rattle` reads a root given with `\` (#291) |
+| `rattle/docs/REFERENCE.md` | edited | How to use a package through Buzztail (#69); `--target x86_64-windows`, which `build` refuses, the files `NAME.windows.rt` and `link` through the program `link_windows` (#294); a Windows `rattle` reads a root given with `\`, and `#![targets]` may list `x86_64-windows` (#291) |
 | `rattle/examples/zlib/benchmark/README.md` | edited | Document the warm-up for large files (#90) |
 | `rattle/examples/zlib/benchmark/time-batch.js` | edited | Warm up even when every partner file is at least 12 MiB (#90) |
 | `rattle/library/std/README.md` | edited | Say the resolver keeps a nameserver whose IPv6 address has a zone (#148, #105) |
@@ -151,7 +151,7 @@ Rules:
 | `rattle/third_party/rust/compiler/typeck/src/checker/structs.rt` | edited | Only the library may name the field of a `Win64Fn`, as for `PinRef`'s, since it holds an `ExternFn` that user code could call with the C convention (#294) |
 | `rattle/compiler/backend/abi/ffi/README.md` | edited | Section on `"win64"`: what it does and what it does not (#294) |
 | `rattle/compiler/cli/src/messages/compile.rt` | edited | The two layout messages say foreign code, not C, since `"win64"` is foreign code too (#294) |
-| `rattle/compiler/resolve/tests/src/errors.rt` | edited | Tests for malformed and repeated `#[inline]` (#121) |
+| `rattle/compiler/resolve/tests/src/errors.rt` | edited | Tests for malformed and repeated `#[inline]` (#121), and that `#![targets]` may list `x86_64-windows` (#291) |
 | `rattle/compiler/syntax/expand/src/erase/attribute.rt` | edited | Accept boolean values in inert attributes and require each literal to fill the entire value (#101) |
 | `rattle/compiler/syntax/expand/src/fragment.rt` | edited | Share the literal check with inert attribute erasure (#101) |
 | `rattle/compiler/syntax/expand/tests/src/lib.rt` | edited | Register regression tests for inert attribute values (#101) |
@@ -253,11 +253,11 @@ Rules:
 | `rattle/library/std/specs/Allows.antt` | edited | The system calls of the DNS settings' functions that may read an interface's index, which #148 left out, so that std's theorem holds again |
 | `rattle/compiler/cli/rattle/src/build/crates.rt` | edited | A crate says whether it is built for Windows (#294) |
 | `rattle/compiler/cli/rattle/src/build/jobs.rt` | edited | A build's session is told the target (#294) |
-| `rattle/compiler/cli/src/arguments.rt` | edited | `--target`, and the steps that refuse `x86_64-windows` (#294), `build` too, since it writes only ELF files; a Windows program spells each source root with `/` (#291) |
-| `rattle/compiler/cli/src/steps.rt` | edited | A step's session is told the target (#294) |
+| `rattle/compiler/cli/src/arguments.rt` | edited | `--target`, and the steps that refuse `x86_64-windows` (#294), `build` too, since it writes only ELF files, except `link`, which only `link_windows` does (#294); a Windows program spells each source root with `/` (#291) |
+| `rattle/compiler/cli/src/steps.rt` | edited | A step's session is told the target (#294); `link_inputs` refuses the Windows target and names `link_windows`, and `open_objects` is public for it |
 | `rattle/compiler/driver/src/modules.rt` | edited | For Windows, `NAME.windows.rt` takes the place of `NAME.rt` (#294) |
 | `rattle/compiler/driver/src/session.rt` | edited | The session holds the target (#294) |
-| `rattle/compiler/driver/tests/src/lib.rt` | edited | Run the tests of the twin rule (#294), of the Windows spelling of source roots (#291) and of `build` refusing the Windows target (#294) |
+| `rattle/compiler/driver/tests/src/lib.rt` | edited | Run the tests of the twin rule (#294), of the Windows spelling of source roots (#291) and of `build` refusing the Windows target and of `link` taking it (#294) |
 | `rattle/tests/unproved/BUILD.bazel` | edited | Run the test of `--target`, the test of the Windows part of `std` and the test of the Windows twins of `std::path` (#294) |
 | `rattle/compiler/driver/src/modules/again.rt` | edited | A reload checks the files with the same rule (#294) |
 | `antt/crates/antt/tests/mutual_confirmation_cost.rs` | edited | Mutual blocks cut by call components (#488): the side without sibling calls keeps its three functions joined in a ring, so both sides are still one whole block |
@@ -272,7 +272,7 @@ Rules:
 | `antt/crates/antt/tests/descent_second_reading/strikes.rs` | edited | Mutual blocks cut by call components (#488): the renamed reject fixture `ACallOfABlockToAFunctionOnAnotherTypeDoesNotGetSmaller` is one more fixture pinned NotStructural whose calls descend as written (38) |
 | `rattle/tests/ffi/callbacks/callers.c` | edited | A C function of the test was named `call_once`, which `stdlib.h` declares in C23 (glibc 2.43; C23 is the default of gcc 15), so the file did not compile there: renamed |
 | `antt/crates/antt-elab/src/matter/tests.rs` | edited | Windows: file names found by the source scans are told with `/` (#16) |
-| `antt/crates/antt-elab/src/project.rs` | edited | Windows: a test (in `mod tests`) makes its link through `try_link` (#16) |
+| `antt/crates/antt-elab/src/project.rs` | edited | Windows: a test (in `mod tests`) makes its link through `try_link`; a folder is resolved by itself and not by the real path of the folder above it, since its name can be spelled as an 8.3 short name or in another case (#16) |
 | `antt/crates/antt-elab/src/project/file/tests.rs` | edited | Windows: links through `try_link`, refusal texts told with `/`, one test ignored there (#16) |
 | `antt/crates/antt-elab/src/tests/below.rs` | edited | Windows: links through `try_link`, one test ignored there for want of a build id, a folder's date left out of `holds` (#16) |
 | `antt/crates/antt-elab/src/tests/below/archive.rs` | edited | Windows: one test ignored, as a path through a file reads as not found there (#16) |
@@ -318,3 +318,57 @@ Rules:
 | `antt/tools/recursion-audit/allowed.txt` | edited | Excuse `antt_matches::rec::together::one_part`, whose recursion through `together` is three levels at most: a part of a cut `mutual` block is not cut again |
 | `rattle/NOTICE` | edited | Name what is ported from or follows Rust's standard library for Windows: the four twins of `std::path`, the command-line parser, and the splitting and joining of path lists in `std::env` (#294) |
 | `rattle/library/std/generate-linux.sh` | edited | After it writes `src/os/linux.rt`, run the seam generator, so that the Windows twins `os/linux.windows.rt` and `intrinsics.windows.rt` are written in the same step (#294) |
+| `rattle/compiler/backend/codegen/src/lib.rt` | edited | Modules `fills`, `program` and `system_calls` are public, for `compiler/backend/windows` (#294) |
+| `rattle/compiler/backend/codegen/src/program.rt` | edited | `declare_main` and `byte_routines` are public, for `compiler/backend/windows` (#294) |
+| `rattle/compiler/backend/codegen/src/fills.rt` | edited | `unproved`, `check_short` and `holders` are public, for `compiler/backend/windows` (#294) |
+| `rattle/compiler/backend/codegen/src/system_calls.rt` | edited | `in_objects` is public, for `compiler/backend/windows` (#294) |
+| `rattle/compiler/backend/link/src/lib.rt` | edited | Modules `contents`, `elf`, `layout`, `parts`, `reach`, `section` and `stubs` are public, for `compiler/backend/windows` (#294) |
+| `rattle/compiler/backend/link/src/parts.rt` | edited | The fields of `Parts` are public, for `compiler/backend/windows` (#294) |
+| `rattle/compiler/backend/runtime/src/lib.rt` | edited | Module `inputs`, and `at`, `routine`, `settings`, `table_bytes`, `breakpoint`, `ud2` and the thread helpers `fill_in_pointers` and `record_settings` are public, for `compiler/backend/windows` (#294) |
+| `rattle/compiler/backend/runtime/src/fills.rt` | edited | `make_tables` is public, for `compiler/backend/windows` (#294) |
+| `rattle/compiler/backend/runtime/src/wanted.rt` | edited | `Calls::has` is public, for `compiler/backend/windows` (#294) |
+| `rattle/compiler/cli/src/stored.rt` | edited | `load_crossings` and `load_reached` are public, for `compiler/cli/link_windows` (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emission/given/lemmas/Joined.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emission/tests/lemmas/Relay.antt` | edited | Tests take the red zone as an argument (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emission/tests/lemmas/Right.antt` | edited | Tests take the red zone as an argument (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emission/tests/lemmas/Stacking.antt` | edited | Tests take the red zone as an argument (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emission/tests/lemmas/Standing.antt` | edited | Tests take the red zone as an argument (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emission/tests/lemmas/Unrelated.antt` | edited | Tests take the red zone as an argument (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emission/theory/lemmas/Calls.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emission/theory/lemmas/Lines.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emission/theory/lemmas/Single/Shifting.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emission/theory/lemmas/Standing.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emission/theory/lemmas/Theorem.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emission/theory/specs/Assembled.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emission/theory/specs/Internal/Setup.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emission/theory/specs/Rewritten.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emission/theory/specs/Stances.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/lemmas/Assembling.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/lemmas/Basing.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/lemmas/Planning.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/lemmas/Shifting.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/proofs/Answers/Delay.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/proofs/Answers/Plan.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/proofs/Answers/Root.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/proofs/Answers/Shift.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/proofs/Invariants/Plan.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/specs/Planned.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/specs/Shifted.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/specs/TheConstants.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/src/delay.rt` | edited | The pass takes the red zone as an argument instead of a constant (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/src/lib.rt` | edited | The pass takes the red zone as an argument instead of a constant (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/src/pieces.rt` | edited | The pass takes the red zone as an argument instead of a constant (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/src/plan.rt` | edited | The pass takes the red zone as an argument instead of a constant (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/src/shift.rt` | edited | The pass takes the red zone as an argument instead of a constant (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/src/stack.rt` | edited | The pass takes the red zone as an argument instead of a constant (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/tests/src/main.rt` | edited | Tests pass the red zone; cases with zone 0 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/tests/stack/src/main.rt` | edited | Tests pass the red zone; cases with zone 0 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/emit/tests/stdout` | edited | Tests pass the red zone; cases with zone 0 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/passes/src/options.rt` | edited | New field `red_zone` (usual: 128) (#294) |
+| `rattle/compiler/backend/codegen/optimizing/passes/tests/order/src/main.rt` | edited | Test sets the new `Options` field (#294) |
+| `rattle/compiler/backend/codegen/optimizing/pipeline/proofs/Answers/Root.antt` | edited | The red zone is a parameter of the theory instead of the constant 128 (#294) |
+| `rattle/compiler/backend/codegen/optimizing/pipeline/src/lib.rt` | edited | The pass takes the red zone as an argument instead of a constant (#294) |
+| `rattle/compiler/backend/tests/pause/src/tests.rt` | edited | Test sets the new `Options` field (#294) |
+| `rattle/compiler/resolve/src/collect/options.rt` | edited | `BuildTarget::X64Windows`: `#![targets("x86_64-windows")]` is accepted, and the interface file keeps it (#291) |
+| `rattle/compiler/resolve/specs/Formats/CollectOptionsBuildTarget.antt` | edited | The format of a target has its second value (#291) |
+| `rattle/compiler/resolve/tests/src/fixture.rt` | edited | `core_listing`, the small `core` with a `#![targets(..)]` line (#291) |

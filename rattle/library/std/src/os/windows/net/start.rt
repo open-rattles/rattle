@@ -1,0 +1,78 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `WSAStartup`, once. Winsock has to be started before the first socket (`WSANOTINITIALISED` otherwise), and `std`
+//! has no `main` of its own to do it in, so the first `socket` does it.
+//!
+//! Under threads the state is one atomic with four values. A thread that finds `NOT_YET` takes it to `RUNNING` with a
+//! compare-and-swap (one wins), calls `WSAStartup`, and stores `STARTED` or `FAILED` (with the errno). A thread that
+//! finds `RUNNING` sleeps a millisecond and looks again (`Sleep(1)`: it lets a thread of lower priority run too, which
+//! `Sleep(0)` does not). So `WSAStartup` is called by one thread, once, and every thread that goes on has seen
+//! `STARTED` with Acquire, which the winner stored with Release. `WSACleanup` is never called: the process ends. A
+//! failed start is remembered: `socket` answers the same error for ever.
+
+use core::sync::atomic::{AtomicU32, Ordering};
+
+use crate::os::windows::consts::WINSOCK_VERSION;
+use crate::os::windows::error::{EPROTONOSUPPORT, errno_of};
+use crate::os::windows::kernel32::Sleep;
+use crate::os::windows::types::WsaData;
+use crate::os::windows::ws2_32::{WSACleanup, WSAStartup};
+
+const NOT_YET: u32 = 0;
+const RUNNING: u32 = 1;
+const STARTED: u32 = 2;
+const FAILED: u32 = 3;
+
+static STATE: AtomicU32 = AtomicU32::new(NOT_YET);
+static FAILURE: AtomicU32 = AtomicU32::new(0);
+
+/// Makes sure that Winsock is started. `Err(errno)` if it cannot be.
+#[partial]
+#[unconfined]
+pub fn start() -> Result<(), u16> {
+    loop {
+        match STATE.load(Ordering::Acquire) {
+            STARTED => return Ok(()),
+            FAILED => return Err(FAILURE.load(Ordering::Acquire) as u16),
+            RUNNING => Sleep(1),
+            _ => {
+                if STATE.compare_exchange(NOT_YET, RUNNING, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                    return run();
+                }
+            }
+        }
+    }
+}
+
+#[partial]
+#[unconfined]
+fn run() -> Result<(), u16> {
+    let mut data = WsaData {
+        version: 0,
+        high_version: 0,
+        max_sockets: 0,
+        max_udp_datagram: 0,
+        vendor_info: 0 as *mut u8,
+        description: [0; 257],
+        system_status: [0; 129],
+    };
+    let code = unsafe { WSAStartup(WINSOCK_VERSION, &mut data as *mut WsaData) };
+    if code != 0 {
+        // `WSAStartup` gives the code itself (the page), not through `WSAGetLastError`.
+        return fail(errno_of(code as u32));
+    }
+    if data.version != WINSOCK_VERSION {
+        // The page: if the version that comes back is not usable, call `WSACleanup` and give up.
+        unsafe { WSACleanup() };
+        return fail(EPROTONOSUPPORT);
+    }
+    STATE.store(STARTED, Ordering::Release);
+    Ok(())
+}
+
+fn fail(errno: u16) -> Result<(), u16> {
+    FAILURE.store(errno as u32, Ordering::Release);
+    STATE.store(FAILED, Ordering::Release);
+    Err(errno)
+}

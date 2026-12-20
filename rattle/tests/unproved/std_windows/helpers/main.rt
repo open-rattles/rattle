@@ -1,19 +1,21 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Runs the plain code of `std::os::windows`: the UTF-8 and UTF-16 conversions of `wide.rt`, and the table of
-//! `error.rt`. The test script copies the two files to `os/windows/`, so that they are modules of this program as
-//! they are in `std`. The program gives them the two things that they import from outside: `vec`, and `kernel32`
-//! (in `os/windows.rt`) with a `GetLastError` that says that nothing failed. It returns the number of the first
-//! check that fails, and 0 if all pass.
+//! Runs the plain code of `std::os::windows`: the UTF-8 and UTF-16 conversions of `wide.rt`, the table of `error.rt`,
+//! and the arithmetic of `files/pure.rt` (Linux's `open` flags as Windows' arguments, and the shape of a name). The
+//! test script copies the files to `os/windows/`, so that they are modules of this program as they are in `std`. The
+//! program gives them the two things that they import from outside: `vec`, and `kernel32` (in `os/windows.rt`) with a
+//! `GetLastError` that says that nothing failed. It returns the number of the first check that fails, and 0 if all
+//! pass.
 
+mod net;
 mod os;
 
 mod vec {
     pub use std::vec::Vec;
 }
 
-use os::windows::{error, wide};
+use os::windows::{consts, error, files::pure, paths, wide};
 
 fn main() -> u8 {
     // U+00C4 (2 bytes), U+20AC (3 bytes), U+1D11E (4 bytes, a surrogate pair), then the zero.
@@ -54,7 +56,8 @@ fn main() -> u8 {
     if unsafe { wide::length_of(zero_ended.as_ptr()) } != 2 {
         return 8;
     }
-    // Rows of the error table: not found, exists, access denied, a code that is not in it, and one that is not an error.
+    // Rows of the error table: not found, exists, access denied, a code that is not in it, and one that is not an
+    // error.
     if error::errno_of(2) != error::ENOENT || error::errno_of(183) != error::EEXIST || error::errno_of(5) != error::EACCES {
         return 9;
     }
@@ -64,6 +67,339 @@ fn main() -> u8 {
     // `fail` is minus the errno of GetLastError, which is 0 here.
     if error::fail() != -(error::EIO as isize) {
         return 11;
+    }
+    let files = files_checks();
+    if files != 0 {
+        return 11 + files;
+    }
+    // The script compares this number with the largest `return N;` of the file, so that a check that is added and not
+    // counted, or a program that does not run its checks, shows.
+    println!("helpers: {} checks passed", 11 + LAST_FILES_CHECK);
+    0
+}
+
+/// The number of the last check of `files_checks`, which main adds to its own 11.
+const LAST_FILES_CHECK: u8 = 75;
+
+/// The codes of Windows that the calls of `files` can meet, each with the errno that it becomes. The number of the
+/// first wrong row, 0 if all are right.
+fn errors_of_files() -> u8 {
+    // `ERROR_FILE_NOT_FOUND`, `ERROR_PATH_NOT_FOUND`, `ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION`,
+    // `ERROR_FILE_EXISTS`, `ERROR_ALREADY_EXISTS`, `ERROR_INVALID_HANDLE`, `ERROR_DISK_FULL`, `ERROR_HANDLE_DISK_FULL`,
+    // `ERROR_TOO_MANY_OPEN_FILES`, `ERROR_DIRECTORY`, `ERROR_INVALID_NAME`, `ERROR_BROKEN_PIPE`, `ERROR_NO_DATA`,
+    // `ERROR_NEGATIVE_SEEK`, `ERROR_INVALID_PARAMETER`, `ERROR_INVALID_FUNCTION`, `ERROR_FILENAME_EXCED_RANGE`,
+    // `ERROR_WRITE_PROTECT`, `ERROR_NOT_READY`, `ERROR_LOCK_VIOLATION`, `ERROR_NOT_ENOUGH_MEMORY`,
+    // `ERROR_FILE_TOO_LARGE`, `ERROR_SEEK_ON_DEVICE`, `ERROR_CANT_ACCESS_FILE`, `ERROR_STOPPED_ON_SYMLINK`,
+    // `ERROR_NOT_SUPPORTED`, and two that have no row (they are `EIO`): `ERROR_NO_SYSTEM_RESOURCES` (1450) and
+    // `ERROR_HANDLE_EOF` (38), which a caller answers itself.
+    let rows: [(u32, u16); 29] = [
+        (2, error::ENOENT), (3, error::ENOENT), (5, error::EACCES), (32, error::EBUSY), (80, error::EEXIST),
+        (183, error::EEXIST), (6, error::EBADF), (112, error::ENOSPC), (39, error::ENOSPC), (4, error::EMFILE),
+        (267, error::ENOTDIR), (123, error::EINVAL), (109, error::EPIPE), (232, error::EPIPE), (131, error::EINVAL),
+        (87, error::EINVAL), (1, error::EINVAL), (206, error::ENAMETOOLONG), (19, error::EROFS), (21, error::ENODEV),
+        (33, error::EAGAIN), (8, error::ENOMEM), (223, error::EFBIG), (132, error::ESPIPE), (1920, error::EACCES),
+        (681, error::ELOOP), (50, error::EOPNOTSUPP), (1450, error::EIO), (38, error::EIO),
+    ];
+    let mut at = 0;
+    while at < rows.len() {
+        if error::errno_of(rows[at].0) != rows[at].1 {
+            return at as u8 + 1;
+        }
+        at += 1;
+    }
+    0
+}
+
+/// `plan_open` and the helpers of names, which the calls of `files` use. The number of the first check that fails, 0 if
+/// none.
+fn files_checks() -> u8 {
+    let wrong = errors_of_files();
+    if wrong != 0 {
+        return wrong;
+    }
+    let read_rights = consts::GENERIC_READ;
+    let write_rights = consts::GENERIC_WRITE;
+    let append_rights = consts::FILE_GENERIC_WRITE & !consts::FILE_WRITE_DATA;
+    let backup = consts::FILE_FLAG_BACKUP_SEMANTICS;
+    // The access rights: `O_RDONLY`, `O_WRONLY`, `O_RDWR`.
+    match pure::plan_open(0, 0o644) {
+        Ok(plan) if plan.access == read_rights && plan.disposition == consts::OPEN_EXISTING && plan.attributes == backup
+            && plan.readable && !plan.writable => {}
+        _ => return 30,
+    }
+    match pure::plan_open(pure::O_WRONLY, 0) {
+        Ok(plan) if plan.access == write_rights && !plan.readable && plan.writable => {}
+        _ => return 31,
+    }
+    match pure::plan_open(pure::O_RDWR, 0) {
+        Ok(plan) if plan.access == read_rights | write_rights => {}
+        _ => return 32,
+    }
+    // Append: no `FILE_WRITE_DATA`, so that Windows appends. A read-only open with `O_APPEND` is a read-only open.
+    match pure::plan_open(pure::O_WRONLY | pure::O_APPEND, 0) {
+        Ok(plan) if plan.access == append_rights && plan.access & consts::FILE_WRITE_DATA == 0 => {}
+        _ => return 33,
+    }
+    match pure::plan_open(pure::O_RDWR | pure::O_APPEND, 0) {
+        Ok(plan) if plan.access == read_rights | append_rights => {}
+        _ => return 34,
+    }
+    match pure::plan_open(pure::O_APPEND, 0) {
+        Ok(plan) if plan.access == read_rights => {}
+        _ => return 35,
+    }
+    // The creation table.
+    let w = pure::O_WRONLY;
+    let creates: [(u32, u32); 6] = [
+        (w | pure::O_CREAT | pure::O_EXCL, consts::CREATE_NEW),
+        (w | pure::O_CREAT | pure::O_TRUNC, consts::CREATE_ALWAYS),
+        (w | pure::O_CREAT, consts::OPEN_ALWAYS),
+        (w | pure::O_TRUNC, consts::TRUNCATE_EXISTING),
+        (w | pure::O_CREAT | pure::O_EXCL | pure::O_TRUNC, consts::CREATE_NEW),
+        (w | pure::O_EXCL, consts::OPEN_EXISTING),
+    ];
+    let mut at = 0;
+    while at < creates.len() {
+        match pure::plan_open(creates[at].0, 0o644) {
+            Ok(plan) if plan.disposition == creates[at].1 => {}
+            _ => return 36,
+        }
+        at += 1;
+    }
+    match pure::plan_open(w | pure::O_APPEND | pure::O_CREAT | pure::O_TRUNC, 0o644) {
+        Ok(plan) if plan.disposition == consts::CREATE_ALWAYS && plan.access == append_rights => {}
+        _ => return 37,
+    }
+    // The refusals, each with its errno.
+    let refused: [(u32, u16); 10] = [
+        (3, error::EINVAL),
+        (pure::O_DIRECT, error::EINVAL),
+        (pure::O_ASYNC, error::EINVAL),
+        (pure::O_TRUNC, error::EINVAL),
+        (pure::O_TMPFILE | w, error::EOPNOTSUPP),
+        (pure::O_PATH, error::EOPNOTSUPP),
+        (w | pure::O_APPEND | pure::O_TRUNC, error::EOPNOTSUPP),
+        (pure::O_DIRECTORY | pure::O_CREAT, error::EINVAL),
+        (pure::O_DIRECTORY | w | pure::O_TRUNC, error::EINVAL),
+        (w | pure::O_NOFOLLOW | pure::O_TRUNC, error::EOPNOTSUPP),
+    ];
+    let mut at = 0;
+    while at < refused.len() {
+        match pure::plan_open(refused[at].0, 0o644) {
+            Err(errno) if errno == refused[at].1 => {}
+            _ => return 38,
+        }
+        at += 1;
+    }
+    // `O_DIRECTORY` and `O_NOFOLLOW` are kept for the check after the open; `O_NOFOLLOW` opens the link itself.
+    match pure::plan_open(pure::O_DIRECTORY, 0) {
+        Ok(plan) if plan.directory && !plan.nofollow && plan.attributes == backup => {}
+        _ => return 39,
+    }
+    match pure::plan_open(pure::O_NOFOLLOW, 0) {
+        Ok(plan) if plan.nofollow && plan.attributes == backup | consts::FILE_FLAG_OPEN_REPARSE_POINT => {}
+        _ => return 40,
+    }
+    // The mode: only the owner's write bit, and only for a file that is made.
+    match pure::plan_open(w | pure::O_CREAT, 0o444) {
+        Ok(plan) if plan.attributes == backup | consts::FILE_ATTRIBUTE_READONLY => {}
+        _ => return 41,
+    }
+    match pure::plan_open(w | pure::O_CREAT, 0o200) {
+        Ok(plan) if plan.attributes == backup => {}
+        _ => return 42,
+    }
+    match pure::plan_open(w, 0o444) {
+        Ok(plan) if plan.attributes == backup => {}
+        _ => return 43,
+    }
+    match pure::plan_open(w | pure::O_DSYNC, 0) {
+        Ok(plan) if plan.attributes == backup | consts::FILE_FLAG_WRITE_THROUGH => {}
+        _ => return 44,
+    }
+    // Flags that mean nothing here change nothing: `O_NONBLOCK`, `O_NOCTTY`, `O_NOATIME`, `O_CLOEXEC`.
+    match pure::plan_open(0o4000 | 0o400 | 0o1000000 | 0o2000000, 0) {
+        Ok(plan)
+            if plan.access == read_rights
+                && plan.disposition == consts::OPEN_EXISTING
+                && plan.attributes == backup => {}
+        _ => return 45,
+    }
+    // Names. A name is zero-ended, so the shortest has two units.
+    let drive: [u16; 4] = [0x43, 0x3A, 0x5C, 0];
+    let relative: [u16; 4] = [0x61, 0x5C, 0x62, 0];
+    let rooted: [u16; 3] = [0x2F, 0x61, 0];
+    let short: [u16; 2] = [0x61, 0];
+    if !paths::pure::is_anchored(&drive)
+        || paths::pure::is_anchored(&relative)
+        || !paths::pure::is_anchored(&rooted)
+        || paths::pure::is_anchored(&short)
+    {
+        return 46;
+    }
+    let verbatim: [u16; 8] = [0x5C, 0x5C, 0x3F, 0x5C, 0x43, 0x3A, 0x5C, 0];
+    let device: [u16; 6] = [0x2F, 0x2F, 0x2E, 0x2F, 0x61, 0];
+    if !paths::pure::is_prefixed(&verbatim) || paths::pure::is_prefixed(&drive) || !paths::pure::is_prefixed(&device) {
+        return 47;
+    }
+    // `\\?\C:\x` is `C:\x`, `\\?\UNC\s\h` is `\\s\h`, and back.
+    let local: [u16; 8] = [0x5C, 0x5C, 0x3F, 0x5C, 0x43, 0x3A, 0x5C, 0x78];
+    if paths::pure::strip_verbatim(&local).as_slice() != [0x43u16, 0x3A, 0x5C, 0x78].as_slice() {
+        return 48;
+    }
+    let unc: [u16; 11] = [0x5C, 0x5C, 0x3F, 0x5C, 0x55, 0x4E, 0x43, 0x5C, 0x73, 0x5C, 0x68];
+    if paths::pure::strip_verbatim(&unc).as_slice() != [0x5Cu16, 0x5C, 0x73, 0x5C, 0x68].as_slice() {
+        return 49;
+    }
+    // A volume that has no drive letter keeps its prefix: without it the name would be a relative one.
+    let guid: [u16; 12] = [0x5C, 0x5C, 0x3F, 0x5C, 0x56, 0x6F, 0x6C, 0x7B, 0x31, 0x7D, 0x5C, 0x78];
+    if paths::pure::strip_verbatim(&guid).as_slice() != guid.as_slice() {
+        return 52;
+    }
+    let c_path: [u16; 4] = [0x43, 0x3A, 0x5C, 0x78];
+    let verbatim_c: [u16; 9] = [0x5C, 0x5C, 0x3F, 0x5C, 0x43, 0x3A, 0x5C, 0x78, 0];
+    if paths::pure::verbatim_of(&c_path).as_slice() != verbatim_c.as_slice() {
+        return 50;
+    }
+    let share: [u16; 5] = [0x5C, 0x5C, 0x73, 0x5C, 0x68];
+    let verbatim_share: [u16; 12] = [0x5C, 0x5C, 0x3F, 0x5C, 0x55, 0x4E, 0x43, 0x5C, 0x73, 0x5C, 0x68, 0];
+    if paths::pure::verbatim_of(&share).as_slice() != verbatim_share.as_slice() {
+        return 51;
+    }
+    paths_checks()
+}
+
+/// The units of an ASCII text, zero-ended.
+fn units(text: &[u8]) -> Vec<u16> {
+    let mut out: Vec<u16> = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        out.push(text[at] as u16);
+        at += 1;
+    }
+    out.push(0);
+    out
+}
+
+/// The units of an ASCII text, without a zero.
+fn bare(text: &[u8]) -> Vec<u16> {
+    let mut out = units(text);
+    out.pop();
+    out
+}
+
+/// `paths/pure.rt`: the length of a name, the shape of a relative name, how a one-component name is joined, and whether
+/// the file that was opened is where the directory says. The number of the first check that fails, 0 if none.
+fn paths_checks() -> u8 {
+    let p = paths::pure::units_from;
+    // The length: empty is `ENOENT`, 32,767 units are the most, the zero is not counted.
+    if p(&[]) != Err(error::ENOENT) {
+        return 53;
+    }
+    let most = vec![b'a'; 32_767];
+    match p(&most) {
+        Ok(found) if found.len() == 32_768 && found[32_767] == 0 => {}
+        _ => return 54,
+    }
+    let too_long = vec![b'a'; 32_768];
+    if p(&too_long) != Err(error::ENAMETOOLONG) {
+        return 55;
+    }
+    if p(&[b'a', 0, b'b']) != Err(error::EINVAL) {
+        return 56;
+    }
+    // The shape of a relative name.
+    let shape = paths::pure::shape_of;
+    if shape(&units(b"foo")) != paths::pure::SHAPE_ONE
+        || shape(&units(b"foo.")) != paths::pure::SHAPE_ONE
+        || shape(&units(b"bar ")) != paths::pure::SHAPE_ONE
+        || shape(&units(b"nul")) != paths::pure::SHAPE_ONE
+        || shape(&units(b"...")) != paths::pure::SHAPE_ONE
+    {
+        return 57;
+    }
+    if shape(&units(b".")) != paths::pure::SHAPE_DOT {
+        return 58;
+    }
+    if shape(&units(b"a/b")) != paths::pure::SHAPE_BELOW
+        || shape(&units(b"a\\b")) != paths::pure::SHAPE_BELOW
+        || shape(&units(b"a/")) != paths::pure::SHAPE_BELOW
+        || shape(&units(b"./a")) != paths::pure::SHAPE_BELOW
+    {
+        return 59;
+    }
+    if shape(&units(b"..")) != paths::pure::SHAPE_ESCAPES
+        || shape(&units(b"a/../b")) != paths::pure::SHAPE_ESCAPES
+        || shape(&units(b"../a")) != paths::pure::SHAPE_ESCAPES
+        || shape(&units(b"a/..")) != paths::pure::SHAPE_ESCAPES
+    {
+        return 60;
+    }
+    // A name of one component goes to Windows as it is written, after the base in its `\\?\` form.
+    let base = bare(b"\\\\?\\C:\\dir");
+    if paths::pure::join_one(&base, &units(b"foo.")).as_slice() != units(b"\\\\?\\C:\\dir\\foo.").as_slice() {
+        return 61;
+    }
+    if paths::pure::join_one(&base, &units(b"bar ")).as_slice() != units(b"\\\\?\\C:\\dir\\bar ").as_slice() {
+        return 62;
+    }
+    if paths::pure::join_one(&bare(b"\\\\?\\C:\\"), &units(b"x")).as_slice() != units(b"\\\\?\\C:\\x").as_slice() {
+        return 63;
+    }
+    let joined = paths::pure::join_below(&bare(b"C:\\dir"), &units(b"a/b/c"));
+    if joined.as_slice() != units(b"C:\\dir\\a\\b\\c").as_slice() {
+        return 64;
+    }
+    // Is the file where the directory puts it?
+    let is_there = paths::pure::is_where_expected;
+    let one = paths::pure::SHAPE_ONE;
+    let below = paths::pure::SHAPE_BELOW;
+    let dot = paths::pure::SHAPE_DOT;
+    let escapes = paths::pure::SHAPE_ESCAPES;
+    if !is_there(&base, &bare(b"\\\\?\\C:\\dir\\foo"), one) {
+        return 65;
+    }
+    if !is_there(&base, &bare(b"\\\\?\\c:\\DIR\\foo."), one) {
+        return 66;
+    }
+    // The base was replaced by a junction that leads to `C:\other`.
+    if is_there(&base, &bare(b"\\\\?\\C:\\other\\foo"), one) {
+        return 67;
+    }
+    // A file in a deeper directory is not a name of one component, and a name that only begins like the base is not in
+    // it.
+    if is_there(&base, &bare(b"\\\\?\\C:\\dir\\sub\\foo"), one) {
+        return 68;
+    }
+    if is_there(&base, &bare(b"\\\\?\\C:\\dir2\\foo"), one) || is_there(&base, &bare(b"\\\\?\\C:\\dirfoo"), one) {
+        return 69;
+    }
+    if is_there(&base, &bare(b"\\\\?\\C:\\foo"), one) {
+        return 70;
+    }
+    // A root as the base.
+    let root = bare(b"\\\\?\\C:\\");
+    if !is_there(&root, &bare(b"\\\\?\\C:\\foo"), one) || is_there(&root, &bare(b"\\\\?\\D:\\foo"), one) {
+        return 71;
+    }
+    // `.` is the base itself; below is inside it; `..` is not looked at.
+    if !is_there(&base, &bare(b"\\\\?\\C:\\dir"), dot) || is_there(&base, &bare(b"\\\\?\\C:\\other"), dot) {
+        return 72;
+    }
+    let inside = bare(b"\\\\?\\C:\\dir\\a\\b");
+    if !is_there(&base, &inside, below) || is_there(&base, &bare(b"\\\\?\\C:\\other\\a"), below) {
+        return 73;
+    }
+    if is_there(&base, &bare(b"\\\\?\\C:\\dir"), below) {
+        return 74;
+    }
+    if !is_there(&base, &bare(b"\\\\?\\C:\\other"), escapes) {
+        return 75;
+    }
+    // The plain code of `os/windows/net/`, in `net.rt`: 100 and the number of its check.
+    let failed = net::run();
+    if failed != 0 {
+        return 100 + failed;
     }
     0
 }

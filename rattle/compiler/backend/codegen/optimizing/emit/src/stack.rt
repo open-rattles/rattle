@@ -5,7 +5,6 @@
 //! is checked.
 
 use crate::plan::{Mark, Marks, Plan, Stance, loaded_from, raises_rsp, stored_to};
-use crate::shift::RED_ZONE;
 use x64::{Inst, Op};
 use x64_asm::Item;
 
@@ -52,8 +51,8 @@ fn push_from(marks: &mut [Mark], first: usize, count: usize, top: u32)
 }
 
 /// A function that pushes checks the stack first, which takes one more instruction.
-fn repays_check(count: usize, top: u32) -> bool {
-    count >= if top < RED_ZONE { 3 } else { 2 }
+fn repays_check(red_zone: u32, count: usize, top: u32) -> bool {
+    count >= if top < red_zone { 3 } else { 2 }
 }
 
 fn set_label(plan: &mut Plan, items: &[Item], index: usize)
@@ -69,7 +68,7 @@ fn set_label(plan: &mut Plan, items: &[Item], index: usize)
 }
 
 /// The item is a label, after which the frame is made.
-fn push_after(plan: &mut Plan, items: &[Item], index: usize, top: u32) -> bool
+fn push_after(red_zone: u32, plan: &mut Plan, items: &[Item], index: usize, top: u32) -> bool
     requires { (index < length items.now) × (length items.now < length plan.old.marks) }
     ensures { length plan.new.marks ≡ length plan.old.marks }
 {
@@ -79,7 +78,7 @@ fn push_after(plan: &mut Plan, items: &[Item], index: usize, top: u32) -> bool
         return false;
     }
     let count = count_stores(items, &plan.marks, index + 1, top);
-    if count == 0 || (plan.is_checked && !repays_check(count, top)) {
+    if count == 0 || (plan.is_checked && !repays_check(red_zone, count, top)) {
         return false;
     }
     plan.marks[index].stance = Stance::Bare;
@@ -148,14 +147,14 @@ fn written_out(plan: &Plan, items: usize, labels: usize) -> Plan
 }
 
 /// The plan with pushes and pops, if the items allow any.
-pub fn search(items: &[Item], labels: usize, plan: &Plan, top: u32) -> Option<Plan>
+pub fn search(red_zone: u32, items: &[Item], labels: usize, plan: &Plan, top: u32) -> Option<Plan>
     requires { length items.now < 2 ^ 30 }
 {
     let mut found = written_out(plan, items.len(), labels);
     let mut has_changed = false;
     for index in 1..items.len() {
         let changes = match items[index] {
-            Item::Here { .. } => push_after(&mut found, items, index, top),
+            Item::Here { .. } => push_after(red_zone, &mut found, items, index, top),
             Item::Inst {
                 inst: Inst::Op { op, .. },
             } if raises_rsp(op) && is_framed(&found.marks, index) => {

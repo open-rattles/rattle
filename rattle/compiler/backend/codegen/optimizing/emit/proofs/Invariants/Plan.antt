@@ -36,7 +36,7 @@ plan-is_right = record {
           → 0 < i
           → i < index-at
           → get_elem? now.items.now i ≡ some it
-          → FitsHere now.graph.now now.items.now now.plan.now now.frame.size i it;
+          → FitsHere now.red_zone now.graph.now now.items.now now.plan.now now.frame.size i it;
 }
 
 abbrev pub plan-prompt : goal.plan-prompt-given {0}

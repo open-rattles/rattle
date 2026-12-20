@@ -95,21 +95,23 @@ mod _ (graph : Graph) (signatures : Signatures) (function : Low.Func) where
   has_frame = (refl, refl)
 
   pub is_rewritten :
-      (items : List Item) (frame : Frame) (plan : Plan) (bases : Bases) (lines : List Line)
+      (red_zone : ℕ) (items : List Item) (frame : Frame) (plan : Plan) (bases : Bases) (lines : List
+        Line)
       → (frame.outgoing ≡ function.outgoing) × (frame.area ≡ function.area)
       → Receives (names_of graph) (places_at signatures function.id.id)
       → CallsMatch graph signatures (Low.graph function)
       → Each SparesReserved items × Each (CallsOut graph) items
-      → IsPlanned graph items frame plan
+      → IsPlanned red_zone graph items frame plan
       → AreBases graph items bases
       → IsRewritten graph items frame.size plan bases lines
       → Rewritten
+          red_zone
           (names_of graph)
           (places_at signatures)
           (Low.graph function)
           items frame.size
           (map line_of lines)
-  is_rewritten items frame plan bases _ (outgoing, area) receives matches
+  is_rewritten red_zone items frame plan bases _ (outgoing, area) receives matches
         (spares_reserved, calls_out) planned based it =
       record {
         pauses = pauses_of graph;
@@ -144,7 +146,7 @@ mod _ (graph : Graph) (signatures : Signatures) (function : Low.Func) where
         base_is_near = based.is_near;
         starts_unbased = based.starts_unbased;
         keeps_base = λ i own found.
-            keeps_base graph items bases (names_of graph) frame.size it.is_late
+            keeps_base graph items bases red_zone (names_of graph) frame.size it.is_late
               (shift_of (frame.size - 8)) (known_at plan bases) (λ _. refl) i own
               (based.passes i own found);
         rebases = λ i _ _ found. (based.passes i _ found).2;

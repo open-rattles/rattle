@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+# build.sh COMPILER LIBDIR OUT LINKER: links each program of src/ for Windows into OUT/NAME.exe, and reads each file back with check_mapped.py.
+# COMPILER is a `rattle` (or `bootstrap`) that makes the objects, LINKER is the program `link_windows` (`bazel build //compiler/cli/link_windows`,
+# or with the bootstrap's `compile` and `link` steps on compiler/cli/link_windows), and LIBDIR holds the standard library that it built (core, os, access,
+# heap, global, alloc and std, each with .object, .interface and .codegen-interface). Run the files on Windows with run.cmd.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+compiler=$(realpath "$1"); lib=$(realpath "$2"); out=$(realpath -m "$3"); linker=$(realpath "$4")
+libs=core,os,access,heap,global,alloc,std
+options=(); for name in ${libs//,/ }; do options+=(--interface "$lib/$name.interface" --codegen-interface "$lib/$name.codegen-interface"); done
+# The six functions that the runtime calls, in the order of their slots, and the first instruction of its `_start` (and rsp, -16).
+imports=kernel32.dll!ExitProcess,kernel32.dll!GetStdHandle,kernel32.dll!WriteFile,kernel32.dll!VirtualAlloc,kernel32.dll!VirtualFree,kernel32.dll!SetErrorMode
+entry=4883e4f0
+mkdir -p "$out"
+for source in "$here"/src/*.rt; do
+  name=$(basename "$source" .rt)
+  "$compiler" object --library-crates $libs --crate-name app --output "$out/$name.object" --baseline "${options[@]}" "$source"
+  "$linker" link --unproved --target x86_64-windows --library-crates $libs --crate-name app --output "$out/$name.exe" "$out/$name.object" "$lib"/*.object
+  python3 -B "$here/check_mapped.py" "$out/$name.exe" --imports "$imports" --entry "$entry"
+done
+
+# A section whose size is an exact multiple of 4,096 bytes gets a page of padding in the file and in memory, and the next section starts
+# after that page, so its virtual size has to include it (Windows refuses a file with a hole between two sections). The size of `.rdata`
+# grows by one byte for each byte of PAD, so the length at which its size in the file grows by a page is the one that makes it exact.
+exact="$out/exact"; mkdir -p "$exact"
+probe() {
+  sed "s/@N@/$1/g" "$here/exact/main.rt.in" > "$exact/main.rt"
+  "$compiler" object --library-crates $libs --crate-name app --output "$exact/main.object" --baseline "${options[@]}" "$exact/main.rt"
+  "$linker" link --unproved --target x86_64-windows --library-crates $libs --crate-name app --output "$exact/main.exe" "$exact/main.object" "$lib"/*.object
+  python3 -B "$here/check_mapped.py" --size .rdata "$exact/main.exe"
+}
+low=0 high=4096 base=$(probe 0)
+[ "$(probe $high)" -gt "$base" ] || { echo "FAIL: 4,096 more bytes of constants did not add a page to .rdata"; exit 1; }
+while [ $((high - low)) -gt 1 ]; do
+  middle=$(((low + high) / 2))
+  if [ "$(probe $middle)" -gt "$base" ]; then high=$middle; else low=$middle; fi
+done
+# At `high` the section has just grown by a page, so its size is a multiple of 4,096; one byte less is not.
+[ "$(probe $low)" = "$base" ] && [ "$(probe $high)" = "$((base + 4096))" ] && [ "$(probe $((high + 1)))" = "$((base + 4096))" ] ||
+  { echo "FAIL: no length of PAD makes .rdata exactly full"; exit 1; }
+probe $high > /dev/null
+cp "$exact/main.exe" "$out/exact.exe"
+python3 -B "$here/check_mapped.py" "$out/exact.exe" --imports "$imports" --entry "$entry"
+echo "OK   exact.exe: the constants are $base bytes, $((base / 4096)) pages exactly (PAD is $high bytes)"
+
+# A Windows executable has no foreign code, so `--image` is refused. So is any other target, a link with no `--unproved`, and a step that is
+# not a link. And the compiler's own `link` refuses the Windows target and names `link_windows`, which is the only program that does it.
+refused() {
+  local program=$1 message=$2; shift 2
+  if "$program" "$@" 2> "$out/refused.stderr"; then
+    echo "FAIL: should have been refused: $*"; exit 1
+  fi
+  grep -qF -- "$message" "$out/refused.stderr" || { echo "FAIL: wrong message for $*:"; cat "$out/refused.stderr"; exit 1; }
+  echo "OK   refused: $*"
+}
+link_args=(link --library-crates $libs --crate-name app --output "$out/refused.exe")
+refused "$linker" "takes no \`--target x86_64-windows\`" "${link_args[@]}" --unproved --target x86_64-windows --image "$out/hello.object" "$out/hello.object" "$lib"/*.object
+refused "$linker" "unknown target \`x86_64-macos\`" "${link_args[@]}" --unproved --target x86_64-macos "$out/hello.object" "$lib"/*.object
+refused "$linker" "needs \`--unproved\`" "${link_args[@]}" --target x86_64-windows "$out/hello.object" "$lib"/*.object
+refused "$linker" "does one step" object --library-crates $libs --crate-name app --output "$out/refused.object" --baseline --target x86_64-windows "$here/src/hello.rt"
+refused "$linker" "does one step" "${link_args[@]}" --unproved "$out/hello.object" "$lib"/*.object
+refused "$compiler" "is done by the program \`link_windows\`" "${link_args[@]}" --unproved --target x86_64-windows "$out/hello.object" "$lib"/*.object

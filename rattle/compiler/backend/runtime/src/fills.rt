@@ -121,7 +121,7 @@ impl Fills {
                 .all(|(a, b)| a.matches(b))
     }
 
-    pub(crate) fn make_tables(&self, asm: &mut Assembler)
+    pub fn make_tables(&self, asm: &mut Assembler)
         requires { spec.AreFew self.now.ids self.now.holes }
         ensures appends {
             Appends asm.old asm.new (spec.FillsTables self.now.ids self.now.holes)

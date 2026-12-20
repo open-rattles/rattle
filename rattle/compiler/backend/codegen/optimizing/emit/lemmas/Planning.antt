@@ -35,16 +35,16 @@ only_jumps_stop : (action : Action)
 only_jumps_stop (to_symbol _) never = absurd (false≢true (sym never))
 only_jumps_stop _ stays = (refl, grind_qf only stays)
 
-mod _ (graph : Graph) (items : List Item) (size : ℕ) (plan : Plan) (bases : Bases)
-    (is_late : Bool) where
+mod _ (red_zone : ℕ) (graph : Graph) (items : List Item) (size : ℕ) (plan : Plan)
+    (bases : Bases) (is_late : Bool) where
   abbrev Fits : ℕ → Item → Type 0
   Fits =
-      Spec.Fits (names_of graph) items size is_late (shift_of (size - 8)) bases.base
+      Spec.Fits red_zone (names_of graph) items size is_late (shift_of (size - 8)) bases.base
         (known_at plan bases)
 
   abbrev Flows : (from to : ℕ) → Type 0
   Flows =
-      Spec.Flows (names_of graph) items size is_late (shift_of (size - 8)) bases.base
+      Spec.Flows red_zone (names_of graph) items size is_late (shift_of (size - 8)) bases.base
         (known_at plan bases)
 
   flows_by : (from to : ℕ)
@@ -55,10 +55,10 @@ mod _ (graph : Graph) (items : List Item) (size : ℕ) (plan : Plan) (bases : Ba
 
   abbrev Switches : (from to : Stance) → Type 0
   Switches from to =
-      Spec.MaySwitch (names_of graph) items size is_late (shift_of (size - 8)) bases.base
+      Spec.MaySwitch red_zone (names_of graph) items size is_late (shift_of (size - 8)) bases.base
         (known_at plan bases) (stance_of from) (stance_of to)
 
-  switches : (from to : Stance) → MaySwitch size from to → Switches from to
+  switches : (from to : Stance) → MaySwitch red_zone size from to → Switches from to
   switches Stance.Framed Stance.Bare may = may
   switches Stance.Bare Stance.Framed may = may
   switches Stance.Framed _ may = may
@@ -67,12 +67,13 @@ mod _ (graph : Graph) (items : List Item) (size : ℕ) (plan : Plan) (bases : Ba
   switches (Stance.Stacking _ _) _ may = may
 
   can_call : (i callee : ℕ)
-      → MayCall size
+      → MayCall red_zone size
           (need_of (callee_of graph callee).action)
           (mark_at plan i)
           (mark_at plan (suc i))
       → (is_trap (callee_of graph callee).action ≡ false → Stays graph items bases i (suc i))
       → Spec.CanCall
+          red_zone
           (names_of graph)
           items size is_late
           (shift_of (size - 8))
@@ -106,6 +107,7 @@ mod _ (graph : Graph) (items : List Item) (size : ℕ) (plan : Plan) (bases : Ba
       → get_elem? items i ≡ found
       → is_exit found ≡ true
       → Spec.Exits
+          red_zone
           (names_of graph)
           items size is_late
           (shift_of (size - 8))
@@ -122,6 +124,7 @@ mod _ (graph : Graph) (items : List Item) (size : ℕ) (plan : Plan) (bases : Ba
       → get_elem? items i ≡ found
       → is_closing found ≡ true
       → Spec.IsClosing
+          red_zone
           (names_of graph)
           items size is_late
           (shift_of (size - 8))
@@ -145,6 +148,7 @@ mod _ (graph : Graph) (items : List Item) (size : ℕ) (plan : Plan) (bases : Ba
       → MayPop size distance (mark_at plan i) (mark_at plan (suc i)) (closes_at items (suc i))
       → Stays graph items bases i (suc i)
       → Spec.Pops
+          red_zone
           (names_of graph)
           items size is_late
           (shift_of (size - 8))
@@ -173,6 +177,7 @@ mod _ (graph : Graph) (items : List Item) (size : ℕ) (plan : Plan) (bases : Ba
       → MayPush it height (mark_at plan i) (mark_at plan (suc i))
       → Stays graph items bases i (suc i)
       → Spec.Pushes
+          red_zone
           (names_of graph)
           items size is_late
           (shift_of (size - 8))
@@ -194,13 +199,14 @@ mod _ (graph : Graph) (items : List Item) (size : ℕ) (plan : Plan) (bases : Ba
   }
 
   can_operate : (i : ℕ) (it : Op) (here : Stance)
-      → MayOperate size it here
+      → MayOperate red_zone size it here
           (mark_at plan i)
           (mark_at plan (suc i))
           (is_exit (get_elem? items (suc i)))
           (closes_at items (suc i))
       → Stays graph items bases i (suc i)
       → Spec.CanOperate
+          red_zone
           (names_of graph)
           items size is_late
           (shift_of (size - 8))
@@ -257,7 +263,7 @@ mod _ (graph : Graph) (items : List Item) (size : ℕ) (plan : Plan) (bases : Ba
             (arrives from at to found was)
 
       fits : (i : ℕ) (it : Item)
-          → FitsHere graph items plan size i it
+          → FitsHere red_zone graph items plan size i it
           → PassesHere graph items bases i it
           → Fits i it
       fits _ (Item.Here _) (_, _, moves, checked) passes = (switches _ _ moves, checked, passes.1)
@@ -284,7 +290,7 @@ mod _ (graph : Graph) (items : List Item) (size : ℕ) (plan : Plan) (bases : Ba
       fits _ (Item.Inst (Inst.Pop _)) never _ = never
       fits i (Item.Inst _) onward passes = flows_by i (suc i) onward passes
 
-mod _ (graph : Graph) (items : List Item) (frame : Frame) (plan : Plan) where
+mod _ (red_zone : ℕ) (graph : Graph) (items : List Item) (frame : Frame) (plan : Plan) where
   mod _ (sound : IsSound items frame) (is_framed : (mark_at plan 0).stance ≡ Stance.Framed)
       (first : (mark_at plan 0).is_checked ≡ plan.is_checked)
       (second : (mark_at plan 1).is_checked ≡ true → plan.is_checked ≡ true)
@@ -294,7 +300,7 @@ mod _ (graph : Graph) (items : List Item) (frame : Frame) (plan : Plan) where
       (each : (i : ℕ) (it : Item)
         → 0 < i
         → get_elem? items i ≡ some it
-        → FitsHere graph items plan frame.size i it) where
+        → FitsHere red_zone graph items plan frame.size i it) where
     are_marked : (at : ℕ) (label : Label)
         → get_elem? items at ≡ some (Item.Here label)
         → ((label_at plan label.id).here ≡ mark_at plan at)
@@ -306,7 +312,7 @@ mod _ (graph : Graph) (items : List Item) (frame : Frame) (plan : Plan) where
         → ((mark_at plan 1).stance ≡ Stance.Bare → is_late ≡ false)
         → Stays graph items bases 0 1
         → (next : Stance) → (mark_at plan 1).stance ≡ next
-        → Fits graph items frame.size plan bases is_late 0 (
+        → Fits red_zone graph items frame.size plan bases is_late 0 (
             Item.Inst (
               Inst.Op Coding.Plain
                 (Op.AluImm AluOp.Sub (Rm.Reg (register 4)) (Imm.I64 sound.takes.0))))
@@ -316,7 +322,7 @@ mod _ (graph : Graph) (items : List Item) (frame : Frame) (plan : Plan) where
     opens _ _ _ stays _ is_next =
         rw is_framed (inl (rw (is_framed, is_next) refl, λ checked. first ∙ second checked, stays))
 
-    pub is_planned : IsPlanned graph items frame plan
+    pub is_planned : IsPlanned red_zone graph items frame plan
     is_planned = record {
       may_skip = λ _. sound.is_small;
       fits = λ bases is_late based early. elim [
@@ -324,7 +330,7 @@ mod _ (graph : Graph) (items : List Item) (frame : Frame) (plan : Plan) where
             rw (some-injective _ _ (sym found ∙ sound.takes.1))
               (opens bases is_late early (based.passes 0 _ sound.takes.1).0 _ refl)
         | suc i ↦ λ it found.
-            fits graph items frame.size plan bases is_late based are_marked (suc i) it
+            fits red_zone graph items frame.size plan bases is_late based are_marked (suc i) it
               (each (suc i) it omega found) (based.passes (suc i) it found)
       ];
       may_be_bare = elim [
@@ -350,20 +356,22 @@ mod _ (graph : Graph) (items : List Item) (frame : Frame) (plan : Plan) where
     mod _ (bases : Bases) (is_late : Bool) (based : AreBases graph items bases) where
       abbrev flowing : (i j : ℕ)
           → Stays graph items bases i j
-          → Flows graph items frame.size plan bases is_late i j
-      flowing i j = flows_by graph items frame.size plan bases is_late i j (follows i j)
+          → Flows red_zone graph items frame.size plan bases is_late i j
+      flowing i j = flows_by red_zone graph items frame.size plan bases is_late i j (follows i j)
 
       abbrev jumping : (i : ℕ) (to : Label)
           → Reaches graph items bases i to.id
           → (at : ℕ) → get_elem? items at ≡ some (Item.Here to)
-          → Flows graph items frame.size plan bases is_late i at
+          → Flows red_zone graph items frame.size plan bases is_late i at
       jumping i to was at found =
-          flowing i at (arrives graph items frame.size plan bases is_late based i at to found was)
+          flowing i at (arrives red_zone graph items frame.size plan bases is_late based i at to
+            found was)
 
       calls : (i callee : ℕ)
           → (plan.is_checked ≡ false → comes_back (callee_of graph callee).action ≡ false)
           → (is_trap (callee_of graph callee).action ≡ false → Stays graph items bases i (suc i))
           → Spec.CanCall
+              red_zone
               (names_of graph)
               items frame.size is_late
               (shift_of (frame.size - 8))
@@ -379,7 +387,7 @@ mod _ (graph : Graph) (items : List Item) (frame : Frame) (plan : Plan) where
       fits_evenly : (i : ℕ) (it : Item)
           → (plan.is_checked ≡ false → NeverReturnsTo graph it) × Spec.SparesReserved it
           → PassesHere graph items bases i it
-          → Fits graph items frame.size plan bases is_late i it
+          → Fits red_zone graph items frame.size plan bases is_late i it
       fits_evenly i (Item.Here _) _ passes =
           rw (is_even i, is_even (suc i)) (refl, λ checked. checked, passes.1)
       fits_evenly i (Item.Jmp to) _ passes = jumping i to passes
@@ -389,17 +397,17 @@ mod _ (graph : Graph) (items : List Item) (frame : Frame) (plan : Plan) where
       fits_evenly _ (Item.Entry table to) _ passes = λ at found.
           (flowing at (suc at) (based.passes at _ found).1,
             λ there other. flowing at there (
-              leaves_table graph items frame.size plan bases is_late based at there table to found
-                other passes))
+              leaves_table red_zone graph items frame.size plan bases is_late based at there table
+                to found other passes))
       fits_evenly i (Item.Call it) never_back passes = calls i it.id never_back.0 passes
       fits_evenly i (Item.CallVia it) never_back passes = calls i it.id never_back.0 passes
       fits_evenly _ (Item.Tail _) _ _ = tt
       fits_evenly i (Item.Address _ _) _ passes = flowing i (suc i) passes.0
       fits_evenly i (Item.Inst (Inst.Op _ it)) _ passes =
-          can_operate graph items frame.size plan bases is_late i it _
+          can_operate red_zone graph items frame.size plan bases is_late i it _
             (subst⁻¹
               (λ here.
-                MayOperate frame.size it here (mark_at plan i) (mark_at plan (suc i))
+                MayOperate red_zone frame.size it here (mark_at plan i) (mark_at plan (suc i))
                   (is_exit (get_elem? items (suc i))) (closes_at items (suc i)))
               (ap (λ (mark : Mark). mark.stance) (is_even i)) (inl (follows i (suc i))))
             passes.0
@@ -415,7 +423,7 @@ mod _ (graph : Graph) (items : List Item) (frame : Frame) (plan : Plan) where
         → ((i : ℕ) (it : Item)
             → get_elem? items i ≡ some it
             → (plan.is_checked ≡ false → NeverReturnsTo graph it) × Spec.SparesReserved it)
-        → IsPlanned graph items frame plan
+        → IsPlanned red_zone graph items frame plan
     prompt_is_planned may_skip never_back = record {
       may_skip = may_skip;
       fits = λ bases is_late based _ i it found.

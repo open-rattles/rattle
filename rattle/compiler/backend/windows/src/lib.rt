@@ -1,0 +1,24 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Linking a program for x86-64 Windows. **Nothing here is proved.**
+//!
+//! `link`, `runtime` and `codegen` have theorems, and the compiler's verdict covers every function that the
+//! `rattle` program reaches. This crate has none (its rule says `proved = False`), so no proved crate may depend on
+//! it, and no proved program may reach it. Only `compiler/cli/link_windows`, which has no verdict either, does. A Windows
+//! executable has no verdict (`link --target x86_64-windows` needs `--unproved`).
+//!
+//! - `image`: the PE writer, over the linker's own layout (`link`'s `Layout`, `Parts` and sections).
+//! - `routines`: the runtime of a Windows program, over six functions of `kernel32.dll`.
+//! - `program`: `link_windows`, which is `codegen::link_program` with those two.
+//!
+//! What it takes from the proved crates are only names that they now make `pub`, with their bodies and contracts
+//! as they were.
+
+#![targets("x86_64-linux")]
+
+pub mod image;
+pub mod program;
+pub mod routines;
+
+pub use program::link_windows;

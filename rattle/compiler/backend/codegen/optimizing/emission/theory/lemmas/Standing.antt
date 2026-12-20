@@ -130,18 +130,18 @@ mod _ (it : Setup) where
 
   abbrev pub Flows : (from to : ℕ) → Type 0
   Flows =
-      Spec.Flows it.names it.items it.size it.rewritten.is_late it.rewritten.shift it.rewritten.base
-        it.rewritten.known
+      Spec.Flows it.red_zone it.names it.items it.size it.rewritten.is_late it.rewritten.shift
+        it.rewritten.base it.rewritten.known
 
   abbrev pub MaySwitch : (from to : Stance) → Type 0
   MaySwitch =
-      Spec.MaySwitch it.names it.items it.size it.rewritten.is_late it.rewritten.shift
-        it.rewritten.base it.rewritten.known
+      Spec.MaySwitch it.red_zone it.names it.items it.size it.rewritten.is_late
+        it.rewritten.shift it.rewritten.base it.rewritten.known
 
   abbrev pub CanOperate : (i : ℕ) → Stance → Op → Type 0
   CanOperate =
-      Spec.CanOperate it.names it.items it.size it.rewritten.is_late it.rewritten.shift
-        it.rewritten.base it.rewritten.known
+      Spec.CanOperate it.red_zone it.names it.items it.size it.rewritten.is_late
+        it.rewritten.shift it.rewritten.base it.rewritten.known
 
   pub known_flows :
       {from to : ℕ} {level : Level} → Flows from to → IsKnown it from level → IsKnown it to level
@@ -153,8 +153,8 @@ mod _ (it : Setup) where
 
   abbrev pub StaysBased : (from to : ℕ) → Type 0
   StaysBased =
-      Spec.StaysBased it.names it.items it.size it.rewritten.is_late it.rewritten.shift
-        it.rewritten.base it.rewritten.known
+      Spec.StaysBased it.red_zone it.names it.items it.size it.rewritten.is_late
+        it.rewritten.shift it.rewritten.base it.rewritten.known
 
   abbrev pub IsSetting : (i : ℕ) → Type 0
   IsSetting = SetsBase it.items it.rewritten.base
@@ -485,13 +485,13 @@ mod _ (it : Setup) where
 
     abbrev pub Pops : (distance : ℕ) → Type 0
     Pops distance =
-        Spec.Pops it.names it.items it.size it.rewritten.is_late it.rewritten.shift
-          it.rewritten.base it.rewritten.known i distance own
+        Spec.Pops it.red_zone it.names it.items it.size it.rewritten.is_late
+          it.rewritten.shift it.rewritten.base it.rewritten.known i distance own
 
     abbrev pub Pushes : (height : ℕ) → Type 0
     Pushes height =
-        Spec.Pushes it.names it.items it.size it.rewritten.is_late it.rewritten.shift
-          it.rewritten.base it.rewritten.known i height own
+        Spec.Pushes it.red_zone it.names it.items it.size it.rewritten.is_late
+          it.rewritten.shift it.rewritten.base it.rewritten.known i height own
 
     -- Only the instruction that takes the frame is left out of framed code.
     pub flows_or_pops :
@@ -582,7 +582,7 @@ mod _ (it : Setup) where
         by_stance bare is_here = elim ((can_operate bare is_here).1 keeps) [
           | inr pushes ↦ absurd (no_push _ pushes)
           | inl (alike, flowing) ↦
-              let (same, spares) = means_the_same _ own _ is_off alike in
+              let (same, spares) = means_the_same _ _ own _ is_off alike in
               (rw (← same_exec coding own _ _ same) (
                   is_written bare _ is_here
                     (flows_shift it.rewritten.shift (in_frame it i) _ coding own

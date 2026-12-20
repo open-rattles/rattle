@@ -75,12 +75,13 @@ rebases_operand base it place found far keeps =
 
 mod _ (graph : Graph) (items : List Item) (bases : Bases) where
   pub keeps_base :
-      (names : Names) (size : ℕ) (is_checked : Bool) (shift : Op → Op) (known : ℕ → Known)
+      (red_zone : ℕ) (names : Names) (size : ℕ) (is_checked : Bool) (shift : Op → Op)
+      (known : ℕ → Known)
       → ((i : ℕ) → (known i).is_based ≡ based_at bases i)
       → (i : ℕ) (it : Item) → PassesHere graph items bases i it
-      → Spec.KeepsBase names items size is_checked shift bases.base known i it
-  keeps_base _ _ _ _ _ same i (Item.Inst (Inst.Op _ _)) passes = rw (same (suc i)) passes.1
-  keeps_base _ _ _ _ _ same i (Item.AddrOf _ _) passes = rw (same i) passes.2
-  keeps_base _ _ _ _ _ same i (Item.Address _ _) passes = rw (same (suc i)) passes.1
-  keeps_base _ _ _ _ _ _ _ (Item.Inst _) _ = λ _. tt
-  keeps_base _ _ _ _ _ _ _ _ _ = λ _. tt
+      → Spec.KeepsBase red_zone names items size is_checked shift bases.base known i it
+  keeps_base _ _ _ _ _ _ same i (Item.Inst (Inst.Op _ _)) passes = rw (same (suc i)) passes.1
+  keeps_base _ _ _ _ _ _ same i (Item.AddrOf _ _) passes = rw (same i) passes.2
+  keeps_base _ _ _ _ _ _ same i (Item.Address _ _) passes = rw (same (suc i)) passes.1
+  keeps_base _ _ _ _ _ _ _ _ (Item.Inst _) _ = λ _. tt
+  keeps_base _ _ _ _ _ _ _ _ _ _ = λ _. tt

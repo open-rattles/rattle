@@ -59,6 +59,15 @@ pub struct FileBasicInfo {
     pub attributes: u32,
 }
 
+/// `win32/api/winbase/ns-winbase-file_attribute_tag_info`. The reparse tag is 0 unless the attributes say reparse
+/// point.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FileAttributeTagInfo {
+    pub attributes: u32,
+    pub reparse_tag: u32,
+}
+
 /// `win32/api/winbase/ns-winbase-file_disposition_info`.
 #[repr(C)]
 #[derive(Clone, Copy)]

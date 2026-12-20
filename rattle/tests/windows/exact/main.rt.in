@@ -1,0 +1,14 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// build.sh replaces @N@ by the length that makes the constants of the program fill their pages exactly.
+static PAD: [u8; @N@] = [7; @N@];
+
+fn main() -> u8 {
+    if std::hint::black_box(&PAD).iter().all(|byte| *byte == 7) {
+        println!("pad ok");
+        0
+    } else {
+        1
+    }
+}

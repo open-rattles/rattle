@@ -97,7 +97,7 @@ camelCase attributes in effect, and a bar's height updated in place. HTML
 in an SVG `title` or `desc` is HTML, and `xml:lang` on an HTML node is a
 plain name, as the parser has them.
 The size check requires the sum of the separately gzipped HTML, JS and Wasm
-files of the counter to stay below 50,000 bytes. The dial runs as `<rattle-dial>` from plain HTML: an attribute and an `<x-dial>` event reach it, its `value-change` leaves it, a move keeps it and a removal stops it. [The scripts example](examples/scripts.rs) gets a snippet's value, three messages, a reply and a thrown error back. No server or package install is needed for
+files of the counter to stay below 50,000 bytes. The dial runs as `<rattle-dial>` from plain HTML: an attribute and an `<x-dial>` event reach it, its `value-change` leaves it, a move keeps it and a removal stops it. [The scripts example](examples/scripts.rs) gets a snippet's value, three messages, a reply and a thrown error back. [The interop example](examples/interop.rs) fetches a `data:` URL, hears a page timer call back three times, and calls `Math.max`. No server or package install is needed for
 the test.
 
 ## Custom elements and web components
@@ -162,6 +162,37 @@ render, `ui-live`, a test of the runtime alone), nothing runs JavaScript, so
 `run` and `post` return `ScriptError::NoPage` rather than queue a script
 that never runs. A page whose Content Security Policy forbids
 `unsafe-eval` cannot run snippets.
+
+## Call JavaScript with typed answers
+
+`ui_web::js` sends the snippets for common calls, so an app writes no
+JavaScript:
+
+| Call | Answers on the channel |
+|---|---|
+| `js::call(channel, "localStorage.getItem", &[args])` | `Done(value)`, awaited if a promise |
+| `js::fetch(channel, url, method, body)` | `Done` that `Response::read` reads as status and body |
+| `js::ticks(channel, every_ms, count)` | `Message(1)` … `Message(count)`, then `Done(count)` |
+
+`Answer::read(detail)` turns each `Event::Custom` detail into
+`Message`, `Done` or `Failed(reason)`. A function name must be dotted
+JavaScript identifiers from `globalThis` (`BadName` otherwise), and arguments
+are written as JSON, so nothing a caller passes becomes code. A call is
+made on its owner, so `document.getElementById` keeps its `this`. The rules
+of `script` apply: a custom channel, and only during an event `ui-web`
+delivered. There are no handles to live JavaScript objects yet: values cross
+as JSON.
+
+## Log to the console
+
+`start` attaches the browser console as a sink of
+`ui_state::devtools::log`, so a component logs with the same call on
+every platform. After the first render and after each event, `ui.js` reads
+what was logged and calls `console.debug`, `info`, `warn` or `error`
+with the source and message as `%s` arguments, so no logged text is read
+as a console format. To send the records elsewhere, pass `mount` a `log`
+option, `log(level, source, message)`. `examples/chatty.rs` logs on every
+click, and `test.py` checks that each record reaches the console once.
 
 ## Load parts of an app on first use
 

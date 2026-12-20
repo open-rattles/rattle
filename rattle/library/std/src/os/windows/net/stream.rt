@@ -1,0 +1,202 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Sending and receiving: `sendto`, `recvfrom` and `recvfrom_no_address`, and the `read` and `write` of the part
+//! `files` for a socket (`read_socket`, `write_socket`). `std`'s streams use `read` (and `read_to_end`) to receive and
+//! `sendto` with no address and `MSG_NOSIGNAL` to send; datagrams use `sendto`, `recvfrom` and `recvfrom_no_address`.
+//!
+//! Pages: win32/api/winsock2/nf-winsock2-send, -recv, -sendto, -recvfrom. A count is an `int` in Winsock: at most
+//! `MOST` bytes go in one call, and the caller gets a short count and loops (as for a file).
+
+use crate::os::windows::consts::{SO_TYPE, SOCK_STREAM, SOL_SOCKET, WSAEMSGSIZE, WSAESHUTDOWN};
+use crate::os::windows::error::EFAULT;
+use crate::os::windows::ws2_32 as sys;
+use crate::os::windows::ws2_32::WSAGetLastError;
+
+use super::pure::{MOST, clamp_count, flags_to_windows};
+use super::sockets::{address_in, address_out, fail, length_at, put_length, sock};
+
+/// Whether the socket is a stream (`SO_TYPE` is `SOCK_STREAM`). A call that fails says no.
+#[partial]
+#[unconfined]
+fn is_stream(socket: usize) -> bool {
+    let mut kind: u32 = 0;
+    let mut length: i32 = 4;
+    let value = &mut kind as *mut u32 as *mut u8;
+    let answer = unsafe { sys::getsockopt(socket, SOL_SOCKET, SO_TYPE, value, &mut length as *mut i32) };
+    answer == 0 && kind as i32 == SOCK_STREAM
+}
+
+/// `send` or `sendto` (with an address): the bytes taken, or minus an errno. A zero length is sent as it is: Winsock
+/// answers 0 for a stream, and for a datagram socket it sends an empty datagram.
+#[partial]
+#[unconfined]
+unsafe fn send_bytes(socket: usize, bytes: *const u8, size: usize, flags: i32, to: *const u8, to_length: i32) -> isize {
+    let count = clamp_count(size);
+    let answer = if to.is_null() {
+        unsafe { sys::send(socket, bytes, count, flags) }
+    } else {
+        unsafe { sys::sendto(socket, bytes, count, flags, to, to_length) }
+    };
+    if answer < 0 { fail() } else { answer as isize }
+}
+
+/// `recv` or `recvfrom`: the bytes read (0 at the end of a stream), or minus an errno. `WSAESHUTDOWN` (a receive after
+/// `shutdown(SD_RECEIVE)`) is the end of the stream, 0, as on Linux. A datagram that does not fit (`WSAEMSGSIZE`) is
+/// cut: the buffer is filled and Linux says the count, so does this (`MSG_TRUNC` is not asked for).
+#[partial]
+#[unconfined]
+unsafe fn receive_bytes(
+    socket: usize,
+    buffer: *mut u8,
+    size: usize,
+    flags: i32,
+    from: *mut u8,
+    from_length: *mut i32,
+) -> isize {
+    if size == 0 && is_stream(socket) {
+        return 0;
+    }
+    let count = clamp_count(size);
+    let answer = if from.is_null() {
+        unsafe { sys::recv(socket, buffer, count, flags) }
+    } else {
+        unsafe { sys::recvfrom(socket, buffer, count, flags, from, from_length) }
+    };
+    if answer >= 0 {
+        return answer as isize;
+    }
+    let code = WSAGetLastError();
+    if code == WSAEMSGSIZE {
+        return (if size > MOST { MOST } else { size }) as isize;
+    }
+    if code == WSAESHUTDOWN {
+        return 0;
+    }
+    fail()
+}
+
+/// `sendto(socket, bytes, size, flags, address, address_size)`. With no address (a null pointer) it is `send`; on a
+/// stream socket Windows ignores the address, as Linux does.
+#[partial]
+#[unconfined]
+pub unsafe fn sendto(
+    number_1: u32,
+    bytes_2: *const u8,
+    bytes_2_size: usize,
+    number_3: u32,
+    bytes_4: *const u8,
+    number_5: u32,
+) -> isize {
+    let socket = match sock(number_1) {
+        Ok(socket) => socket,
+        Err(answer) => return answer,
+    };
+    let flags = match flags_to_windows(number_3) {
+        Ok(flags) => flags,
+        Err(errno) => return -(errno as isize),
+    };
+    if bytes_2.is_null() && bytes_2_size != 0 {
+        return -(EFAULT as isize);
+    }
+    if bytes_4.is_null() {
+        return unsafe { send_bytes(socket, bytes_2, bytes_2_size, flags, 0 as *const u8, 0) };
+    }
+    let mut wide = [0u8; 128];
+    let length = match unsafe { address_in(bytes_4, number_5 as usize, &mut wide) } {
+        Ok(length) => length,
+        Err(answer) => return answer,
+    };
+    unsafe { send_bytes(socket, bytes_2, bytes_2_size, flags, wide.as_ptr(), length) }
+}
+
+/// `recvfrom(socket, buffer, size, flags, address, address_size)`: `address` is 128 bytes and `address_size` four (128
+/// in; the address's length out), as `std` passes them.
+#[partial]
+#[unconfined]
+pub unsafe fn recvfrom(
+    number_1: u32,
+    buffer_2: *mut u8,
+    buffer_2_size: usize,
+    number_3: u32,
+    buffer_4: *mut u8,
+    buffer_5: *mut u8,
+) -> isize {
+    let socket = match sock(number_1) {
+        Ok(socket) => socket,
+        Err(answer) => return answer,
+    };
+    let flags = match flags_to_windows(number_3) {
+        Ok(flags) => flags,
+        Err(errno) => return -(errno as isize),
+    };
+    if buffer_4.is_null() || buffer_5.is_null() {
+        return unsafe { receive_bytes(socket, buffer_2, buffer_2_size, flags, 0 as *mut u8, 0 as *mut i32) };
+    }
+    // A stream has no sender to name: Linux leaves the address alone and gives a length of 0, and so does this, since
+    // Windows leaves both alone (so that `std` would read a length of 128 and the bytes that it had put there).
+    if is_stream(socket) {
+        let got = unsafe { receive_bytes(socket, buffer_2, buffer_2_size, flags, 0 as *mut u8, 0 as *mut i32) };
+        if got >= 0 {
+            unsafe { put_length(buffer_5, 0) };
+        }
+        return got;
+    }
+    let mut length = unsafe { length_at(buffer_5) };
+    let got = unsafe { receive_bytes(socket, buffer_2, buffer_2_size, flags, buffer_4, &mut length as *mut i32) };
+    if got >= 0 {
+        unsafe { address_out(buffer_4, length) };
+        unsafe { put_length(buffer_5, length) };
+    }
+    got
+}
+
+/// `recvfrom(socket, buffer, size, flags, NULL, 0)`. The last argument is Linux's address size slot, always 0 here.
+#[partial]
+#[unconfined]
+pub unsafe fn recvfrom_no_address(
+    number_1: u32,
+    buffer_2: *mut u8,
+    buffer_2_size: usize,
+    number_3: u32,
+    number_4: usize,
+) -> isize {
+    let _ = number_4;
+    let socket = match sock(number_1) {
+        Ok(socket) => socket,
+        Err(answer) => return answer,
+    };
+    let flags = match flags_to_windows(number_3) {
+        Ok(flags) => flags,
+        Err(errno) => return -(errno as isize),
+    };
+    unsafe { receive_bytes(socket, buffer_2, buffer_2_size, flags, 0 as *mut u8, 0 as *mut i32) }
+}
+
+/// What `read` of the part `files` does for a socket: `recv` with no flags. 0 is the end of the stream.
+#[partial]
+#[unconfined]
+pub unsafe fn read_socket(file: u32, buffer: *mut u8, size: usize) -> isize {
+    let socket = match sock(file) {
+        Ok(socket) => socket,
+        Err(answer) => return answer,
+    };
+    if size != 0 && buffer.is_null() {
+        return -(EFAULT as isize);
+    }
+    unsafe { receive_bytes(socket, buffer, size, 0, 0 as *mut u8, 0 as *mut i32) }
+}
+
+/// What `write` of the part `files` does for a socket: `send` with no flags.
+#[partial]
+#[unconfined]
+pub unsafe fn write_socket(file: u32, bytes: *const u8, size: usize) -> isize {
+    let socket = match sock(file) {
+        Ok(socket) => socket,
+        Err(answer) => return answer,
+    };
+    if size != 0 && bytes.is_null() {
+        return -(EFAULT as isize);
+    }
+    unsafe { send_bytes(socket, bytes, size, 0, 0 as *const u8, 0) }
+}

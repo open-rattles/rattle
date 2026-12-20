@@ -32,7 +32,8 @@ plan-is_right-returns known =
     bridge.but known.len.result (
       simp known.len.ensures.value
         (λ _.
-            is_planned known.args.graph.now known.args.items.now known.args.frame
+            is_planned known.args.red_zone known.args.graph.now known.args.items.now
+              known.args.frame
               known.args.plan.now known.requires.is_sound
               (rw (← known.mark-first.ensures.value) grind_qf)
               (rw (← known.mark-first.ensures.value) grind_qf)
@@ -81,7 +82,8 @@ plan-prompt-returns known =
     let items = known.args.items.now in
     bridge.but known.is_checked.result (
       simp known.is_checked.is
-        (prompt_is_planned known.args.graph.now items known.args.frame _ known.new.ensures.value
+        (prompt_is_planned known.args.red_zone known.args.graph.now items known.args.frame _
+          known.new.ensures.value
             (λ unchecked.
               (((simp known.is_checked.is at (bridge.beside known.is_checked.result item-holds)).0)
                 unchecked).0)

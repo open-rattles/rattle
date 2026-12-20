@@ -23,11 +23,12 @@ from std.List use List
 from std.Path use subst, ◌≡◌
 
 pub assembled_is_emitted :
-    (names : Names) (floats : Floats) (places : ℕ → Places) (function : Graph) (constants : List ℕ)
-    (code : Code) (it : IsAssembled names places function constants code)
+    (red_zone : ℕ) (names : Names) (floats : Floats) (places : ℕ → Places) (function : Graph)
+    (constants : List ℕ) (code : Code)
+    (it : IsAssembled red_zone names places function constants code)
     → IsEmitted names floats (pool_address it.relocated) (meaning places function) code
-assembled_is_emitted names floats places function constants code it linked x86 entry is_loaded
-      start =
+assembled_is_emitted red_zone names floats places function constants code it linked x86 entry
+      is_loaded start =
     let (weight, is_weight) = has_weight it.laid in
     let setup : Setup = record {
       linked = linked;
@@ -41,6 +42,7 @@ assembled_is_emitted names floats places function constants code it linked x86 e
       size = it.size;
       lines = it.lines;
       laid = it.laid;
+      red_zone = red_zone;
       rewritten = it.rewritten;
       address = line_address it.relocated entry;
       label = label_address it.relocated entry;

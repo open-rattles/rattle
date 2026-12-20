@@ -10,13 +10,13 @@ generator:
   check: "python3 -B .github/scripts/redtest_checklist.py --check"
 inventory:
   discovery: git ls-files
-  tracked_files: 59927
+  tracked_files: 59998
   classes:
-    production: 26591
-    test: 19139
+    production: 26642
+    test: 19164
     vendored: 12988
-    tooling: 1041
-    docs: 168
+    tooling: 1035
+    docs: 169
   exclusions:
     vendored:
       reason: third_party/ trees are upstream copies; each records its producer in its own README or NOTICE
@@ -27,16 +27,16 @@ test_inventory:
     - harness: "antt fixtures (.antt)"
       files: 9498
     - harness: "data and expected outputs"
-      files: 5365
+      files: 5371
     - harness: "javascript (bun test)"
       files: 3
     - harness: "python (unittest and self-tests)"
-      files: 31
+      files: 32
     - harness: "rattle system tests (.rt with expected .txt)"
-      files: 3199
+      files: 3213
     - harness: "rust (cargo test / rustc --test)"
-      files: 1043
-  rust_test_functions_in_production_files: 641
+      files: 1047
+  rust_test_functions_in_production_files: 672
   gaps:
     - Test identities are not enumerated per runner yet (cargo test -- --list, bun test, rattle system tests).
 modules:
@@ -116,6 +116,9 @@ modules:
     production_files: 14
     check_ids: []
     gaps: [no check covers this module yet]
+  - id: ci-automation
+    production_files: 7
+    check_ids: [ci-queue]
   - id: patched-vendored
     production_files: 9
     check_ids: [antt-landing-gate]
@@ -128,7 +131,7 @@ modules:
     check_ids: []
     gaps: [no check covers this module yet]
   - id: rattle-compiler
-    production_files: 17714
+    production_files: 17721
     check_ids: []
     gaps: [no check covers this module yet]
   - id: rattle-examples
@@ -136,7 +139,7 @@ modules:
     check_ids: []
     gaps: [no check covers this module yet]
   - id: rattle-library
-    production_files: 2711
+    production_files: 2726
     check_ids: [antt-release-macos]
   - id: rattle-logic
     production_files: 1392
@@ -147,7 +150,7 @@ modules:
     check_ids: []
     gaps: [no check covers this module yet]
   - id: stack
-    production_files: 257
+    production_files: 279
     check_ids: [stack-cloud, ui-library]
   - id: x86-model
     production_files: 1247
@@ -209,6 +212,17 @@ checks:
     negative_control: {required: true, detection: null, note: "by hand: an image built without its USER line fails with 'the image does not run as nobody'"}
     freshness: {state: missing}
     status: Not tested
+  - id: ci-queue
+    labels:
+      en: "the CI queue: closed pull requests' runs are stopped, main's runs are never cut short, the merge bot reads main's colour from runs that tested something"
+    production_refs: [ci-automation]
+    automatic_entry: "python3 -B -m unittest test_ci_queue test_pr_closed test_automerge_gate (CI job: repo checks)"
+    implementation: {product: implemented, test: implemented}
+    execution: {state: not_run, evidence: null, blocked_reason: null}
+    environment: {minimum: host}
+    negative_control: {required: true, detection: null, note: "automatic: .github/scripts/ci_controls.py plants each bug in a copy of .github/ and requires exactly its named tests to fail (CI job: repo checks)"}
+    freshness: {state: missing}
+    status: Not tested
   - id: repo-checks
     labels:
       en: "workflows lint clean, every path checks out on Windows, FORK-CHANGES lists every upstream edit"
@@ -221,9 +235,9 @@ checks:
     freshness: {state: missing}
     status: Not tested
 summary:
-  checks: 6
-  status: {pass: 0, fail: 0, not_coded: 0, not_tested: 6, needs_device: 0}
-  modules: 35
+  checks: 7
+  status: {pass: 0, fail: 0, not_coded: 0, not_tested: 7, needs_device: 0}
+  modules: 36
   modules_without_a_check: 8
   unmapped: [build-manifests, rattle-antt, rattle-bootstrap, rattle-compiler, rattle-examples, rattle-logic, rattle-reference, x86-model]
   limits: Mapped is not tested; a module with a check but no current receipt is untested.

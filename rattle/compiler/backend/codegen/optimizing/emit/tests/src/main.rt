@@ -15,6 +15,9 @@ use wide_x64_low::{FIRST_VIRTUAL, Func, Inst, Term};
 use x64::{Cond, Op, RAX, RDI, Rm};
 use x64_machine::X64;
 
+/// What System V leaves below the stack pointer.
+const RED_ZONE: u32 = 128;
+
 const FUNCTION: u32 = 1;
 
 const ROUTINE: u32 = 2;
@@ -108,6 +111,21 @@ fn checks(code: &[u8]) -> usize {
     code.windows(3).filter(|bytes| is_check(bytes)).count()
 }
 
+/// Memory operands of the form `[rsp - n]`: an `rsp` base (r/m 100, then the byte 0x24) with a
+/// negative 8-bit or 32-bit offset. The opcode 0x8d (`lea`) only computes an address, as the one
+/// that makes a frame does.
+fn below_rsp(code: &[u8]) -> usize {
+    let near = code
+        .windows(4)
+        .filter(|b| b[0] != 0x8d && b[1] & 0xc7 == 0x44 && b[2] == 0x24 && b[3] >= 0x80)
+        .count();
+    let far = code
+        .windows(7)
+        .filter(|b| b[0] != 0x8d && b[1] & 0xc7 == 0x84 && b[2] == 0x24 && b[6] == 0xff)
+        .count();
+    near + far
+}
+
 fn opens(code: &[u8]) -> bool {
     (code[..2] == SUB_RSP || code[..2] == SUB_RSP_FAR) && code[2] == 0xec
 }
@@ -125,13 +143,25 @@ fn main() {
     ];
     for (name, callee, slots, saves) in cases {
         write(f, callee, slots, saves);
-        let code = emit(&graph, f, sigs, &[], scratch).unwrap();
+        let code = emit(&graph, f, sigs, &[], RED_ZONE, scratch).unwrap();
         let (opens, checks) = (opens(code.bytes()), checks(code.bytes()));
         println!("{}: framed at the entry {}, checks {}", name, opens, checks);
     }
 
+    // The same code with and without a red zone: how many memory operands lie below the stack
+    // pointer (an `rsp` base with a negative offset). With 128 the pass keeps a small frame's data
+    // there until the frame is made; with 0 it must make the frame first.
+    for (name, callee, slots, saves) in cases {
+        write(f, callee, slots, saves);
+        for red_zone in [RED_ZONE, 0] {
+            let code = emit(&graph, f, sigs, &[], red_zone, scratch).unwrap();
+            let below = below_rsp(code.bytes());
+            println!("{}, red zone {}: operands below rsp {}", name, red_zone, below);
+        }
+    }
+
     write(f, PANIC, 500, false);
-    let code = emit(&graph, f, sigs, &[], scratch).unwrap();
+    let code = emit(&graph, f, sigs, &[], RED_ZONE, scratch).unwrap();
     println!("a trap from a large frame: checks {}", checks(code.bytes()));
 }
 

@@ -51,8 +51,8 @@ meta:
   checker: python3 -B .github/scripts/functionality_checklist.py --check
   row_count: 202
   openrattle_state_counts:
-    "Yes": 119
-    "No": 79
+    "Yes": 122
+    "No": 76
     "Owner don't need it": 3
     "Owner added function": 1
     "Owner override": 0
@@ -679,8 +679,14 @@ rows:
     area: frontend
     feature: "Call JavaScript and the DOM from Rattle in the browser"
     rust: "Rust: wasm-bindgen and web-sys"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 260
+    origin: fork
+    evidence: [stack/ui-web/src/js.rs, stack/ui-web/examples/interop.rs, stack/ui-web/tests.js]
+    test_file: stack/ui-web/tests.js
+    test_name: rust_calls_javascript_and_hears_back
+    reason: "ui_web::js calls page functions with JSON arguments, fetches and runs timers that call back; stack/ui-web/test.py awaits a fetch, three timer ticks and Math.max in headless Chrome. Values cross as JSON: no generated Web API bindings or handles to live objects yet."
+    achieved_at: 2026-12-21
   - id: ui-desktop-renderer
     area: frontend
     feature: "A desktop renderer: a native window on macOS, Windows and Linux"
@@ -697,8 +703,14 @@ rows:
     area: frontend
     feature: "Hot reload of markup while the app runs"
     rust: "Rust UI libraries: markup hot reload"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 263
+    origin: fork
+    evidence: [stack/app/src/watch.rs, stack/app/src/run.rs, stack/app/test.py]
+    test_file: stack/app/test.py
+    test_name: counter state kept across the text edit
+    reason: "app serve patches changed text and attributes in place and swaps style sheets; stack/app/test.py edits a running app's text in headless Chrome and the counter keeps its three clicks."
+    achieved_at: 2026-12-21
   - id: ui-cli
     area: frontend
     feature: "A CLI to create, serve and bundle an app"
@@ -1280,14 +1292,14 @@ rows:
     rust: "Rust UI libraries: logging and developer tools"
     openrattle: "No"
     issue: 359
-    reason: "stack/ui has the element tree, SSR, diffing, signals and a runtime; this is not built yet."
+    reason: "Web half done: ui_state::devtools logs to the browser console (ui-web), a terminal and a device log, and has the build-error overlay and the component and signal inspector. Still missing: a desktop renderer (#261) to log from and show the overlay in."
   - id: ui-headless-testing
     area: frontend
     feature: "Test components headless and end to end in a browser"
     rust: "Rust UI libraries: headless and end-to-end testing"
     openrattle: "No"
     issue: 360
-    reason: "stack/ui has the element tree, SSR, diffing, signals and a runtime; this is not built yet."
+    reason: "Headless half done: ui_state::testing::Screen finds by role, text or attribute and clicks, types and submits. Still missing: end-to-end tests that drive a real app in a browser and on desktop."
   - id: ui-xss-safety
     area: frontend
     feature: "Markup is escaped by default; raw HTML only by explicit opt-in"
@@ -1532,9 +1544,12 @@ rows:
     area: backend
     feature: "An embedded SQL database"
     rust: "rusqlite"
-    openrattle: "No"
-    issue: 281
-    reason: "Needs repr(C) for the C library, or a store written in Rattle."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/db]
+    test_file: stack/db/src/tests.rs
+    test_name: what_committed_is_there_when_it_opens_again
+    achieved_at: 2026-12-21
   - id: db-postgres
     area: backend
     feature: "A Postgres client"

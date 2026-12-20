@@ -366,4 +366,48 @@ fn malformed_snapshots_do_not_start_an_app() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+mod js;
 mod stream;
+
+struct Chatty;
+impl App for Chatty {
+    type State = usize;
+    type Msg = ();
+    fn message(name: &str) -> Option<()> {
+        (name == "add").then_some(())
+    }
+    fn update(count: &mut usize, _: (), _: &mut Outbox<()>) {
+        *count += 1;
+        devtools::log(devtools::Level::Warn, "chatty", || format!("count %c{count}"));
+    }
+    fn view(count: &usize) -> Element {
+        devtools::log(devtools::Level::Debug, "view", || format!("shown {count}"));
+        let button = Node::new("button").unwrap().attr("data-on-click", "add").unwrap();
+        Element::node(button.child(Element::text(&count.to_string())).unwrap())
+    }
+}
+
+fn logged() -> Option<String> {
+    let length = ui_log();
+    (length > 0).then(|| PAGE.with_borrow(|slot| String::from_utf8(slot.as_ref().unwrap().bytes.clone()).unwrap()))
+}
+
+#[test]
+fn what_a_component_logs_reaches_the_console_frame_once() {
+    devtools::log(devtools::Level::Error, "before", || "not this app's".to_owned());
+    assert_eq!(ui_log(), 0, "no app runs");
+    assert!(start::<Chatty>(0) > 0);
+    assert_eq!(logged().as_deref(), Some(r#"[["debug","view","shown 0"]]"#));
+    assert_eq!(logged(), None, "each record leaves once");
+    assert!(dispatch(&frame(&[0, 0, 1, 1], &[])) > 0);
+    assert_eq!(
+        logged().as_deref(),
+        Some(r#"[["warn","chatty","count %c1"],["debug","view","shown 1"]]"#)
+    );
+    ui_stop();
+    devtools::log(devtools::Level::Error, "after", || "unheard".to_owned());
+    assert_eq!(ui_log(), 0);
+    assert!(start::<Chatty>(5) > 0);
+    assert_eq!(logged().as_deref(), Some(r#"[["debug","view","shown 5"]]"#), "nothing from after the stop");
+    ui_stop();
+}

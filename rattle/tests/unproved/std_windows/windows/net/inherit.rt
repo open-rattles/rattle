@@ -1,0 +1,60 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What `std::net` makes of descriptors, seen through `AsRawFd`: a socket is a descriptor with its low bit set whose
+//! `SOCKET` (the descriptor less 1) is a multiple of 4, and none of a program's sockets (listener, client, accepted) is
+//! inherited by a child process (`GetHandleInformation` has no `HANDLE_FLAG_INHERIT`). Run on Windows only. It prints
+//! `inherit ok` or one line for each failure, and exits with the number of the first check that failed, 0 if none.
+
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
+
+unsafe extern "win64" {
+    fn GetHandleInformation(object: usize, flags: *mut u32) -> i32;
+}
+
+fn inheritable(descriptor: i32) -> Option<bool> {
+    let mut flags: u32 = 0;
+    let socket = (descriptor - 1) as usize;
+    if unsafe { GetHandleInformation(socket, &mut flags as *mut u32) } == 0 {
+        None
+    } else {
+        Some(flags & 1 != 0)
+    }
+}
+
+fn main() -> u8 {
+    let mut text = String::new();
+    let mut first = 0;
+    let address = SocketAddr::from(([127, 0, 0, 1], 0));
+    let listener = TcpListener::bind(address).unwrap();
+    let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    let all = [("listener", listener.as_raw_fd()), ("client", client.as_raw_fd()), ("accepted", server.as_raw_fd())];
+    let mut i = 0;
+    while i < 3 {
+        let (name, descriptor) = all[i];
+        if descriptor <= 2 || descriptor & 3 != 1 {
+            text.push_str("FAIL the descriptor of the ");
+            text.push_str(name);
+            text.push_str(" is not a socket's\n");
+            if first == 0 { first = 1; }
+        }
+        if inheritable(descriptor) != Some(false) {
+            text.push_str("FAIL the ");
+            text.push_str(name);
+            text.push_str(" is inheritable, or is no handle\n");
+            if first == 0 { first = 2; }
+        }
+        i += 1;
+    }
+    if all[0].1 == all[1].1 || all[1].1 == all[2].1 || all[0].1 == all[2].1 {
+        text.push_str("FAIL two sockets have one descriptor\n");
+        if first == 0 { first = 3; }
+    }
+    if first == 0 {
+        text.push_str("inherit ok\n");
+    }
+    print!("{}", text);
+    first
+}

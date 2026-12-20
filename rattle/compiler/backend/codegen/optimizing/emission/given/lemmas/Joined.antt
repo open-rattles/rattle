@@ -20,12 +20,12 @@ from Rattle.wide_x64_low.specs.Low use Graph
 from std.List use List
 
 pub assembled_is_optimized :
-    (names : Names) (floats : Floats) (first : Fun) (places : ℕ → Places) (last : Graph)
-    (constants : List ℕ) (code : Code)
+    (red_zone : ℕ) (names : Names) (floats : Floats) (first : Fun) (places : ℕ → Places)
+    (last : Graph) (constants : List ℕ) (code : Code)
     → Refinement (Assumed constants floats) first (meaning places last)
-    → IsAssembled names places last constants code
+    → IsAssembled red_zone names places last constants code
     → IsOptimized names floats first code
-assembled_is_optimized names floats _ places last constants code refines it = record {
+assembled_is_optimized red_zone names floats _ places last constants code refines it = record {
   last = meaning places last;
   Given = Assumed constants floats;
   constants = pool_address it.relocated;
@@ -33,5 +33,5 @@ assembled_is_optimized names floats _ places last constants code refines it = re
   is_monotone = low_is_monotone places last;
   is_provided =
       relocated_provides names floats (meaning places last) it.lines constants code it.relocated;
-  is_emitted = assembled_is_emitted names floats places last constants code it;
+  is_emitted = assembled_is_emitted red_zone names floats places last constants code it;
 }

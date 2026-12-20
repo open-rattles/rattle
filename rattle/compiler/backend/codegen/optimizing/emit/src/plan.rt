@@ -19,7 +19,7 @@ ghost { from native.List use get_elem? as get_elem__ };
 ghost { from std.Option use some };
 
 use crate::convention::row;
-use crate::shift::{RED_ZONE, can_shift, names_rsp};
+use crate::shift::{can_shift, names_rsp};
 use ids::{FnId, Label};
 use low_func::regs::Locs;
 use machine::{Size, Width};
@@ -176,10 +176,12 @@ fn comes_back(graph: &Graph, item: &Item) -> bool
     }
 }
 
-/// The frame stands throughout, and a function that calls checks as it starts.
-pub fn prompt(graph: &Graph, items: &[Item], frame: Frame) -> Plan
+/// The frame stands throughout, and a function that calls checks as it starts. It never leaves the
+/// frame below the stack pointer, so it is right for any red zone, which only names the one that
+/// the contract is stated for.
+pub fn prompt(red_zone: u32, graph: &Graph, items: &[Item], frame: Frame) -> Plan
     requires { Each spec.SparesReserved items.now }
-    ensures { IsPlanned graph.now items.now frame result }
+    ensures { IsPlanned red_zone graph.now items.now frame result }
 {
     let mut is_checked = frame.size > UNCHECKED_SIZE;
     for item in items {
@@ -222,11 +224,12 @@ fn is_same(first: Mark, second: Mark) -> bool
     same_stance && first.is_checked == second.is_checked
 }
 
-fn may_switch(from: Stance, to: Stance, size: u32) -> bool
-    ensures { IsTrue result → MaySwitch size from to }
+fn may_switch(red_zone: u32, from: Stance, to: Stance, size: u32) -> bool
+    requires { red_zone < 2 ^ 31 }
+    ensures { IsTrue result → MaySwitch red_zone size from to }
 {
     match (from, to) {
-        (Stance::Framed, Stance::Bare) => size <= RED_ZONE + 8,
+        (Stance::Framed, Stance::Bare) => size <= red_zone + 8,
         (Stance::Bare, Stance::Framed) => true,
         _ => flows(from, to),
     }
@@ -241,15 +244,18 @@ fn reaches(plan: &Plan, from: Mark, to: Label) -> bool
     }
 }
 
-fn may_call(need: Need, here: Mark, next: Mark, size: u32) -> bool
-    ensures { IsTrue result → MayCall size need here next }
+fn may_call(red_zone: u32, need: Need, here: Mark, next: Mark, size: u32) -> bool
+    requires { red_zone < 2 ^ 31 }
+    ensures { IsTrue result → MayCall red_zone size need here next }
 {
     let is_framed = matches!(here.stance, Stance::Framed);
     match need {
         Need::Nothing => follows(here, next),
         Need::Trap => true,
-        Need::Function => is_framed && may_switch(here.stance, next.stance, size),
-        Need::Routine => is_framed && here.is_checked && may_switch(here.stance, next.stance, size),
+        Need::Function => is_framed && may_switch(red_zone, here.stance, next.stance, size),
+        Need::Routine => {
+            is_framed && here.is_checked && may_switch(red_zone, here.stance, next.stance, size)
+        }
     }
 }
 
@@ -389,6 +395,7 @@ fn may_push(op: Op, from: u32, here: Mark, next: Mark) -> bool
 }
 
 fn may_operate(
+    red_zone: u32,
     items: &[Item],
     index: usize,
     op: Op,
@@ -397,10 +404,10 @@ fn may_operate(
     size: u32,
     named: &mut Locs,
 ) -> bool
-    requires { (8 < size × size < 2 ^ 31) × index < 2 ^ 63 }
+    requires { (8 < size × size < 2 ^ 31) × index < 2 ^ 63 × red_zone < 2 ^ 31 }
     ensures {
         IsTrue result
-        → MayOperate size op here.stance here next
+        → MayOperate red_zone size op here.stance here next
             (is_exit (get_elem__ items.now (index + 1)))
             (closes_at items.now (index + 1))
     }
@@ -420,7 +427,7 @@ fn may_operate(
             if raises_rsp(op) {
                 closes(op, size) && (here.is_checked || !next.is_checked) && exits(items, index + 1)
             } else if follows(here, next) {
-                can_shift(op, size - 8, named)
+                can_shift(red_zone, op, size - 8, named)
             } else {
                 may_push(op, size - 8, here, next)
             }
@@ -442,6 +449,7 @@ fn may_operate(
 }
 
 fn fits(
+    red_zone: u32,
     graph: &Graph,
     items: &[Item],
     plan: &Plan,
@@ -450,8 +458,8 @@ fn fits(
     size: u32,
     named: &mut Locs,
 ) -> bool
-    requires { (8 < size × size < 2 ^ 31) × index < 2 ^ 63 }
-    ensures { IsTrue result → FitsHere graph.now items.now plan.now size index item.now }
+    requires { (8 < size × size < 2 ^ 31) × index < 2 ^ 63 × red_zone < 2 ^ 31 }
+    ensures { IsTrue result → FitsHere red_zone graph.now items.now plan.now size index item.now }
 {
     let here = plan.mark(index);
     let next = plan.mark(index + 1);
@@ -460,7 +468,7 @@ fn fits(
             Some(marks) => {
                 is_same(marks.here, here)
                     && is_same(marks.next, next)
-                    && may_switch(here.stance, next.stance, size)
+                    && may_switch(red_zone, here.stance, next.stance, size)
                     && (here.is_checked || !next.is_checked)
             }
             None => false,
@@ -473,12 +481,12 @@ fn fits(
             None => false,
         },
         Item::Call { callee } | Item::CallVia { callee } => {
-            may_call(need(graph, callee), here, next, size)
+            may_call(red_zone, need(graph, callee), here, next, size)
         }
         Item::Tail { .. } => true,
         Item::Address { .. } => follows(here, next),
         Item::Inst { inst } => match inst {
-            Inst::Op { op, .. } => may_operate(items, index, op, here, next, size, named),
+            Inst::Op { op, .. } => may_operate(red_zone, items, index, op, here, next, size, named),
             Inst::Ret | Inst::JmpTo { .. } | Inst::Ud2 => true,
             Inst::Push { .. } | Inst::Pop { .. } => false,
             _ => follows(here, next),
@@ -535,10 +543,11 @@ fn all_stack_well(items: &[Item], plan: &Plan, size: u32) -> bool
 }
 
 /// Whether the function may make its frame, check the stack, push and pop as the plan has it.
-pub fn is_right(graph: &Graph, items: &[Item], frame: Frame, plan: &Plan) -> bool
+pub fn is_right(red_zone: u32, graph: &Graph, items: &[Item], frame: Frame, plan: &Plan) -> bool
+    requires is_range { red_zone < 2 ^ 31 }
     requires is_sound { IsSound items.now frame }
     requires is_short { length items.now < 2 ^ 30 }
-    ensures { IsTrue result → IsPlanned graph.now items.now frame plan.now }
+    ensures { IsTrue result → IsPlanned red_zone graph.now items.now frame plan.now }
 {
     let first = plan.mark(0);
     let second = plan.mark(1);
@@ -555,6 +564,7 @@ pub fn is_right(graph: &Graph, items: &[Item], frame: Frame, plan: &Plan) -> boo
     let mut named = Locs::new();
     for index in 1..items.len() {
         if !fits(
+            red_zone,
             graph,
             items,
             plan,

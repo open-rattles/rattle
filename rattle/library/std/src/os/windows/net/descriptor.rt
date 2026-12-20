@@ -1,0 +1,32 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which descriptors are sockets, with no state. A `SOCKET` that `std` holds as a `u32` is the `SOCKET` plus 1; a
+//! file's descriptor is a handle, which is a multiple of 4. So a socket is a descriptor above 2 whose two low bits
+//! are 01, and its `SOCKET` is the descriptor less 1. The bits 0 and 1 of a kernel handle are free for an application
+//! to use: the kernel ignores them (`OBJ_HANDLE_TAGBITS` of `ntdef.h`), and `std` never gives a descriptor to
+//! Windows, only the `SOCKET` that comes out of `socket_of`. A descriptor with bit 31 set is refused, as the part
+//! `files` refuses it (it would be a pseudo handle, and `std` refuses it for `set_nonblocking` too).
+
+/// The largest `SOCKET` that has a descriptor: a multiple of 4 below 2^31.
+pub const LARGEST: usize = 0x7FFF_FFFC;
+
+/// The descriptor for a `SOCKET` that Windows gave, if it has one. With `None` the caller closes the socket and
+/// answers `EMFILE`.
+pub fn descriptor_of(socket: usize) -> Option<u32> {
+    if socket < 4 || socket > LARGEST || socket & 3 != 0 {
+        return None;
+    }
+    // `socket` is at most 0x7FFF_FFFC here: the cast keeps all of it.
+    Some(socket as u32 + 1)
+}
+
+/// Whether `descriptor` is one that `descriptor_of` gives.
+pub fn is_socket(descriptor: u32) -> bool {
+    descriptor > 2 && descriptor & 0x8000_0003 == 1
+}
+
+/// The `SOCKET` of a descriptor that `is_socket`.
+pub fn socket_of(descriptor: u32) -> Option<usize> {
+    if is_socket(descriptor) { Some((descriptor - 1) as usize) } else { None }
+}

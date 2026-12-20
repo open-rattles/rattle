@@ -1,0 +1,144 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `openat`: Linux's flags as `CreateFileW`'s arguments. The page of `CreateFileW` is
+//! `win32/api/fileapi/nf-fileapi-createfilew`; `plan_open` in `pure.rt` makes the choices below, and `tests` there
+//! check each.
+//!
+//! | Linux (`fcntl.h`) | Windows |
+//! |---|---|
+//! | `O_RDONLY`, `O_WRONLY`, `O_RDWR` | `GENERIC_READ`, `GENERIC_WRITE`, both (the page "Generic Access Rights"), as Rust's `OpenOptions` asks. Windows needs the bit `GENERIC_WRITE` itself for `TRUNCATE_EXISTING`. Access 3 is `EINVAL`. |
+//! | `O_APPEND` | `FILE_GENERIC_WRITE` without `FILE_WRITE_DATA`. The page of `WriteFile`, and Microsoft's "File Access Rights Constants": a handle that has `FILE_APPEND_DATA` and not `FILE_WRITE_DATA` writes at the end of the file, whatever offset is given, and Windows makes each write one step (two writers do not overwrite each other). Rust's `OpenOptions::append` does the same. |
+//! | `O_CREAT` with `O_EXCL` | `CREATE_NEW`. `O_EXCL` without `O_CREAT` is undefined on Linux, and is ignored. |
+//! | `O_CREAT` with `O_TRUNC` | `CREATE_ALWAYS` |
+//! | `O_CREAT` | `OPEN_ALWAYS` |
+//! | `O_TRUNC` | `TRUNCATE_EXISTING`, which needs `GENERIC_WRITE` (the page: "the calling process must open the file with the GENERIC_WRITE bit set"). With `O_APPEND` the handle has no `FILE_WRITE_DATA`, so that is `EOPNOTSUPP`. `O_TRUNC` without write access is `EINVAL`. |
+//! | none of them | `OPEN_EXISTING` |
+//! | `mode` of a new file | its owner's write bit: if it is 0, `FILE_ATTRIBUTE_READONLY`. The handle that creates the file can still write (measured; the file is read-only for the next open). Other bits have no meaning on Windows. |
+//! | `O_DIRECTORY` | Every open has `FILE_FLAG_BACKUP_SEMANTICS`: the page says that it is required "to obtain a handle to a directory". A handle that is not a directory is closed again and answers `ENOTDIR`. With `O_CREAT` or `O_TRUNC` it is `EINVAL`, so that nothing is created or cut before the kind is known. |
+//! | a directory, opened for writing | `EISDIR`, as Linux. |
+//! | `O_NOFOLLOW` | `FILE_FLAG_OPEN_REPARSE_POINT`: the page says that the link itself is opened. A handle whose reparse tag has the name-surrogate bit (a symbolic link or a junction) is closed again and answers `ELOOP`. A reparse point of another kind (a cloud placeholder, a compressed file) is the file itself, so it is opened again without the flag. With `O_TRUNC` it is `EOPNOTSUPP`. |
+//! | `O_CLOEXEC` and its absence | Nothing: a null `SECURITY_ATTRIBUTES` makes the handle not inheritable (the page: "cannot be inherited"), and `std` cannot start a process, so no open file is passed on. |
+//! | `O_DSYNC`, `O_SYNC` | `FILE_FLAG_WRITE_THROUGH` |
+//! | `O_DIRECT`, `O_ASYNC` | `EINVAL` |
+//! | `O_PATH`, `O_TMPFILE` | `EOPNOTSUPP` |
+//! | `O_NONBLOCK`, `O_NOCTTY`, `O_LARGEFILE`, `O_NOATIME` and any other bit | ignored |
+//!
+//! Share mode: every open shares read, write and delete (`FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`,
+//! 7), as Rust's `OpenOptions` does by default. On Linux an open file can be read, written, deleted and renamed by
+//! others, and a share mode that left one of them out would make a second open fail with `ERROR_SHARING_VIOLATION`
+//! (`EBUSY`) where Linux succeeds.
+
+use crate::os::windows::consts::{
+    CREATE_NEW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_TYPE_DISK,
+    INVALID_FILE_ATTRIBUTES,
+};
+use crate::os::windows::error::{EISDIR, ELOOP, EMFILE, ENOTDIR, errno_of};
+use crate::os::windows::handle::{descriptor_of, is_invalid};
+use crate::os::windows::kernel32::{CloseHandle, CreateFileW, GetFileAttributesW, GetFileType, GetLastError};
+
+use crate::os::windows::paths::{c_string, confirm, resolve};
+use super::pure::plan_open;
+use super::query::{base_of, tag_of};
+
+/// `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`.
+const SHARE_ALL: u32 = 7;
+/// `IsReparseTagNameSurrogate` of `winnt.h`: the tag's bit 29. A symbolic link and a junction have it.
+const REPARSE_TAG_NAME_SURROGATE: u32 = 0x2000_0000;
+
+/// `openat(directory, path, flags, mode, path_size)`: the descriptor, or minus an errno.
+#[partial]
+#[unconfined]
+pub unsafe fn openat(directory: u32, path: *const u8, flags: u32, mode: u32, path_size: usize) -> isize {
+    let plan = match plan_open(flags, mode) {
+        Ok(plan) => plan,
+        Err(errno) => return -(errno as isize),
+    };
+    let base = match base_of(directory) {
+        Ok(base) => base,
+        Err(errno) => return -(errno as isize),
+    };
+    let target = match resolve(base, unsafe { c_string(path, path_size) }) {
+        Ok(target) => target,
+        Err(errno) => return -(errno as isize),
+    };
+    let name = &target.name;
+    let mut attributes = plan.attributes;
+    let mut nofollow = plan.nofollow;
+    loop {
+        let handle = unsafe {
+            CreateFileW(name.as_ptr(), plan.access, SHARE_ALL, 0 as *mut u8, plan.disposition, attributes, 0)
+        };
+        if is_invalid(handle) {
+            let code = unsafe { GetLastError() };
+            // A directory cannot be written, and Windows says so in two ways that are not `EISDIR` (measured):
+            // `CREATE_ALWAYS` is `ERROR_FILE_EXISTS`, and `TRUNCATE_EXISTING` is `ERROR_INVALID_PARAMETER`. (A plain
+            // write open succeeds, and is refused below.) Linux says `EISDIR` for both, and `EEXIST` only for `O_CREAT
+            // | O_EXCL`.
+            if plan.writable && plan.disposition != CREATE_NEW {
+                let found = unsafe { GetFileAttributesW(name.as_ptr()) };
+                if found != INVALID_FILE_ATTRIBUTES && found & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                    return -(EISDIR as isize);
+                }
+            }
+            return -(errno_of(code) as isize);
+        }
+        // The file that was opened has to be where the directory descriptor puts it (`paths.rt`): else it is closed,
+        // `ENOENT`.
+        let handle = match confirm(&target, handle) {
+            Ok(handle) => handle,
+            Err(errno) => return -(errno as isize),
+        };
+        // The kind of file is known only now. The questions are asked together, with one call.
+        if plan.directory || nofollow || plan.writable {
+            match tag_of(handle) {
+                Ok(tag) => {
+                    let directory = tag.attributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+                    if nofollow && tag.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                        unsafe { CloseHandle(handle) };
+                        if tag.reparse_tag & REPARSE_TAG_NAME_SURROGATE != 0 {
+                            // Linux checks `O_DIRECTORY` first: a link is not a directory, so `ENOTDIR` (measured).
+                            let errno = if plan.directory { ENOTDIR } else { ELOOP };
+                            return -(errno as isize);
+                        }
+                        // Not a link: the file itself. Open it again, as a plain open does.
+                        attributes &= !FILE_FLAG_OPEN_REPARSE_POINT;
+                        nofollow = false;
+                        continue;
+                    }
+                    if plan.directory && !directory {
+                        unsafe { CloseHandle(handle) };
+                        return -(ENOTDIR as isize);
+                    }
+                    if plan.writable && directory {
+                        unsafe { CloseHandle(handle) };
+                        return -(EISDIR as isize);
+                    }
+                }
+                Err(errno) => {
+                    // Windows has no such information about a pipe or a device. Those are no link and no directory:
+                    // `O_DIRECTORY` is `ENOTDIR` for them, as on Linux, and `O_NOFOLLOW` has nothing to follow. On a
+                    // disk, a failure is a real one, and without the answer `O_DIRECTORY` and `O_NOFOLLOW` cannot be
+                    // kept.
+                    if unsafe { GetFileType(handle) } != FILE_TYPE_DISK {
+                        if plan.directory {
+                            unsafe { CloseHandle(handle) };
+                            return -(ENOTDIR as isize);
+                        }
+                    } else if plan.directory || nofollow {
+                        unsafe { CloseHandle(handle) };
+                        return -(errno as isize);
+                    }
+                }
+            }
+        }
+        // `descriptor_of` keeps the low 32 bits, and a number with the top bit set is refused by every other call.
+        // Windows gives handles below 2^26 (`handle.rt`), so this does not happen; if it did, the file would be lost,
+        // so say so.
+        if handle > 0x7FFF_FFFF {
+            unsafe { CloseHandle(handle) };
+            return -(EMFILE as isize);
+        }
+        return descriptor_of(handle) as isize;
+    }
+}

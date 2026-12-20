@@ -60,6 +60,12 @@ def run(directory):
     scripts = directory / "scripts.wasm"
     build(HERE / "examples/scripts.rs", scripts)
     scripts_wasm = base64.b64encode(scripts.read_bytes()).decode()
+    chatty = directory / "chatty.wasm"
+    build(HERE / "examples/chatty.rs", chatty)
+    chatty_wasm = base64.b64encode(chatty.read_bytes()).decode()
+    interop = directory / "interop.wasm"
+    build(HERE / "examples/interop.rs", interop)
+    interop_wasm = base64.b64encode(interop.read_bytes()).decode()
     # element.js imports ui.js, which the page inlines just above it.
     element = "\n".join(line for line in (HERE / "element.js").read_text(encoding="utf-8").splitlines()
                          if not line.startswith("import "))
@@ -90,18 +96,24 @@ try {{
     await custom_elements_in_and_out(new WebAssembly.Module(dial));
     const scripts = Uint8Array.from(atob("{scripts_wasm}"), c => c.charCodeAt(0));
     await scripts_talk_both_ways(new WebAssembly.Module(scripts));
+    const chatty = Uint8Array.from(atob("{chatty_wasm}"), c => c.charCodeAt(0));
+    logs_reach_the_console(host, new WebAssembly.Module(chatty));
+    const interop = Uint8Array.from(atob("{interop_wasm}"), c => c.charCodeAt(0));
+    await rust_calls_javascript_and_hears_back(new WebAssembly.Module(interop));
     document.body.textContent = "passed";
 }} catch (error) {{
     document.body.textContent = error.stack;
 }}
 </script>""", encoding="utf-8")
     result = subprocess.run([browser(), "--headless", "--dump-dom", "--no-first-run",
-                             "--disable-background-networking", f"--user-data-dir={directory / 'profile'}",
+                             "--disable-background-networking",
+                             # Lets the page's timers run before the DOM is dumped.
+                             "--virtual-time-budget=10000", f"--user-data-dir={directory / 'profile'}",
                              page.as_uri()], capture_output=True, timeout=60)
     dom = result.stdout.decode()
     if result.returncode or "<body>passed</body>" not in dom:
         raise SystemExit(dom[:500] + result.stderr.decode(errors="replace")[-500:])
-    print("counter, forms, patches, SVG, SVG integration points, nested dispatch, hydration, text boundaries, early edits, custom elements and scripts passed")
+    print("counter, forms, patches, SVG, SVG integration points, nested dispatch, hydration, text boundaries, early edits, custom elements, scripts, console logs and JavaScript interop passed")
 
 
 if __name__ == "__main__":

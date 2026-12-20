@@ -78,18 +78,18 @@ impl<'a> Context<'a> {
 
     /// The user a `Route::require` check gave, as the type it gave. None
     /// for a function with no check, or when asked as another type.
-    pub fn user<U: 'static>(&self) -> Option<&U> {
+    pub fn user<U: Any>(&self) -> Option<&U> {
         self.user.as_ref()?.downcast_ref()
     }
 
     /// The shared value of type `T` that `mount_with` was given, or None
     /// when it was given none of that type (or the function was mounted
     /// with `mount`).
-    pub fn state<T: 'static>(&self) -> Option<&T> {
+    pub fn state<T: Any>(&self) -> Option<&T> {
         self.state.get()
     }
 
-    pub(crate) fn set_user<U: Send + 'static>(&mut self, user: U) {
+    pub(crate) fn set_user<U: Send + Any>(&mut self, user: U) {
         self.user = Some(Box::new(user));
     }
 

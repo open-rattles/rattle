@@ -13,6 +13,7 @@ mod tests {
     use crate::handshake::{self, types as ht, MessageReader};
     use crate::plaintext::{self, ContentType, Protection};
     use crate::real_hellos::RECORDS;
+    use crate::testing::Rng;
     use crate::rfc8448::{CERTIFICATE_VERIFY_EXAMPLE, ITEMS};
     use crate::server::{self, ServerHello, ServerKeyShare};
 
@@ -704,22 +705,7 @@ mod tests {
     // ---------------------------------------------------------------------------
     // Seeded random mutation
 
-    /// A small generator (xorshift64*): the tests must give the same cases
-    /// for the same seed.
-    struct Rng(u64);
-
-    impl Rng {
-        fn next(&mut self) -> u64 {
-            self.0 ^= self.0 >> 12;
-            self.0 ^= self.0 << 25;
-            self.0 ^= self.0 >> 27;
-            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
-        }
-
-        fn below(&mut self, n: usize) -> usize {
-            (self.next() % n as u64) as usize
-        }
-    }
+    // The generator (xorshift64*) is `crate::testing::Rng`: the same cases for the same seed.
 
     fn mutate(rng: &mut Rng, bytes: &mut Vec<u8>) {
         for _ in 0..1 + rng.below(4) {

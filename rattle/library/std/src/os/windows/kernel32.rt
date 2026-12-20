@@ -54,6 +54,10 @@ unsafe extern "win64" {
     /// win32/api/synchapi/nf-synchapi-waitforsingleobject. `WAIT_OBJECT_0`, `WAIT_TIMEOUT` or `WAIT_FAILED`.
     pub fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
 
+    /// win32/api/handleapi/nf-handleapi-sethandleinformation. `mask` says which flags to change, `flags` their new
+    /// values (`HANDLE_FLAG_INHERIT`). Works on a socket, which is a kernel handle.
+    pub fn SetHandleInformation(object: Handle, mask: u32, flags: u32) -> Bool;
+
     /// win32/api/handleapi/nf-handleapi-closehandle. Not for sockets, nor for `FindFirstFile` handles.
     pub fn CloseHandle(object: Handle) -> Bool;
 

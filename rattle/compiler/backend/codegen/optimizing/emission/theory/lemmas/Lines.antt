@@ -475,8 +475,8 @@ mod _ (it : Setup) (i : ℕ) (coding : Coding) (own : Op)
   by_stance either is_here =
       let (spares, flowing) = can_operate it i coding own item either is_here in
       arrives own (is_written it i coding own item either own is_here refl is_alone) flowing (
-        ran_shifted _ _ (granted it readable writable core) (is_higher stands.level)
-          (is_near stands.level) coding own own after (spared _ own spares) ran)
+        ran_shifted it.red_zone _ _ (granted it readable writable core) (is_higher stands.level)
+          (is_near stands.level) coding own own after (spared it.red_zone _ own spares) ran)
   by_stance bare is_here =
       let (closes, shifts) = can_operate it i coding own item bare is_here in
       let level = bare_is_above it stands.is_known is_here in
@@ -499,8 +499,9 @@ mod _ (it : Setup) (i : ℕ) (coding : Coding) (own : Op)
                   is_alone)
                 flowing
                 (rw level (
-                  ran_shifted _ _ (granted it readable writable core) (is_higher Level.above)
-                    (is_near Level.above) coding own _ after (rw top (shifted alike)) ran))
+                  ran_shifted it.red_zone _ _ (granted it readable writable core)
+                    (is_higher Level.above) (is_near Level.above) coding own _ after
+                    (rw top (shifted alike)) ran))
           | inr pushed ↦
               pushes_on _ pushed bare is_here refl (omega only (bare_top it may))
                 (shown_alike_at Level.above (Level.between (it.size - 8))

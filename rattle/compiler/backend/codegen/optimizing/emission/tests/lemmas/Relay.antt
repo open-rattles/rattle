@@ -124,11 +124,11 @@ lines is_late =
     ++ checking_late is_late
     ++ spell_all spelling 1 (drop 1 items)
 
-is_rewritten : (is_late : Bool)
-    → (it : Rewritten relay_names relay_places relay items 16 (lines is_late)) × (it.is_late
-        ≡ is_late)
+is_rewritten : (red_zone : ℕ) (is_late : Bool)
+    → (it : Rewritten red_zone relay_names relay_places relay items 16 (lines is_late))
+      × (it.is_late ≡ is_late)
 unfolding meaning
-is_rewritten is_late =
+is_rewritten red_zone is_late =
     (record {
       pauses = λ _. false;
       is_checked = true;
@@ -144,7 +144,7 @@ is_rewritten is_late =
       calls_out = λ _ _ _ _ _. refl;
       may_skip = λ never. absurd (cc only never);
       fits = λ i it found.
-          fits_when_checked relay_names items 16 i is_late it
+          fits_when_checked red_zone relay_names items 16 i is_late it
             (each_at SparesReserved items i it grind_qf found);
       may_be_bare = λ _ never. absurd (cc only never);
       stacks = λ _ _ _ never. absurd (cc only never);
@@ -152,7 +152,7 @@ is_rewritten is_late =
       spares_reserved = grind_qf;
       base_is_near = omega;
       starts_unbased = refl;
-      keeps_base = λ i it _. keeps_no_base relay_names items 16 i is_late it;
+      keeps_base = λ i it _. keeps_no_base red_zone relay_names items 16 i is_late it;
       rebases = λ _ _ _ _ _. inl refl;
     },
       refl)
@@ -171,24 +171,25 @@ has_bytes false =
     is_relocated (λ _. label_place false) (lines false) grind_qf [ 42 ] (λ _. omega) (inl omega)
       refl refl
 
-is_assembled : (is_late : Bool)
-    → (code : Code) × (it : IsAssembled relay_names relay_places relay [ 42 ] code)
+is_assembled : (red_zone : ℕ) (is_late : Bool)
+    → (code : Code) × (it : IsAssembled red_zone relay_names relay_places relay [ 42 ] code)
       × (it.rewritten.is_late ≡ is_late)
-is_assembled is_late = (assemble (lines is_late) [ 42 ],
+is_assembled red_zone is_late = (assemble (lines is_late) [ 42 ],
     record {
       items = items;
       size = 16;
       lines = lines is_late;
       laid = is_laid;
-      rewritten = (is_rewritten is_late).0;
+      rewritten = (is_rewritten red_zone is_late).0;
       relocated = has_bytes is_late;
     },
-    (is_rewritten is_late).1)
+    (is_rewritten red_zone is_late).1)
 
-pub relay_is_assembled : (code : Code) × IsAssembled relay_names relay_places relay [ 42 ] code
-relay_is_assembled = ((is_assembled false).0, (is_assembled false).1)
+pub relay_is_assembled : (red_zone : ℕ)
+    → (code : Code) × IsAssembled red_zone relay_names relay_places relay [ 42 ] code
+relay_is_assembled red_zone = ((is_assembled red_zone false).0, (is_assembled red_zone false).1)
 
-pub late_check_is_assembled :
-    (code : Code) × (it : IsAssembled relay_names relay_places relay [ 42 ] code)
+pub late_check_is_assembled : (red_zone : ℕ)
+    → (code : Code) × (it : IsAssembled red_zone relay_names relay_places relay [ 42 ] code)
     × (it.rewritten.is_late ≡ true)
-late_check_is_assembled = is_assembled true
+late_check_is_assembled red_zone = is_assembled red_zone true

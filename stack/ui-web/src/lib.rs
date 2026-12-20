@@ -6,11 +6,14 @@ use json::{Value, encode};
 use std::cell::RefCell;
 use ui::diff::Patch;
 use ui::element::Element;
+use ui_state::devtools;
 use ui_state::events::{Event, EventResult};
 use ui_state::runtime::{App, Runtime};
 
+pub mod console;
 pub mod emit;
 pub mod hydration;
+pub mod js;
 pub mod lazy;
 pub mod script;
 #[cfg(not(target_arch = "wasm32"))]
@@ -142,8 +145,12 @@ thread_local! {
 
 /// Call from the app's exported ui_start. Returns the initial frame length.
 pub fn start<A: App + 'static>(state: A::State) -> usize {
-    // Nothing a handler emitted before this app started is its to send.
+    // Nothing a handler emitted or logged before this app started is its
+    // to send. What it logs from now on goes to the page's console.
     emit::take();
+    console::take();
+    devtools::detach_all();
+    devtools::attach(console::Console);
     let mut app = Runtime::<A>::new(state);
     let bytes = encode(&tree(app.shown())).into_bytes();
     let len = bytes.len();
@@ -202,10 +209,25 @@ pub extern "C" fn ui_event() -> usize {
     })
 }
 
+/// Puts the records logged since the last call in the buffer, for
+/// `ui.js` to hand to the console, and returns their length; zero when
+/// there are none or no app runs.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub extern "C" fn ui_log() -> usize {
+    PAGE.with_borrow_mut(|slot| {
+        let Some(page) = slot else { return 0 };
+        let Some(records) = console::take() else { return 0 };
+        page.bytes = encode(&records).into_bytes();
+        page.bytes.len()
+    })
+}
+
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub extern "C" fn ui_stop() {
     hydration::SEED.set(Vec::new());
     emit::take();
+    console::take();
+    devtools::detach_all();
     PAGE.set(None);
 }
 

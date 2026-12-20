@@ -1,0 +1,280 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `std::net::TcpListener` and `TcpStream` on the calls of `std::os::windows::net`, through the public interface of
+//! `std` only: a listener and a client in one program, on 127.0.0.1 and on ::1. Run on Windows only (it needs `std`
+//! built for `--target x86_64-windows` and a linker for it). It prints one line for each check that fails, or `tcp ok`,
+//! and exits with the number of the first check that failed, 0 if none. One thread, so the one megabyte each way goes
+//! through non-blocking sockets that take turns.
+
+use std::io::{Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+
+#[derive(Drop)]
+struct Report {
+    text: String,
+    first: u8,
+}
+
+impl Report {
+    fn check(&mut self, number: u8, what: &str, ok: bool) {
+        if !ok {
+            self.text.push_str("FAIL ");
+            self.text.push_str(what);
+            self.text.push('\n');
+            if self.first == 0 {
+                self.first = number;
+            }
+        }
+    }
+}
+
+/// The errno (Linux's number) of a failed result, `None` for a result that is not a failure.
+fn code_of<T: Drop>(result: Result<T, std::io::Error>) -> Option<i32> {
+    match result {
+        Ok(_) => None,
+        Err(error) => error.raw_os_error(),
+    }
+}
+
+const ONE_MIB: usize = 1 << 20;
+
+fn pattern(at: usize, salt: usize) -> u8 {
+    ((at * 7 + salt) % 251) as u8
+}
+
+/// One megabyte from `a` to `b` and one from `b` to `a`, both non-blocking, taking turns: true if every byte
+/// arrives, in order.
+fn exchange(a: &mut TcpStream, b: &mut TcpStream) -> bool {
+    a.set_nonblocking(true).unwrap();
+    b.set_nonblocking(true).unwrap();
+    let mut chunk = [0u8; 8192];
+    let mut a_sent = 0;
+    let mut b_sent = 0;
+    let mut a_got = 0;
+    let mut b_got = 0;
+    let mut ok = true;
+    let mut turns = 0;
+    while (a_got < ONE_MIB || b_got < ONE_MIB) && turns < 2_000_000 {
+        turns += 1;
+        if a_sent < ONE_MIB {
+            let mut put = [0u8; 8192];
+            let size = if ONE_MIB - a_sent < 8192 { ONE_MIB - a_sent } else { 8192 };
+            let mut i = 0;
+            while i < size {
+                put[i] = pattern(a_sent + i, 1);
+                i += 1;
+            }
+            match a.write(&put[..size]) {
+                Ok(count) => a_sent += count,
+                Err(error) => {
+                    if error.raw_os_error() != Some(11) {
+                        ok = false;
+                    }
+                }
+            }
+        }
+        if b_sent < ONE_MIB {
+            let mut put = [0u8; 8192];
+            let size = if ONE_MIB - b_sent < 8192 { ONE_MIB - b_sent } else { 8192 };
+            let mut i = 0;
+            while i < size {
+                put[i] = pattern(b_sent + i, 2);
+                i += 1;
+            }
+            match b.write(&put[..size]) {
+                Ok(count) => b_sent += count,
+                Err(error) => {
+                    if error.raw_os_error() != Some(11) {
+                        ok = false;
+                    }
+                }
+            }
+        }
+        match b.read(&mut chunk) {
+            Ok(count) => {
+                let mut i = 0;
+                while i < count {
+                    if chunk[i] != pattern(b_got + i, 1) {
+                        ok = false;
+                    }
+                    i += 1;
+                }
+                b_got += count;
+            }
+            Err(error) => {
+                if error.raw_os_error() != Some(11) {
+                    ok = false;
+                }
+            }
+        }
+        match a.read(&mut chunk) {
+            Ok(count) => {
+                let mut i = 0;
+                while i < count {
+                    if chunk[i] != pattern(a_got + i, 2) {
+                        ok = false;
+                    }
+                    i += 1;
+                }
+                a_got += count;
+            }
+            Err(error) => {
+                if error.raw_os_error() != Some(11) {
+                    ok = false;
+                }
+            }
+        }
+    }
+    a.set_nonblocking(false).unwrap();
+    b.set_nonblocking(false).unwrap();
+    ok && a_got == ONE_MIB && b_got == ONE_MIB && a_sent == ONE_MIB && b_sent == ONE_MIB
+}
+
+/// Everything that one family of loopback addresses has to do. `base` is the number of the first check of this family.
+fn family(r: &mut Report, base: u8, local: SocketAddr, name: &str) {
+    let listener = TcpListener::bind(local).unwrap();
+    let address = listener.local_addr().unwrap();
+    r.check(base, "the listener has a port", address.port() != 0);
+    r.check(base, "the listener keeps its address", address.ip() == local.ip());
+    let mut client = TcpStream::connect(address).unwrap();
+    let (mut server, peer) = listener.accept().unwrap();
+    r.check(base, "the peer of the server is the client's own address", peer == client.local_addr().unwrap());
+    r.check(base, "the client's peer is the listener", client.peer_addr().unwrap() == address);
+    r.check(base, "the server's own address is the listener's", server.local_addr().unwrap() == address);
+    r.check(base, "no pending error", client.take_error().unwrap().is_none());
+
+    // a small exchange, with a zero-length write and a zero-length read
+    r.check(base + 1, "write_all", client.write_all(b"ping").is_ok());
+    r.check(base + 1, "a zero-length write", client.write(&[]).ok() == Some(0));
+    let mut four = [0u8; 4];
+    r.check(base + 1, "read_exact", server.read_exact(&mut four).is_ok() && &four == b"ping");
+    r.check(base + 1, "a zero-length read", server.read(&mut []).ok() == Some(0));
+    r.check(
+        base + 1,
+        "the answer",
+        server.write_all(b"pong").is_ok() && client.read_exact(&mut four).is_ok() && &four == b"pong",
+    );
+    // peek does not take the bytes
+    r.check(base + 1, "write for the peek", client.write_all(b"peek").is_ok());
+    let mut seen = [0u8; 4];
+    let mut peeked = server.peek(&mut seen);
+    while peeked.is_ok() && peeked.as_ref().ok() == Some(&0) {
+        peeked = server.peek(&mut seen);
+    }
+    r.check(base + 1, "peek sees the bytes", peeked.is_ok() && &seen[..1] == b"p");
+    r.check(base + 1, "and read takes them", server.read_exact(&mut four).is_ok() && &four == b"peek");
+
+    // one megabyte each way
+    r.check(base + 2, "one megabyte each way", exchange(&mut client, &mut server));
+
+    // shutdown of each side
+    r.check(base + 3, "shutdown(Write) of the client", client.shutdown(Shutdown::Write).is_ok());
+    r.check(base + 3, "the server reads the end", server.read(&mut four).ok() == Some(0));
+    r.check(base + 3, "the server still writes", server.write_all(b"late").is_ok());
+    r.check(base + 3, "the client still reads", client.read_exact(&mut four).is_ok() && &four == b"late");
+    r.check(base + 3, "a write after shutdown(Write) is a broken pipe", code_of(client.write(b"x")) == Some(32));
+    r.check(base + 3, "shutdown(Write) of the server", server.shutdown(Shutdown::Write).is_ok());
+    r.check(base + 3, "the client reads the end", client.read(&mut four).ok() == Some(0));
+    r.check(base + 3, "shutdown(Both) of the client", client.shutdown(Shutdown::Both).is_ok());
+    r.check(base + 3, "a read after shutdown(Read) is the end", client.read(&mut four).ok() == Some(0));
+    drop(client);
+    drop(server);
+
+    // a half-closed connection: the server reads to the end of what the client wrote before it closed
+    {
+        let mut c = TcpStream::connect(address).unwrap();
+        let (mut s, _) = listener.accept().unwrap();
+        c.write_all(b"before the close").unwrap();
+        drop(c);
+        let mut all = Vec::new();
+        r.check(base + 4, "read_to_end up to the close", s.read_to_end(&mut all).is_ok());
+        r.check(base + 4, "everything that was written", all.as_slice() == b"before the close");
+    }
+
+    // a reset: the server closes with bytes that it never read, so the client's next read fails with ECONNRESET (104)
+    {
+        let mut c = TcpStream::connect(address).unwrap();
+        let (s, _) = listener.accept().unwrap();
+        c.write_all(b"unread").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(s);
+        let mut buffer = [0u8; 8];
+        let mut code = code_of(c.read(&mut buffer));
+        let mut tries = 0;
+        while code.is_none() && tries < 20 {
+            tries += 1;
+            code = code_of(c.read(&mut buffer));
+        }
+        r.check(base + 4, "a read after a reset is ECONNRESET", code == Some(104));
+    }
+
+    // a non-blocking listener with nobody waiting is EAGAIN (11)
+    listener.set_nonblocking(true).unwrap();
+    r.check(base + 5, "accept with nobody waiting", code_of(listener.accept()) == Some(11));
+    listener.set_nonblocking(false).unwrap();
+
+    // a connect with a timeout
+    let timed = TcpStream::connect_timeout(&address, std::time::Duration::from_secs(5));
+    r.check(base + 5, "connect_timeout to a listener", timed.is_ok());
+    drop(timed);
+    r.text.push_str(name);
+    r.text.push_str(" done\n");
+}
+
+fn main() -> u8 {
+    let mut report = Report { text: String::new(), first: 0 };
+    let r = &mut report;
+
+    let v4 = SocketAddr::from(([127, 0, 0, 1], 0));
+    let v6 = SocketAddr::from(([0u16, 0, 0, 0, 0, 0, 0, 1], 0));
+    family(r, 1, v4, "v4");
+    family(r, 11, v6, "v6");
+
+    // a connect to a closed port is ECONNREFUSED (111)
+    let closed = {
+        let listener = TcpListener::bind(v4).unwrap();
+        listener.local_addr().unwrap()
+    };
+    r.check(21, "connect to a closed port", code_of(TcpStream::connect(closed)) == Some(111));
+    r.check(
+        21,
+        "connect_timeout to a closed port",
+        code_of(TcpStream::connect_timeout(&closed, std::time::Duration::from_secs(5))) == Some(111),
+    );
+
+    // two binds of one port: EADDRINUSE (98); and a port can be bound again after the first listener is dropped
+    {
+        let first = TcpListener::bind(v4).unwrap();
+        let taken = first.local_addr().unwrap();
+        r.check(22, "a second bind of the port", code_of(TcpListener::bind(taken)) == Some(98));
+        drop(first);
+        r.check(22, "the port is free again", TcpListener::bind(taken).is_ok());
+    }
+    {
+        let first = TcpListener::bind(v6).unwrap();
+        let taken = first.local_addr().unwrap();
+        r.check(22, "a second bind of the port on ::1", code_of(TcpListener::bind(taken)) == Some(98));
+    }
+
+    // a connection that was served leaves its port bindable (TIME_WAIT must not block a new listener)
+    {
+        let listener = TcpListener::bind(v4).unwrap();
+        let taken = listener.local_addr().unwrap();
+        let mut c = TcpStream::connect(taken).unwrap();
+        let (mut s, _) = listener.accept().unwrap();
+        c.write_all(b"x").unwrap();
+        let mut one = [0u8; 1];
+        s.read_exact(&mut one).unwrap();
+        drop(s);
+        drop(c);
+        drop(listener);
+        r.check(23, "bind again after a served connection", TcpListener::bind(taken).is_ok());
+    }
+
+    if report.first == 0 {
+        report.text.push_str("tcp ok\n");
+    }
+    print!("{}", report.text);
+    report.first
+}

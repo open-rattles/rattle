@@ -1,0 +1,7 @@
+error: this crate supports `x86_64-windows`, but one of its dependencies doesn't
+ --> target_windows.rt:6:4
+  |
+6 | #![targets("x86_64-linux", "x86_64-windows")]
+  |    ^^^^^^^
+
+found 1 error

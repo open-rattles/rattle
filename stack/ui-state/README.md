@@ -26,6 +26,8 @@ Signals and the app runtime for the Rattle UI library: the `ui-state` layer of [
 | [`src/layouts.rs`](src/layouts.rs) | Nested layouts with an outlet for the page, kept mounted between pages that share them |
 | `src/files.rs` | `FileInfo` for a dropped or picked file, `FileSource` to read it in chunks that must add up to the size announced, `read_all`/`read_text` with a limit, `accepts` for `accept` lists, and `MemoryFiles` for tests |
 | `src/transfer.rs` | `Transfer`: the data and files a drag carries and the effects it allows; `source` finds the `draggable` element and its `data-drag-*` data, `target` the nearest `data-drop-accept` zone that takes it |
+| [`src/devtools.rs`](src/devtools.rs) | `log` with sinks for a terminal, a phone's system log and tests; the dev overlay for build errors; the inspector of components (`Tree::outline`) and signals (`Signals::census`) |
+| [`src/testing.rs`](src/testing.rs) | `Screen`: run an app headless, find elements by role and name, text or attribute, click, type and submit, and read the screen back |
 | `src/runtime.rs` | `App` and `Runtime`: messages in, patches out, in the Elm style the RFC prefers for proofs |
 | `src/tests.rs` and [`src/tests/`](src/tests/) | The properties below |
 
@@ -33,6 +35,9 @@ Signals and the app runtime for the Rattle UI library: the `ui-state` layer of [
 
 | Property | Checked by |
 |---|---|
+| A component's log reaches every attached sink once, in order; below the minimum nothing is written or built | `devtools::a_component_logs_once_to_every_sink_in_order`, `devtools::below_the_minimum_nothing_is_written_or_built` |
+| A log from inside a sink is dropped, and no message can end a log line or drive a terminal | `devtools::a_log_from_inside_a_sink_is_dropped_not_recursed`, `devtools::no_message_can_end_a_line_or_drive_a_terminal` |
+| The overlay names each build problem in order; the inspector shows the live tree and signals | `devtools::the_overlay_names_each_problem_or_is_absent`, `devtools::the_inspector_shows_the_live_tree_and_the_signals` |
 | Two quick presses cancel or queue as declared | `a_second_press_cancels_before_starting_the_replacement`, `queued_presses_start_in_order_even_after_an_error` |
 | An action wakes its button on pending, failure and success | `the_button_updates_only_when_its_action_changes` |
 | Unmount releases a pending task and its queue | `unmount_drops_the_task_and_queued_inputs` |
@@ -68,6 +73,9 @@ Signals and the app runtime for the Rattle UI library: the `ui-state` layer of [
 | Pages and error pages sit in their layouts; a layout without exactly one outlet is a 500 | `pages_and_error_pages_sit_in_their_layouts_and_a_layout_needs_one_outlet` |
 | A redirect loop changes nothing; a chain of `MAX_REDIRECTS` arrives | `a_redirect_loop_goes_nowhere_but_a_long_chain_arrives` |
 | Bad links leave history intact and a new branch replaces forward entries | `a_shadowed_or_unrepresentable_link_does_not_change_history`, `a_new_branch_replaces_only_the_forward_entries` |
+| A headless screen, built only from the patches, is the app's view after every click, typing and removal | `testing::the_screen_after_every_action_is_the_view_reached_by_patches` |
+| Finding by role, text or attribute is strict (none and several are errors) and skips what a screen reader can't see | `testing::finding_is_strict_and_sees_what_a_screen_reader_sees` |
+| A disabled control takes no click | `testing::a_disabled_control_takes_no_click` |
 | The patches turn what was shown into the view of the new state | `patches_turn_what_was_shown_into_the_new_view` |
 | Messages, follow-ups included, run first in, first out | `follow_up_messages_run_first_in_first_out` |
 | A run that never settles stops at `MAX_MESSAGES` and shows nothing new | `a_run_that_never_settles_stops_and_shows_nothing_new` |
@@ -798,8 +806,51 @@ Chromium (set `CHROME` to the executable if needed) and the
 python3 -B stack/ui-state/browser/test.py
 ```
 
+## Headless tests
+
+`testing::Screen` runs an app with no browser. It finds what a person
+would, by role and accessible name, by text, or by an attribute such as a
+test id, and acts on it; each action applies the patches that come back,
+as a renderer does, and fails if they don't give the app's view. Finding
+none or several is an error, a hidden element is not found, and a
+disabled control takes no click.
+
+```rust
+use ui::a11y::Role;
+use ui_state::testing::{by_role, by_text, Screen};
+
+#[test]
+fn adding_an_item_shows_it() {
+    let mut screen = Screen::<Todo>::new(Todo::default());
+    screen.type_into(&by_role(Role::TextBox, "New item"), "tea").unwrap();
+    screen.click(&by_role(Role::Button, "Add")).unwrap();
+    assert!(screen.find(&by_text("tea")).is_ok());
+    assert!(screen.find(&by_text("1 left")).is_ok());
+    screen.click(&by_role(Role::Button, "Remove tea")).unwrap();
+    assert!(screen.find(&by_text("tea")).is_err());
+}
+```
+
+The whole app is in `src/tests/testing.rs`. `fire` sends any typed event
+to a path, and `send` a message, for what a person can't do by hand.
+
 ## Run the tests
 
 ```sh
 stack/test.sh ui-state
 ```
+
+## Developer tools
+
+```rust
+use ui_state::devtools::{self, Level, Terminal};
+
+devtools::attach(Terminal(std::io::stderr()));
+devtools::log(Level::Warn, "cart", || format!("{n} items"));
+// stderr: "warn  cart: 3 items"
+```
+
+A page host adds its own sink for the browser console. `overlay(&problems)`
+gives the element to show over the app when the build fails, and
+`inspector(&tree.outline(), &signals.census())` the element that lists
+every component instance and signal.

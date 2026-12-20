@@ -25,10 +25,10 @@ use pool::Pool;
 /// The bytes of the sections that are in the file.
 #[derive(Drop)]
 pub struct Parts {
-    pub(crate) pointers: Vec<Run>,
-    pub(crate) rodata: Vec<Run>,
-    pub(crate) text: Vec<Run>,
-    pub(crate) variables: Vec<Run>,
+    pub pointers: Vec<Run>,
+    pub rodata: Vec<Run>,
+    pub text: Vec<Run>,
+    pub variables: Vec<Run>,
 }
 
 impl Parts {

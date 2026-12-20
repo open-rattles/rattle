@@ -99,7 +99,4 @@ impl Hello {
     }
 }
 
-pub fn unhex(s: &str) -> Vec<u8> {
-    assert!(s.len() % 2 == 0);
-    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
-}
+pub use crate::testing::unhex;

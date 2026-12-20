@@ -1,0 +1,83 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The two socket options that `std`'s TCP needs: `setsockopt_reuseaddr` (`TcpListener::bind`) and `getsockopt_error`
+//! (`take_error`, and `connect_timeout` after a non-blocking connect). The rest of the 56 option calls are not
+//! written and answer `ENOSYS`.
+//!
+//! **`SO_REUSEADDR` is not set.** On Linux it lets a listener bind a port that has connections in `TIME_WAIT`. On
+//! Windows a port is bound again after its last connection closed without any option, and the option means more: the
+//! page says "Allows a socket to bind to an address and port already in use. The SO_EXCLUSIVEADDRUSE option can
+//! prevent this." (`win32/winsock/sol-socket-socket-options`), so a second program could take over the port of a
+//! listener that is serving (`win32/winsock/using-so-reuseaddr-and-so-exclusiveaddruse`). Rust's `std` does not set
+//! it on Windows for this reason (`sys/net/connection/socket/mod.rs`: "we explicitly don't set it here"), and Go's
+//! `setDefaultListenerSockopts` for Windows sets nothing and says the same (`net/sockopt_windows.go`). So the call
+//! checks its arguments and answers 0. A second `bind` of a port in use fails with `EADDRINUSE`, as on Linux.
+
+use crate::os::windows::consts::{SO_ERROR, SOL_SOCKET};
+use crate::os::windows::error::{EFAULT, EINVAL, errno_of};
+use crate::os::windows::ws2_32 as sys;
+
+use super::sockets::{fail, put_length, sock};
+
+/// `setsockopt(socket, SOL_SOCKET, SO_REUSEADDR, &flag, 4)`: nothing to do (see above), after the checks
+/// that Linux makes.
+#[partial]
+#[unconfined]
+pub unsafe fn setsockopt_reuseaddr(
+    number_1: u32,
+    number_2: u32,
+    number_3: u32,
+    bytes_4: *const u8,
+    number_5: u32,
+) -> isize {
+    let _ = (number_2, number_3);
+    if let Err(answer) = sock(number_1) {
+        return answer;
+    }
+    if bytes_4.is_null() {
+        return -(EFAULT as isize);
+    }
+    if number_5 < 4 {
+        return -(EINVAL as isize);
+    }
+    0
+}
+
+/// `getsockopt(socket, SOL_SOCKET, SO_ERROR, &value, &size)`: the pending error as the Linux errno (a 4-byte number; 0
+/// is none). Windows gives the `WSAE...` code, which `errno_of` turns into the errno that `Error::from_raw_os_error`
+/// knows. Linux clears the error when it is read; Windows may not (the `getsockopt` page says "This per-socket error
+/// code is not always immediately set", and nothing of clearing), so a second read can answer the same.
+#[partial]
+#[unconfined]
+pub unsafe fn getsockopt_error(
+    number_1: u32,
+    number_2: u32,
+    number_3: u32,
+    buffer_4: *mut u8,
+    buffer_5: *mut u8,
+) -> isize {
+    let _ = (number_2, number_3);
+    let socket = match sock(number_1) {
+        Ok(socket) => socket,
+        Err(answer) => return answer,
+    };
+    if buffer_4.is_null() || buffer_5.is_null() {
+        return -(EFAULT as isize);
+    }
+    let mut code: u32 = 0;
+    let mut length: i32 = 4;
+    let value = &mut code as *mut u32 as *mut u8;
+    if unsafe { sys::getsockopt(socket, SOL_SOCKET, SO_ERROR, value, &mut length as *mut i32) } != 0 {
+        return fail();
+    }
+    let errno: u32 = if code == 0 { 0 } else { errno_of(code) as u32 };
+    let bytes = errno.to_le_bytes();
+    let mut at = 0;
+    while at < 4 {
+        unsafe { *buffer_4.add(at) = bytes[at] };
+        at += 1;
+    }
+    unsafe { put_length(buffer_5, 4) };
+    0
+}

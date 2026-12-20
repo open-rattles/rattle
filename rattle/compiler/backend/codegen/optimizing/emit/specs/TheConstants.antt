@@ -5,7 +5,7 @@ from Prim.Native.Nat use ℕ
 pub from Rattle.o3_emit.types use
     base-SWEEPS, convention-SCRATCH, convention-STACK_POINTER, delay-CHECK_SIZE, delay-COUNTS,
     delay-IN_LOOP, delay-MOST, delay-MOVE_SIZE, delay-ONCE, delay-PROMPT, delay-SWEEPS,
-    encode-LONGEST_ITEM, pieces-ALL, plan-UNCHECKED_SIZE, relocate-POOL_HEADER, shift-RED_ZONE
+    encode-LONGEST_ITEM, pieces-ALL, plan-UNCHECKED_SIZE, relocate-POOL_HEADER
 
 abbrev pub base-REACH : ℕ
 base-REACH = 128

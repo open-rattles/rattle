@@ -1,10 +1,10 @@
 # rattle-tls
 
-The formats of TLS 1.3 ([RFC 9846](https://www.rfc-editor.org/rfc/rfc9846), which obsoletes RFC 8446) for the Rattle back end: records, handshake messages, the `ClientHello` that a server reads, the messages that it writes, and alerts. No keys and no input or output: bytes in, values out, and values in, bytes out. Step 6 of [the HTTPS plan](../../rfcs/0000-https.md), the tested half.
+TLS 1.3 ([RFC 9846](https://www.rfc-editor.org/rfc/rfc9846), which obsoletes RFC 8446) for the Rattle back end, as pure code with no input or output. Two halves: the formats (records, handshake messages, the `ClientHello` that a server reads, the messages that it writes, and alerts: bytes in, values out, and values in, bytes out), and the keys (the key schedule and the protection of records for `TLS_CHACHA20_POLY1305_SHA256`). Step 6 of [the HTTPS plan](../../rfcs/0000-https.md) and the first half of step 7 (key schedule and record protection), the tested half.
 
 ## Read this first
 
-This is plain Rust, **tested and not proved**. No grammar and no theorem cover it yet (see "Shaped for a grammar" below), and it has had **no outside review**. It handles no secret: there is no key, no signature and no hash in it, so nothing here depends on timing. Its job is to read what strangers send before anything has been checked, and the rules for that are the ones the tests hold it to:
+This is plain Rust, **tested and not proved**. No grammar and no theorem cover it yet (see "Shaped for a grammar" below), and it has had **no outside review**. The formats handle no secret, so nothing in them depends on timing. `schedule` and `record` do handle keys: **nothing checks by machine that their running time is independent of secrets**, and they do not wipe keys from memory (the module docs go through every branch and index). The job of the formats is to read what strangers send before anything has been checked, and the rules for that are the ones the tests hold it to:
 
 - No panic and no read past the end for any input.
 - No allocation that grows with a length field. Reading allocates nothing but the one message that is being joined from records, and that is bounded by a limit that the caller sets (see `handshake`).
@@ -25,8 +25,12 @@ Nothing here sends anything. The caller turns an `Error` into an alert record (`
 | `extension` | An extension list read once as a whole (no type twice), and the bodies of `supported_versions`, `supported_groups`, `key_share`, `signature_algorithms`, `server_name`, ALPN and `cookie`, each with a reader and a writer |
 | `client_hello` | `ClientHello::parse` and `parse_message`: the fields of a hello as views into the input, the rules of sections 4.2.2 and 9.2, and `to_body`, which writes the same hello again from the values that were read |
 | `server` | Writers (and readers, for the tests and for a client) of `ServerHello`, `HelloRetryRequest`, `EncryptedExtensions`, `Certificate`, `CertificateVerify` and `Finished`, and the bytes that a `CertificateVerify` signs |
+| `schedule` | The key schedule without a PSK (section 7.1): early, handshake and main secrets, the four traffic secrets, `finished_key` and `verify_data`, write key and IV (7.3), key update (7.2), and the transcript hash with the `message_hash` of a HelloRetryRequest (4.1) |
+| `record` | `Sealer` and `Opener` (sections 5.2 to 5.5): the inner plaintext (content, type, padding), the additional data, the nonce from the sequence number, the limits of 2^14, a sequence number that never wraps |
 
-The names `schedule` and `record` are left free for the key schedule and record protection that come next.
+## The keys
+
+Each secret of `schedule` is a type of its own and the step to the next one consumes the one before, so the order of the picture in RFC 9846 figure 5 is the order the compiler allows (no `into_main` on the early secret, no application traffic from the handshake secret). A `Sealer` can only seal and an `Opener` can only open, each with its own sequence number, so write keys cannot be used to read. A failed `open` ends the `Opener`. Every `OpenError` names its alert as an `AlertDescription` of `error`. The record header, the content types and the length limits are those of `plaintext`; the one rule that the type cannot say, that `change_cipher_spec` (20) is never protected, is checked in `seal` and `open`. The two modules' docs have the decisions and the bound of every sum.
 
 ## What is refused
 
@@ -82,14 +86,18 @@ The reader is written so that a grammar like [`rattle/examples/http`](../../ratt
 - **Doubled and reordered extensions.** Each extension of each hello doubled, at the end, at the front and next to itself: always `illegal_parameter`. The list reversed and rotated to each place: the same hello, writing back to the reordered bytes, except that a `pre_shared_key` that is not last is refused. Each extension left out in turn.
 - **Largest and smallest.** A hello of more than 131,000 bytes (the greatest a `ClientHello` can be: 32 bytes of session id, 32,767 cipher suites, an extension block of 65,535 bytes) goes through nine records, the joiner and the reader and writes back. Each vector at its largest length and one more, from the one-byte length to the three-byte one; the numbers `u24` and the length fields at their edges; all 65,536 values of a record's length field.
 - **Random mutation.** A seeded generator (xorshift) cuts, inserts, deletes, duplicates, swaps and overwrites bytes of the same hellos (and sets length fields to 0, 1 and 255). 40,000 run in the normal test; `TLS_MUTATIONS=3000000 TLS_SEED=1 $STACK_OUT/tls-tests --ignored millions` runs as many as you ask. The same kind of mutation goes through the readers of `ServerHello`, `Certificate`, `CertificateVerify`, `Finished`, `EncryptedExtensions`, alerts, records and every extension body.
-- **The HelloRetryRequest constant** is compared with SHA-256 of "HelloRetryRequest" from the `crypto` crate (the one use of it).
+- **The key schedule against RFC 8448.** `schedule_vectors.py` cuts the secrets, hashes, finished keys, write keys and IVs of sections 3 (simple 1-RTT), 5 (HelloRetryRequest), 6 (client authentication) and 7 (compatibility mode) out of the text into `src/rfc8448_vectors.rs`; the messages are those of `rfc8448.rs`. The tests go from the shared secret to every secret, both finished keys and `verify_data` values, and the transcript hashes, the one after the HelloRetryRequest included, also by the definition (the messages joined, with `message_hash`). The traces use AES-128-GCM, so their 16-byte keys are checked through the generic `expand` and the record layer is not tested with them. Values of a second implementation of the schedule in Python (`hmac`, `hashlib`), run by hand, are kept as constants for keys, key update, the retry transcript and a whole made-up chain (the script is not in the repository).
+- **Records against OpenSSL.** Two sessions of `openssl s_client` and `openssl s_server` 3.5.5 with ChaCha20-Poly1305, recorded with `session.py` (one with a key update, one with every record padded to 256 bytes), with their traffic secrets from `-keylogfile`. Every record of both directions is opened with the logged secret and sealed again to the same bytes; the Finished messages of both sides check against our transcript and finished keys; and the secret after the key update is the one OpenSSL logged. Every bit of every one of those records, flipped once, is refused with the alert of its place (outer type, length, tag and ciphertext, and the version bytes that the tag covers), also at the neighbouring sequence numbers. The limits of section 5, empty handshake and alert records, padding of any size, unknown inner types, and the last sequence number (used once) have tests of their own. On request, a session with records of full size (a 40,000-byte answer): `python3 stack/tls/session.py big > big.txt` and `RATTLE_TLS_SESSIONS=big.txt $STACK_OUT/tls-tests --ignored`. `session.py sessions` makes the two recorded sessions again, with other keys each time: the file in `src/openssl_sessions.rs` is one recording, not a generator.
+- **The HelloRetryRequest constant** is compared with SHA-256 of "HelloRetryRequest" from the `crypto` crate, and `schedule` uses `crypto` for everything it hashes.
 
 `stack/controls.py` plants a bug for each guard (a limit moved by one, a check removed, a type table changed, a field left out) and requires that exactly the named test fails.
 
 ## Not done
 
 - A grammar and proofs (above), and nothing in AnTT.
-- The key schedule and the protection of records (`schedule`, `record`), the state machine and the choice of a cipher suite.
+- The handshake state machine and the choice of a cipher suite.
+- PSK, 0-RTT and resumption (so no binder key, no `exp master`, no `res master`), exporters, SHA-384 and AES-GCM suites.
+- Timing (checked by no machine) and the wiping of keys. A Wycheproof run.
 - Reading `pre_shared_key`, `psk_key_exchange_modes` and `early_data` inside, and `signature_algorithms_cert`.
 - A TLS 1.2 or older hello is read only as far as `offers_tls13` needs, and refused where it has a field that is out of range.
 - Real hellos of browsers: only OpenSSL and curl are recorded here. Chrome's hello (GREASE, its own order, `encrypted_client_hello`, padding) is imitated in the tests by hand-made extensions of unknown types, not recorded.

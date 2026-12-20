@@ -1,0 +1,286 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The parts of `paths` that are only arithmetic on names, so that `tests/unproved/std_windows.sh` runs them on Linux:
+//! where a name starts, which spelling of a name Windows is given, what shape a relative name has, and whether the file
+//! that was opened is where the directory descriptor says it should be.
+//!
+//! A name here is UTF-16. "Zero-ended" says that the last unit is a zero; the others have none.
+//!
+//! Every narrowing `as` in this file is of a value that was compared first or is a unit that fits.
+
+use crate::os::windows::error::{EINVAL, ENAMETOOLONG, ENOENT};
+use crate::os::windows::wide::to_wide;
+use crate::vec::Vec;
+
+const BACKSLASH: u16 = 0x5C;
+const SLASH: u16 = 0x2F;
+const COLON: u16 = 0x3A;
+const QUESTION: u16 = 0x3F;
+const DOT: u16 = 0x2E;
+
+/// The most units that a name of Windows has, the zero not counted (Microsoft's "Maximum Path Length Limitation":
+/// 32,767). `GetFullPathNameW` and `GetFinalPathNameByHandleW` answer with at most that many, so a loop that asks again
+/// with the size they give stops at this number.
+pub const MOST_UNITS: u32 = 32_767;
+
+/// The first length (the zero counted) that needs the `\\?\` form: `CreateDirectoryW` takes 247 units and a zero.
+pub const LEGACY_MAX_PATH: usize = 248;
+
+/// The UTF-16 text of a path that `std` gave to a call, without its zero in the bytes, and with one at the end of the
+/// units. An empty path is `ENOENT`, as on Linux; one that is not UTF-8 or has a zero inside is `EINVAL`; one of more
+/// than `MOST_UNITS` units is `ENAMETOOLONG`, which also keeps every length that is given to Windows below that number.
+#[partial]
+#[unconfined]
+pub fn units_from(bytes: &[u8]) -> Result<Vec<u16>, u16> {
+    if bytes.len() == 0 {
+        return Err(ENOENT);
+    }
+    let units = to_wide(bytes)?;
+    if units.len() > MOST_UNITS as usize + 1 {
+        return Err(ENAMETOOLONG);
+    }
+    Ok(units)
+}
+
+/// Whether `name` (zero-ended) says where it starts by itself: a separator first, or a drive letter and a colon.
+pub fn is_anchored(name: &[u16]) -> bool {
+    if name.len() < 2 {
+        return false;
+    }
+    if name[0] == SLASH || name[0] == BACKSLASH {
+        return true;
+    }
+    name.len() >= 3 && name[1] == COLON
+}
+
+/// Whether `name` has the `\\?\` or `\\.\` prefix (either separator). Such a name is used as it is.
+pub fn is_prefixed(name: &[u16]) -> bool {
+    name.len() >= 5
+        && (name[0] == BACKSLASH || name[0] == SLASH)
+        && (name[1] == BACKSLASH || name[1] == SLASH)
+        && (name[2] == QUESTION || name[2] == DOT)
+        && (name[3] == BACKSLASH || name[3] == SLASH)
+}
+
+/// `GetFinalPathNameByHandleW`'s answer (`\\?\C:\x`, `\\?\UNC\server\share\x`) as a name without the prefix
+/// (`C:\x`, `\\server\share\x`). A volume that has no drive letter keeps its prefix.
+pub fn strip_verbatim(units: &[u16]) -> Vec<u16> {
+    let mut name: Vec<u16> = Vec::with_capacity(units.len() + 1);
+    let unc = units.len() >= 8
+        && units[0] == BACKSLASH
+        && units[1] == BACKSLASH
+        && units[2] == QUESTION
+        && units[3] == BACKSLASH
+        && units[4] == 0x55
+        && units[5] == 0x4E
+        && units[6] == 0x43
+        && units[7] == BACKSLASH;
+    let mut at = 0;
+    if unc {
+        name.push(BACKSLASH);
+        name.push(BACKSLASH);
+        at = 8;
+    } else if units.len() >= 6
+        && units[0] == BACKSLASH
+        && units[1] == BACKSLASH
+        && units[2] == QUESTION
+        && units[3] == BACKSLASH
+        && units[5] == COLON
+    {
+        // `\\?\C:\x`. Anything else after the prefix (`\\?\Volume{guid}\x`, a volume with no drive letter) has no name
+        // without it, so the prefix stays.
+        at = 4;
+    }
+    while at < units.len() {
+        name.push(units[at]);
+        at += 1;
+    }
+    name
+}
+
+/// A full name (`GetFullPathNameW`'s answer, no zero) as a verbatim name with its zero: `C:\x` is `\\?\C:\x`,
+/// `\\server\share\x` is `\\?\UNC\server\share\x`.
+pub fn verbatim_of(full: &[u16]) -> Vec<u16> {
+    let mut out: Vec<u16> = Vec::with_capacity(full.len() + 9);
+    let unc = full.len() >= 2 && full[0] == BACKSLASH && full[1] == BACKSLASH;
+    let mut at = 0;
+    if unc {
+        for unit in [BACKSLASH, BACKSLASH, QUESTION, BACKSLASH, 0x55, 0x4E, 0x43, BACKSLASH] {
+            out.push(unit);
+        }
+        at = 2;
+    } else {
+        for unit in [BACKSLASH, BACKSLASH, QUESTION, BACKSLASH] {
+            out.push(unit);
+        }
+    }
+    while at < full.len() {
+        out.push(full[at]);
+        at += 1;
+    }
+    out.push(0);
+    out
+}
+
+// ---- The shape of a relative name
+
+/// A relative name that is one component (no separator): it is joined to the directory as it is written.
+pub const SHAPE_ONE: u8 = 1;
+/// `.`: the directory itself.
+pub const SHAPE_DOT: u8 = 2;
+/// A relative name with separators and no `..`: it ends below the directory.
+pub const SHAPE_BELOW: u8 = 3;
+/// `..`, or a name with a `..` component: it may leave the directory, as it may on Linux.
+pub const SHAPE_ESCAPES: u8 = 4;
+
+/// The shape of `name` (zero-ended, relative).
+#[partial]
+#[unconfined]
+pub fn shape_of(name: &[u16]) -> u8 {
+    let length = if name.len() > 0 && name[name.len() - 1] == 0 { name.len() - 1 } else { name.len() };
+    let mut separators = false;
+    let mut escapes = false;
+    let mut start = 0;
+    let mut at = 0;
+    while at <= length {
+        if at == length || name[at] == BACKSLASH || name[at] == SLASH {
+            if at - start == 2 && name[start] == DOT && name[start + 1] == DOT {
+                escapes = true;
+            }
+            if at < length {
+                separators = true;
+            }
+            start = at + 1;
+        }
+        at += 1;
+    }
+    if escapes {
+        return SHAPE_ESCAPES;
+    }
+    if separators {
+        return SHAPE_BELOW;
+    }
+    if length == 1 && name[0] == DOT {
+        return SHAPE_DOT;
+    }
+    SHAPE_ONE
+}
+
+/// `base` (no zero; `GetFinalPathNameByHandleW`'s form, `\\?\C:\dir`), a backslash, and `name` as it is written
+/// (zero-ended), as a zero-ended name. The name is not cleaned: Windows cuts a trailing dot or space from a name that
+/// does not have the prefix, so `foo.` would reach `foo`, and `nul` would be the device; the prefix switches that off.
+/// A base that ends in a backslash (a root) gets no second one.
+#[partial]
+#[unconfined]
+pub fn join_one(base: &[u16], name: &[u16]) -> Vec<u16> {
+    let mut joined: Vec<u16> = Vec::with_capacity(base.len() + name.len() + 1);
+    let mut at = 0;
+    while at < base.len() {
+        joined.push(base[at]);
+        at += 1;
+    }
+    if base.len() == 0 || base[base.len() - 1] != BACKSLASH {
+        joined.push(BACKSLASH);
+    }
+    at = 0;
+    while at < name.len() {
+        joined.push(name[at]);
+        at += 1;
+    }
+    joined
+}
+
+/// `base` and a relative `name` (zero-ended) with several components, for `GetFullPathNameW` to clean: the base without
+/// its prefix, a backslash, and the name with `\` in place of each `/`.
+#[partial]
+#[unconfined]
+pub fn join_below(base: &[u16], name: &[u16]) -> Vec<u16> {
+    let mut joined: Vec<u16> = Vec::with_capacity(base.len() + name.len() + 1);
+    let mut at = 0;
+    while at < base.len() {
+        joined.push(base[at]);
+        at += 1;
+    }
+    if base.len() == 0 || base[base.len() - 1] != BACKSLASH {
+        joined.push(BACKSLASH);
+    }
+    at = 0;
+    while at < name.len() {
+        joined.push(if name[at] == SLASH { BACKSLASH } else { name[at] });
+        at += 1;
+    }
+    joined
+}
+
+// ---- Is the file that was opened where the directory says
+
+/// An ASCII letter in lower case, any other unit as it is. Windows compares names by its table of upper case; the two
+/// names that are compared here both come from the file system, in the case that it keeps, so they are the same in case
+/// where they are the same name, and a difference that this does not see is a refusal, which is the safe side.
+#[inline]
+fn fold(unit: u16) -> u16 {
+    if unit >= 0x41 && unit <= 0x5A { unit + 0x20 } else { unit }
+}
+
+/// The length of `name` without the backslashes at its end, all of them. A drive root (`\\?\C:\`) loses its last
+/// backslash like any other name, and the comparison below is of the trimmed names, so the root and `\\?\C:` are the
+/// same name to it.
+fn trimmed(name: &[u16]) -> usize {
+    let mut length = name.len();
+    while length > 0 && name[length - 1] == BACKSLASH {
+        length -= 1;
+    }
+    length
+}
+
+/// Whether the first `count` units of `a` and `b` are the same names, ignoring the case of ASCII letters.
+#[partial]
+#[unconfined]
+fn same_start(a: &[u16], b: &[u16], count: usize) -> bool {
+    let mut at = 0;
+    while at < count {
+        if fold(a[at]) != fold(b[at]) {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// Whether the file at `opened` (`GetFinalPathNameByHandleW`'s answer for the handle that was opened, no zero) is where
+/// the directory at `base` (the same call's answer for the directory descriptor, no zero) puts a name of this `shape`:
+///
+/// - `SHAPE_ONE`: its parent is the base. A directory that was replaced by a junction after its path was asked for
+///   would be followed by the join, and the parent of the file that is found is then the junction's target.
+/// - `SHAPE_DOT`: it is the base.
+/// - `SHAPE_BELOW`: it is below the base. A link that leads out of it is refused too, as it cannot be told from a base
+///   that was swapped.
+/// - `SHAPE_ESCAPES`: not checked (a `..` leaves the base on Linux too).
+#[partial]
+#[unconfined]
+pub fn is_where_expected(base: &[u16], opened: &[u16], shape: u8) -> bool {
+    if shape == SHAPE_ESCAPES {
+        return true;
+    }
+    let base_length = trimmed(base);
+    let opened_length = trimmed(opened);
+    if shape == SHAPE_DOT {
+        return base_length == opened_length && same_start(base, opened, base_length);
+    }
+    if shape == SHAPE_BELOW {
+        return opened_length > base_length + 1
+            && opened[base_length] == BACKSLASH
+            && same_start(base, opened, base_length);
+    }
+    // `SHAPE_ONE`: the last backslash of `opened` is right after the base.
+    let mut last = opened_length;
+    while last > 0 && opened[last - 1] != BACKSLASH {
+        last -= 1;
+    }
+    if last == 0 {
+        return false;
+    }
+    let parent_length = trimmed(opened.split_at(last).0);
+    parent_length == base_length && same_start(base, opened, base_length)
+}

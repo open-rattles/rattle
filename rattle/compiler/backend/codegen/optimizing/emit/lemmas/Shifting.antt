@@ -7,7 +7,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌≤◌
 from Rattle.o3_emission.specs.Lemmas.Single.Shifting use spared
 from Rattle.o3_emission.specs.Stances use
     Both, Either, IsLower, IsShifted, ShiftsAddress, ShiftsSource, ShiftsTarget, Spares,
-    SparesAddress, SparesSource, SparesTarget, TakesNoFarAddress, red_zone
+    SparesAddress, SparesSource, SparesTarget, TakesNoFarAddress
 from Rattle.o3_emit.specs.Shifted use
     IsOffFrame, MayLower, is_lea, lowered, operand_of, shift_of, with_operand
 from Rattle.x64.specs.Exec use Dst, Src, alu_writes, longer, meaning
@@ -125,11 +125,12 @@ keeps_own (Op.Long (Long.Store _ _)) _ found = rw (← the_operand found) refl
 keeps_own (Op.Long (Long.Load _ _)) _ found = rw (← the_operand found) refl
 keeps_own _ _ never = absurd (has_none never)
 
-mod _ (top : ℕ) (old new other : Mem) (shifts : ShiftsAddress top old new) where
+mod _ (red_zone top : ℕ) (old new other : Mem) (shifts : ShiftsAddress red_zone top old new)
+    where
   sources_shift : (all : List Src)
       → Each SparesSource (map (source_at other) all)
       → Both
-          (Either top SparesSource (ShiftsSource top))
+          (Either top SparesSource (ShiftsSource red_zone top))
           (map (source_at old) all)
           (map (source_at new) all)
   sources_shift [] _ = tt
@@ -140,7 +141,7 @@ mod _ (top : ℕ) (old new other : Mem) (shifts : ShiftsAddress top old new) whe
   targets_shift : (all : List Dst)
       → Each SparesTarget (map (target_at other) all)
       → Both
-          (Either top SparesTarget (ShiftsTarget top))
+          (Either top SparesTarget (ShiftsTarget red_zone top))
           (map (target_at old) all)
           (map (target_at new) all)
   targets_shift [] _ = tt
@@ -157,44 +158,47 @@ is_lower (suc top) old = by_order _ refl
     by_order false less = grind_qf only less
     by_order true more = grind_qf only more
 
-lowering_shifts : (top : ℕ) (is_taken : Bool) (place : Mem)
-    → MayLower top is_taken place
-    → ShiftsAddress top place (lowered top place) × (is_taken ≡ true → top ≤ red_zone)
-lowering_shifts top _ (Mem.Base base (pos old)) (is_rsp, near) =
+lowering_shifts : (red_zone top : ℕ) (is_taken : Bool) (place : Mem)
+    → MayLower red_zone top is_taken place
+    → ShiftsAddress red_zone top place (lowered top place) × (is_taken ≡ true → top ≤ red_zone)
+lowering_shifts red_zone top _ (Mem.Base base (pos old)) (is_rsp, near) =
     let found : eqb base.n rsp ≡ true = grind_qf only is_rsp in
     (rw found (is_rsp, refl, is_lower top old, grind_qf only near),
       λ taken. grind_qf only (near, taken))
-lowering_shifts top _ (Mem.Indexed base _ _ (pos old)) (is_rsp, apart, small) =
+lowering_shifts red_zone top _ (Mem.Indexed base _ _ (pos old)) (is_rsp, apart, small) =
     let found : eqb base.n rsp ≡ true = grind_qf only is_rsp in
     (rw found (is_rsp, apart, (refl, refl, refl), is_lower top old, small), λ _. small)
-lowering_shifts _ _ _ never = absurd never
+lowering_shifts _ _ _ _ never = absurd never
 
-takes_near : (top : ℕ) (it : Op) → (is_lea it ≡ true → top ≤ red_zone) → TakesNoFarAddress top it
-takes_near _ (Op.Lea _ _ _) small = inr (small refl)
-takes_near _ _ _ = tt
+takes_near : (red_zone top : ℕ) (it : Op) → (is_lea it ≡ true → top ≤ red_zone)
+    → TakesNoFarAddress red_zone top it
+takes_near _ _ (Op.Lea _ _ _) small = inr (small refl)
+takes_near _ _ _ _ = tt
 
-pub shifts_operand : (top : ℕ) (it : Op) (place other : Mem)
+pub shifts_operand : (red_zone top : ℕ) (it : Op) (place other : Mem)
     → operand_of it ≡ Some place
-    → MayLower top (is_lea it) place
+    → MayLower red_zone top (is_lea it) place
     → Spares (with_operand it other)
-    → IsShifted top it (shift_of top it)
-shifts_operand top it place other found may (reads, writes) =
+    → IsShifted red_zone top it (shift_of top it)
+shifts_operand red_zone top it place other found may (reads, writes) =
     let new = lowered top place in
-    let (shifts, small) = lowering_shifts top (is_lea it) place may in
+    let (shifts, small) = lowering_shifts red_zone top (is_lea it) place may in
     let own = rw (keeps_own it place found) at (is_placed it place place found) in
     let (computes, new_reads, new_writes) = is_placed it place new found in
     let elsewhere = is_placed it place other found in
     rw found (record {
       computes = computes;
       reads =
-          subst₂ (Both (Either top SparesSource (ShiftsSource top))) (sym own.1) (sym new_reads) (
-            sources_shift top place new other shifts _
+          subst₂ (Both (Either top SparesSource (ShiftsSource red_zone top))) (sym own.1)
+            (sym new_reads) (
+            sources_shift red_zone top place new other shifts _
               (subst (Each SparesSource) elsewhere.1 reads));
       writes =
-          subst₂ (Both (Either top SparesTarget (ShiftsTarget top))) (sym own.2) (sym new_writes) (
-            targets_shift top place new other shifts _
+          subst₂ (Both (Either top SparesTarget (ShiftsTarget red_zone top))) (sym own.2)
+            (sym new_writes) (
+            targets_shift red_zone top place new other shifts _
               (subst (Each SparesTarget) elsewhere.2 writes));
-      is_near = takes_near top it small;
+      is_near = takes_near red_zone top it small;
     })
 
 stays_put : (top : ℕ) (place : Mem) → IsOffFrame place → lowered top place ≡ place
@@ -206,29 +210,31 @@ stays_put _ (Mem.Base _ _) _ = refl
 stays_put _ (Mem.Indexed _ _ _ _) _ = refl
 stays_put _ _ _ = refl
 
-spared_is_near : (top : ℕ) (it : Op) → Spares it → TakesNoFarAddress top it
+spared_is_near : (red_zone top : ℕ) (it : Op) → Spares it → TakesNoFarAddress red_zone top it
 unfolding meaning
-spared_is_near _ (Op.Lea _ _ _) spares = inl spares.0.0
-spared_is_near _ _ _ = tt
+spared_is_near _ _ (Op.Lea _ _ _) spares = inl spares.0.0
+spared_is_near _ _ _ _ = tt
 
-stays : (top : ℕ) (it : Op) → shift_of top it ≡ it → Spares it → IsShifted top it (shift_of top it)
-stays top it same spares =
-    let alike = spared top it spares in
+stays : (red_zone top : ℕ) (it : Op) → shift_of top it ≡ it → Spares it
+    → IsShifted red_zone top it (shift_of top it)
+stays red_zone top it same spares =
+    let alike = spared red_zone top it spares in
     rw same (record {
       computes = refl;
       reads = alike.reads;
       writes = alike.writes;
-      is_near = spared_is_near top it spares;
+      is_near = spared_is_near red_zone top it spares;
     })
 
 pub stays_without_operand :
-    (top : ℕ) (it : Op) → operand_of it ≡ None → Spares it → IsShifted top it (shift_of top it)
-stays_without_operand top it found = stays top it (rw found refl)
+    (red_zone top : ℕ) (it : Op) → operand_of it ≡ None → Spares it
+    → IsShifted red_zone top it (shift_of top it)
+stays_without_operand red_zone top it found = stays red_zone top it (rw found refl)
 
-pub stays_off_frame : (top : ℕ) (it : Op) (place : Mem)
+pub stays_off_frame : (red_zone top : ℕ) (it : Op) (place : Mem)
     → operand_of it ≡ Some place
     → IsOffFrame place
     → Spares it
-    → IsShifted top it (shift_of top it)
-stays_off_frame top it place found off =
-    stays top it (rw (found, stays_put top place off) (keeps_own it place found))
+    → IsShifted red_zone top it (shift_of top it)
+stays_off_frame red_zone top it place found off =
+    stays red_zone top it (rw (found, stays_put top place off) (keeps_own it place found))

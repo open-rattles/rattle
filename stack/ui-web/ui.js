@@ -208,7 +208,9 @@ function customNames(value, found) {
 // `emit(name, detail)` gets each event the app emits, after its patches.
 // Scripts the app runs (`ui_web::script`) follow, as async function bodies:
 // a page whose Content Security Policy forbids `unsafe-eval` cannot run them.
-export function mount(host, app, {hydrate, report, emit} = {}) {
+// What the app logs (`ui_state::devtools::log`) goes to the console, or to
+// `log(level, source, message)` when given.
+export function mount(host, app, {hydrate, report, emit, log} = {}) {
     if (active.has(host) || active.has(app)) throw new Error("already mounted");
     const encoder = new TextEncoder();
     const decoder = new TextDecoder("utf-8", {fatal: true});
@@ -222,6 +224,17 @@ export function mount(host, app, {hydrate, report, emit} = {}) {
     function frame(length) {
         if (!length) throw new Error("ui-web: dispatch failed");
         return JSON.parse(decoder.decode(bytes(length)));
+    }
+
+    // Source and message go as %s arguments: no logged text is a format.
+    const methods = {trace: "debug", debug: "debug", info: "info", warn: "warn", error: "error"};
+    function drain() {
+        const length = app.ui_log?.() ?? 0;
+        if (!length) return;
+        for (const [level, source, message] of JSON.parse(decoder.decode(bytes(length)))) {
+            if (log) log(level, source, message);
+            else console[methods[level] ?? "log"]("%s: %s", source, message);
+        }
     }
 
     // An attribute callback can fire before later moves in the same
@@ -317,6 +330,8 @@ export function mount(host, app, {hydrate, report, emit} = {}) {
             throw error;
         }
         // Outside the try: a page's listener that throws is the page's error.
+        // Logs first: a page's listener that throws must not lose them.
+        drain();
         if (live) for (const [name, detail] of emitted) emit?.(name, detail);
         for (const [op, name, value] of scripts) {
             if (!live) break;
@@ -388,6 +403,7 @@ export function mount(host, app, {hydrate, report, emit} = {}) {
         active.set(host, unmount);
         if (root) host.replaceChildren(root);
         for (const type of events) host.addEventListener(type, handle);
+        drain();
         if (first) listen(customNames(first, new Set()));
         else for (const node of host.querySelectorAll("*")) {
             listen(customNames(Object.fromEntries(node.getAttributeNames().map(n => [n, ""])), new Set()));

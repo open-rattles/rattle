@@ -72,14 +72,16 @@ pub fn emit(
     function: &Func,
     signatures: &Signatures,
     pool: &[u64],
+    red_zone: u32,
     tables: &mut Tables,
 ) -> Result<object::Code, Declined>
-    requires { Sized function.now × Ready_ tables.old }
+    requires { Sized function.now × Ready_ tables.old × (red_zone < 2 ^ 31) }
     ensures ready { Ready_ tables.new }
     ensures has_bytes { IfOk result λ it. 0 < length it.bytes }
     ensures assembled {
         IfOk result λ it.
-          IsAssembled (names_of graph.now) (places_at signatures.now) (low function.now) pool.now it
+          IsAssembled red_zone (names_of graph.now) (places_at signatures.now) (low function.now)
+            pool.now it
     }
 {
     let outcome = x64_layout::lay_out(
@@ -117,7 +119,7 @@ pub fn emit(
         pushes: false,
         base: false,
     };
-    let plan = delay::choose(graph, items, labels, ranks, frame, &mut refused);
+    let plan = delay::choose(red_zone, graph, items, labels, ranks, frame, &mut refused);
     let bases = base::choose(graph, items, labels, &mut refused);
     tables.refused = refused;
     let lines = rewrite::rewrite(graph, items, size, &plan, &bases);

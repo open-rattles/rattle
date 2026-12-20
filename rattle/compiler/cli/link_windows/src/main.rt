@@ -1,0 +1,60 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `link_windows`: the one step `link --unproved --target x86_64-windows`, which writes a PE executable for x86-64
+//! Windows. **Nothing here is proved**, and the compiler's programs that have a verdict (`rattle`, `bootstrap`,
+//! `verified`) don't reach the code that this calls (`compiler/backend/windows`): they refuse that target and name
+//! this program.
+//!
+//!     link_windows link --unproved --target x86_64-windows --library-crates ... --crate-name app --output app.exe app.object ...
+//!
+//! It reads the objects as `link` does, and takes no `--image`, since Windows has no foreign code yet.
+
+#![targets("x86_64-linux")]
+
+use base::ItemId;
+use cli::arguments::{Arguments, Step};
+use cli::{disk, steps, stored};
+use pool::Pool;
+use std::process::ExitCode;
+
+#[unconfined]
+fn main() -> ExitCode {
+    let Ok(arguments) = std::env::try_args() else {
+        return cli::finish(Err(String::from("error: can't read the arguments as UTF-8")));
+    };
+    let words: Vec<String> = arguments.skip(1).collect();
+    cli::finish(run(&words))
+}
+
+#[unconfined]
+fn run(words: &[String]) -> Result<(), String> {
+    let arguments = Arguments::parse(words)?;
+    if !matches!(arguments.step, Step::Link) || !arguments.is_windows {
+        return Err(String::from(
+            "error: this program does one step, `link --unproved --target x86_64-windows`",
+        ));
+    }
+    disk::remove_old_output(arguments.output)?;
+    link(&arguments, &Pool::new(arguments.threads.unwrap_or(1)))
+}
+
+/// `cli::steps::link` and `link_inputs`, with `windows::link_windows` as the linker. `parse` has refused an `--image`.
+#[unconfined]
+fn link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
+    let (versions, inputs) = steps::open_objects(arguments, pool)?;
+    steps::check_versions(&versions)?;
+    steps::check_needs_no_image(&stored::load_crossings(&inputs, pool)?)?;
+
+    let main = ItemId::root(arguments.crate_name).child("main");
+    let needed = stored::load_reached(&inputs, main, pool)?;
+    parallel::leave(pool, inputs);
+
+    let (limits, config) = (arguments.limits, arguments.runtime());
+    let program = windows::link_windows(needed, arguments.crate_name, limits, config, pool)
+        .map_err(|error| steps::link_error(arguments, &error))?;
+
+    let outcome = disk::write_executable(arguments.output, &program);
+    parallel::leave(pool, program.into_runs());
+    outcome
+}

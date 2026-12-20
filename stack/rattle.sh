@@ -29,16 +29,17 @@ cd "$(dirname "$0")"
 
 # The library does not build. Its dependents are not built either, and are not listed.
 KNOWN_LIBRARY=(
-  "ui_state|T: 'static is not Any under Rattle, which wants T: Any in a generic function (its witness of Spelled); the same source with Any is taken by rustc too: components.rs, 14 errors; ui_web, ui_server and ui_live wait for it"
-  "rpc|T: 'static is not Any under Rattle, which wants T: Any in a generic function (its witness of Spelled); the same source with Any is taken by rustc too: context.rs, state.rs, upload.rs, lib.rs, 9 errors"
+  "ui_live|include_str! reads ../live.js and ../../ui-web/ui.js, which are outside the folder of the crate's root (src/)"
 )
 
 # The library builds, but its tests do not.
 KNOWN_TESTS_DO_NOT_BUILD=(
   "http|include_str!(\"../heads.txt\") in tests.rs is outside src/"
   "ui|tests/html.rs and tests/markup.rs run rustc with std::process::Command, which Rattle's std does not have"
+  "ui_state|tests/components.rs passes function items to Scope::child and Tree::render, and a function item is not Any under Rattle (TypeId::of::<F>()); tests/router.rs has #[path = \"../../browser/pages.rs\"], outside src/"
   "metrics|tests.rs moves response.body out of an http::Response, which has private fields: Rattle refuses a move out of a field of such a struct from another crate"
   "postgres|Option<&str> is not ToParam under Rattle (impl<T: ToParam + ?Sized> ToParam for &T does not cover &str): tests.rs:788 and :1029"
+  "rpc|rpc/src/form/tests.rs and tests.rs run node and rustc with std::process::Command, and tests.rs has #[path = \"../examples/shop.rs\"], outside src/"
 )
 
 # The test builds and runs, and fails.

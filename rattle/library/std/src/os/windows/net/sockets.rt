@@ -1,0 +1,356 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Making, connecting and closing sockets: `socket`, `bind`, `listen`, `accept4`, `connect`, `shutdown`, `getsockname`,
+//! `getpeername`, `ioctl_fionbio` and `close_socket`. A socket is a descriptor with its low bit set (`descriptor.rt`).
+//!
+//! Pages: win32/api/winsock2/nf-winsock2-wsasocketw, -bind, -listen, -accept, -connect, -closesocket, -shutdown,
+//! -ioctlsocket, -getsockname, -getpeername. Every error is read with `WSAGetLastError` right after the call and turned
+//! into a Linux errno by `fail`.
+
+use crate::os::windows::consts::{
+    FIONBIO, HANDLE_FLAG_INHERIT, INVALID_SOCKET, SO_LINGER, SOCKET_ERROR, SOL_SOCKET, WSA_FLAG_NO_HANDLE_INHERIT,
+    WSA_FLAG_OVERLAPPED, WSAENOTSOCK, WSAEWOULDBLOCK,
+};
+use crate::os::windows::error::{
+    EAFNOSUPPORT, EBADF, EFAULT, EINPROGRESS, EINVAL, EMFILE, ENOTSOCK, errno_of,
+};
+use crate::os::windows::kernel32::SetHandleInformation;
+use crate::os::windows::types::Linger;
+use crate::os::windows::ws2_32 as sys;
+use crate::os::windows::ws2_32::WSAGetLastError;
+
+use super::descriptor::{descriptor_of, socket_of};
+use super::pure::{
+    address_to_linux, address_to_windows, backlog_to_windows, family_to_windows, length_from, split_type, SOCK_CLOEXEC,
+    SOCK_NONBLOCK,
+};
+use super::start::start;
+
+/// The `SOCKET` behind a descriptor, or `ENOTSOCK` (minus): a number that is not one that `socket` or `accept4` gave.
+#[partial]
+#[unconfined]
+pub(super) fn sock(descriptor: u32) -> Result<usize, isize> {
+    match socket_of(descriptor) {
+        Some(socket) => Ok(socket),
+        None => Err(-(ENOTSOCK as isize)),
+    }
+}
+
+/// The failure of the Winsock call that just ended, as minus a Linux errno. A descriptor that carries the tag of a
+/// socket was one, so `WSAENOTSOCK` means that it has been closed: `EBADF`, as on Linux (`ENOTSOCK` is for a file).
+/// Call it right after the failing call, with nothing between.
+#[partial]
+#[unconfined]
+pub(super) fn fail() -> isize {
+    if WSAGetLastError() == WSAENOTSOCK {
+        return -(EBADF as isize);
+    }
+    -(errno_of(WSAGetLastError() as u32) as isize)
+}
+
+/// 0 for a Winsock answer of 0, else the failure.
+#[partial]
+#[unconfined]
+pub(super) fn done(answer: i32) -> isize {
+    if answer == 0 { 0 } else { fail() }
+}
+
+/// Copies the Linux address at `address` (`size` bytes, 1 to 128) into `out` with Windows' family number, and gives its
+/// length as the `int` that Winsock takes.
+#[partial]
+#[unconfined]
+pub(super) unsafe fn address_in(address: *const u8, size: usize, out: &mut [u8; 128]) -> Result<i32, isize> {
+    if address.is_null() || size == 0 || size > 128 {
+        return Err(-(EINVAL as isize));
+    }
+    let from = unsafe { core::slice::from_raw_parts(address, size) };
+    match address_to_windows(from, out) {
+        // `size` is at most 128.
+        Ok(length) => Ok(length as i32),
+        Err(errno) => Err(-(errno as isize)),
+    }
+}
+
+/// Reads the length that `std` keeps as 4 little-endian bytes, as the `int` it is.
+#[partial]
+#[unconfined]
+pub(super) unsafe fn length_at(size: *const u8) -> i32 {
+    unsafe { length_from([*size, *size.add(1), *size.add(2), *size.add(3)]) }
+}
+
+/// Writes `length` as 4 little-endian bytes.
+#[partial]
+#[unconfined]
+pub(super) unsafe fn put_length(size: *mut u8, length: i32) {
+    let bytes = length.to_le_bytes();
+    let mut at = 0;
+    while at < 4 {
+        unsafe { *size.add(at) = bytes[at] };
+        at += 1;
+    }
+}
+
+/// After Windows wrote an address of `length` bytes into `address` (128 bytes of room, of which `length` are known to
+/// be filled, at most 128): Linux's family number.
+#[partial]
+#[unconfined]
+pub(super) unsafe fn address_out(address: *mut u8, length: i32) {
+    if address.is_null() || length < 2 {
+        return;
+    }
+    // `length` is at least 2 here, and the slice is cut to 128 bytes: the cast keeps all of it.
+    let filled = if length > 128 { 128 } else { length as usize };
+    let bytes = unsafe { core::slice::from_raw_parts_mut(address, filled) };
+    address_to_linux(bytes, filled);
+}
+
+/// `ioctlsocket(FIONBIO)`: 0 or minus an errno. The `FIONBIO` of the header is a `long`, which is negative as one.
+#[partial]
+#[unconfined]
+pub(super) fn set_nonblocking(socket: usize, on: bool) -> isize {
+    let mut argument: u32 = if on { 1 } else { 0 };
+    done(unsafe { sys::ioctlsocket(socket, FIONBIO as i32, &mut argument as *mut u32) })
+}
+
+/// Hands a new `SOCKET` to `std`: its descriptor. Closes it and answers `EMFILE` when it has none (`descriptor.rt`).
+#[partial]
+#[unconfined]
+pub(super) fn adopt(socket: usize) -> isize {
+    match descriptor_of(socket) {
+        Some(descriptor) => descriptor as isize,
+        None => {
+            unsafe { sys::closesocket(socket) };
+            -(EMFILE as isize)
+        }
+    }
+}
+
+/// `socket(domain, type, protocol)`. Linux's family numbers and `SOCK_NONBLOCK` / `SOCK_CLOEXEC` bits are turned into
+/// Windows'. The socket is made with `WSA_FLAG_OVERLAPPED`, which is what `socket()` does (without it `SO_RCVTIMEO` and
+/// `SO_SNDTIMEO` do nothing, says the `WSASocketW` page) and, for `SOCK_CLOEXEC`, `WSA_FLAG_NO_HANDLE_INHERIT` (Windows
+/// 7 SP1). `AF_INET6` sockets keep Windows' default of `IPV6_V6ONLY` on (Linux's is off; Rust's `std` does not change
+/// it). A protocol of 256 or more is `EINVAL`, as on Linux.
+#[partial]
+#[unconfined]
+pub unsafe fn socket(number_1: u32, number_2: u32, number_3: u32) -> isize {
+    let (kind, nonblocking, close_on_exec) = match split_type(number_2) {
+        Ok(found) => found,
+        Err(errno) => return -(errno as isize),
+    };
+    if number_1 > 0xFFFF {
+        return -(EAFNOSUPPORT as isize);
+    }
+    // A protocol of 256 or more is `EINVAL` on Linux (`IPPROTO_MAX`), which also keeps the cast to `int` below whole.
+    if number_3 > 255 {
+        return -(EINVAL as isize);
+    }
+    let family = match family_to_windows(number_1 as u16) {
+        Some(family) => family,
+        None => return -(EAFNOSUPPORT as isize),
+    };
+    if let Err(errno) = start() {
+        return -(errno as isize);
+    }
+    let flags = WSA_FLAG_OVERLAPPED | if close_on_exec { WSA_FLAG_NO_HANDLE_INHERIT } else { 0 };
+    let made = unsafe { sys::WSASocketW(family as i32, kind, number_3.cast_signed(), 0 as *mut u8, 0, flags) };
+    if made == INVALID_SOCKET {
+        return fail();
+    }
+    if nonblocking {
+        let answer = set_nonblocking(made, true);
+        if answer < 0 {
+            unsafe { sys::closesocket(made) };
+            return answer;
+        }
+    }
+    adopt(made)
+}
+
+/// `bind(socket, address, size)`.
+#[partial]
+#[unconfined]
+pub unsafe fn bind(number_1: u32, bytes_2: *const u8, number_3: u32) -> isize {
+    let socket = match sock(number_1) {
+        Ok(socket) => socket,
+        Err(answer) => return answer,
+    };
+    let mut wide = [0u8; 128];
+    let length = match unsafe { address_in(bytes_2, number_3 as usize, &mut wide) } {
+        Ok(length) => length,
+        Err(answer) => return answer,
+    };
+    done(unsafe { sys::bind(socket, wide.as_ptr(), length) })
+}
+
+/// `listen(socket, backlog)`.
+#[partial]
+#[unconfined]
+pub unsafe fn listen(number_1: u32, number_2: u32) -> isize {
+    match sock(number_1) {
+        Ok(socket) => done(unsafe { sys::listen(socket, backlog_to_windows(number_2)) }),
+        Err(answer) => answer,
+    }
+}
+
+/// `accept4(socket, address, size, flags)`. `address` is 128 bytes and `size` four, holding 128, as `std` passes them.
+/// Windows' `accept` has no flags: `SOCK_NONBLOCK` and `SOCK_CLOEXEC` are applied to the new socket afterwards. Its
+/// blocking mode is always set, since the page says the new socket "has the same properties as" the listening one and
+/// Linux's does not inherit non-blocking. `SOCK_CLOEXEC` clears `HANDLE_FLAG_INHERIT` with `SetHandleInformation`: the
+/// listener may have been made inheritable, and the page does not say what `accept` copies.
+#[partial]
+#[unconfined]
+pub unsafe fn accept4(number_1: u32, buffer_2: *mut u8, buffer_3: *mut u8, number_4: u32) -> isize {
+    if number_4 & !(SOCK_NONBLOCK | SOCK_CLOEXEC) != 0 {
+        return -(EINVAL as isize);
+    }
+    let listener = match sock(number_1) {
+        Ok(socket) => socket,
+        Err(answer) => return answer,
+    };
+    let given = !buffer_2.is_null() && !buffer_3.is_null();
+    let mut length: i32 = 128;
+    let accepted = if given {
+        length = unsafe { length_at(buffer_3) };
+        unsafe { sys::accept(listener, buffer_2, &mut length as *mut i32) }
+    } else {
+        unsafe { sys::accept(listener, 0 as *mut u8, 0 as *mut i32) }
+    };
+    if accepted == INVALID_SOCKET {
+        return fail();
+    }
+    if given {
+        unsafe { address_out(buffer_2, length) };
+        unsafe { put_length(buffer_3, length) };
+    }
+    let answer = set_nonblocking(accepted, number_4 & SOCK_NONBLOCK != 0);
+    if answer < 0 {
+        unsafe { sys::closesocket(accepted) };
+        return answer;
+    }
+    if number_4 & SOCK_CLOEXEC != 0 && unsafe { SetHandleInformation(accepted, HANDLE_FLAG_INHERIT, 0) } == 0 {
+        let failed = errno_of(unsafe { crate::os::windows::kernel32::GetLastError() });
+        unsafe { sys::closesocket(accepted) };
+        return -(failed as isize);
+    }
+    adopt(accepted)
+}
+
+/// `connect(socket, address, size)`. A non-blocking connect that has not finished answers `WSAEWOULDBLOCK`, which is
+/// `EINPROGRESS` on Linux (the page: win32/api/winsock2/nf-winsock2-connect). A second `connect` while one is going on
+/// is `WSAEALREADY` (`EALREADY`), and one on a connected socket is `WSAEISCONN` (`EISCONN`): the table has them.
+#[partial]
+#[unconfined]
+pub unsafe fn connect(number_1: u32, bytes_2: *const u8, number_3: u32) -> isize {
+    let socket = match sock(number_1) {
+        Ok(socket) => socket,
+        Err(answer) => return answer,
+    };
+    let mut wide = [0u8; 128];
+    let length = match unsafe { address_in(bytes_2, number_3 as usize, &mut wide) } {
+        Ok(length) => length,
+        Err(answer) => return answer,
+    };
+    if unsafe { sys::connect(socket, wide.as_ptr(), length) } == 0 {
+        return 0;
+    }
+    if WSAGetLastError() == WSAEWOULDBLOCK {
+        return -(EINPROGRESS as isize);
+    }
+    fail()
+}
+
+/// `shutdown(socket, how)`: 0 receive, 1 send, 2 both, as on Linux (`SD_RECEIVE`, `SD_SEND`, `SD_BOTH`).
+#[partial]
+#[unconfined]
+pub unsafe fn shutdown(number_1: u32, number_2: u32) -> isize {
+    let socket = match sock(number_1) {
+        Ok(socket) => socket,
+        Err(answer) => return answer,
+    };
+    if number_2 > 2 {
+        return -(EINVAL as isize);
+    }
+    done(unsafe { sys::shutdown(socket, number_2 as i32) })
+}
+
+/// `getsockname(socket, address, size)`: `address` is 128 bytes and `size` four (128 in, the address's length out).
+#[partial]
+#[unconfined]
+pub unsafe fn getsockname(number_1: u32, buffer_2: *mut u8, buffer_3: *mut u8) -> isize {
+    unsafe { name_of(number_1, buffer_2, buffer_3, false) }
+}
+
+/// `getpeername(socket, address, size)`.
+#[partial]
+#[unconfined]
+pub unsafe fn getpeername(number_1: u32, buffer_2: *mut u8, buffer_3: *mut u8) -> isize {
+    unsafe { name_of(number_1, buffer_2, buffer_3, true) }
+}
+
+#[partial]
+#[unconfined]
+unsafe fn name_of(descriptor: u32, address: *mut u8, size: *mut u8, peer: bool) -> isize {
+    let socket = match sock(descriptor) {
+        Ok(socket) => socket,
+        Err(answer) => return answer,
+    };
+    if address.is_null() || size.is_null() {
+        return -(EFAULT as isize);
+    }
+    let mut length = unsafe { length_at(size) };
+    let answer = if peer {
+        unsafe { sys::getpeername(socket, address, &mut length as *mut i32) }
+    } else {
+        unsafe { sys::getsockname(socket, address, &mut length as *mut i32) }
+    };
+    if answer != 0 {
+        return fail();
+    }
+    unsafe { address_out(address, length) };
+    unsafe { put_length(size, length) };
+    0
+}
+
+/// `ioctl(socket, FIONBIO, &flag)`: `request` is Linux's `FIONBIO` (0x5421) and `argument` points at the 4-byte flag. A
+/// null argument is `EFAULT`, as on Linux; another request is `EINVAL`.
+#[partial]
+#[unconfined]
+pub unsafe fn ioctl_fionbio(number_1: u32, number_2: u32, bytes_3: *const u8) -> isize {
+    let socket = match sock(number_1) {
+        Ok(socket) => socket,
+        Err(answer) => return answer,
+    };
+    if number_2 != 0x5421 {
+        return -(EINVAL as isize);
+    }
+    if bytes_3.is_null() {
+        return -(EFAULT as isize);
+    }
+    let on = unsafe { *bytes_3 | *bytes_3.add(1) | *bytes_3.add(2) | *bytes_3.add(3) } != 0;
+    set_nonblocking(socket, on)
+}
+
+/// Ends a socket: `close` of the part `files` calls this when `is_socket(file)`. A non-blocking socket with a linger
+/// time answers `WSAEWOULDBLOCK` and stays open (the `closesocket` page); then the linger is turned off and it is
+/// closed for good, since the caller has given the descriptor up. 0 or minus an errno.
+#[partial]
+#[unconfined]
+pub unsafe fn close_socket(file: u32) -> isize {
+    let socket = match sock(file) {
+        Ok(socket) => socket,
+        Err(answer) => return answer,
+    };
+    if unsafe { sys::closesocket(socket) } == 0 {
+        return 0;
+    }
+    if WSAGetLastError() != WSAEWOULDBLOCK {
+        return fail();
+    }
+    let off = Linger { on: 0, seconds: 0 };
+    unsafe { sys::setsockopt(socket, SOL_SOCKET, SO_LINGER, &off as *const Linger as *const u8, 4) };
+    if unsafe { sys::closesocket(socket) } == SOCKET_ERROR {
+        return fail();
+    }
+    0
+}

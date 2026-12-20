@@ -31,6 +31,7 @@
 use crate::{Check, Context, Error, Format, Mismatch, Outcome, State, Transport, Value, Wire};
 use http::response::Response;
 use server::Call;
+use std::any::Any;
 use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
@@ -75,7 +76,7 @@ pub struct Upload {
 
 impl Upload {
     /// The shared value of type `T` that `mount_with` was given.
-    pub fn state<T: 'static>(&self) -> Option<&T> {
+    pub fn state<T: Any>(&self) -> Option<&T> {
         self.state.get()
     }
 }

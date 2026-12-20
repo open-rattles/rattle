@@ -61,7 +61,7 @@ impl Calls {
         self.has(ItemId::root("clock_gettime"))
     }
 
-    pub(crate) fn has(&self, id: ItemId) -> bool
+    pub fn has(&self, id: ItemId) -> bool
         ensures { result ≡ wanted_by self.now id }
     {
         self.has_all || has_id(self.ids.as_slice(), id.to_bits())

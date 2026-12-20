@@ -16,7 +16,6 @@ ghost { from native.List use length as vec_len };
 use crate::Refused;
 use crate::pieces::{ALL, Cut, End, Jump, Piece, cut};
 use crate::plan::{Frame, Mark, Marks, Need, Plan, Stance, is_right, may_wait, prompt};
-use crate::shift::RED_ZONE;
 use crate::stack;
 use low_func::regs::Locs;
 use o3_graph::Graph;
@@ -323,12 +322,13 @@ fn count_ends(pieces: &[Piece], runs: &[u64], groups: &[u32]) -> Vec<u64>
     ends
 }
 
-fn needs(items: &[Item], top: u32, pieces: &[Piece], groups: &[u32]) -> Vec<bool>
+fn needs(red_zone: u32, items: &[Item], top: u32, pieces: &[Piece], groups: &[u32]) -> Vec<bool>
     requires {
         top < 2 ^ 31
         × EndBy (length items.now) pieces.now
         × (length groups.now ≡ length pieces.now)
         × AreBelow (length pieces.now) groups.now
+        × red_zone < 2 ^ 31
     }
     ensures { vec_len result ≡ length pieces.now }
 {
@@ -342,7 +342,7 @@ fn needs(items: &[Item], top: u32, pieces: &[Piece], groups: &[u32]) -> Vec<bool
     let mut named = Locs::new();
     for index in 0..pieces.len() {
         let group = groups[index] as usize;
-        if !framed[group] && pieces[index].needs_frame(items, top, &mut named) {
+        if !framed[group] && pieces[index].needs_frame(red_zone, items, top, &mut named) {
             framed[group] = true;
         }
     }
@@ -467,8 +467,17 @@ fn write(cut: &Cut, groups: &[u32], framed: &[bool], unchecked: &[bool]) -> Plan
     }
 }
 
-fn search(graph: &Graph, items: &[Item], labels: usize, ranks: &[u32], top: u32) -> Option<Plan>
-    requires { top < 2 ^ 31 × 0 < length items.now × length items.now < 2 ^ 30 }
+fn search(
+    red_zone: u32,
+    graph: &Graph,
+    items: &[Item],
+    labels: usize,
+    ranks: &[u32],
+    top: u32,
+) -> Option<Plan>
+    requires {
+        top < 2 ^ 31 × 0 < length items.now × length items.now < 2 ^ 30 × red_zone < 2 ^ 31
+    }
 {
     let cut = cut(graph, items, labels, ranks)?;
     let pieces = cut.pieces.as_slice();
@@ -486,7 +495,7 @@ fn search(graph: &Graph, items: &[Item], labels: usize, ranks: &[u32], top: u32)
     let groups = group(pieces);
     let links = link(pieces, &runs, &groups);
     let ends = count_ends(pieces, &runs, &groups);
-    let mut framed = needs(items, top, pieces, &groups);
+    let mut framed = needs(red_zone, items, top, pieces, &groups);
     let mut spread = framed.clone();
     keep_frame(&links, &mut framed);
     let mut moves = count_moves(&links, &ends, &framed);
@@ -500,7 +509,7 @@ fn search(graph: &Graph, items: &[Item], labels: usize, ranks: &[u32], top: u32)
         framed = from_entry;
     }
 
-    if top <= RED_ZONE {
+    if top <= red_zone {
         spread_frame(&links, &ends, &mut spread);
         let fewer = count_moves(&links, &ends, &spread);
         if fewer < moves {
@@ -516,6 +525,7 @@ fn search(graph: &Graph, items: &[Item], labels: usize, ranks: &[u32], top: u32)
 }
 
 fn place(
+    red_zone: u32,
     graph: &Graph,
     items: &[Item],
     labels: usize,
@@ -523,21 +533,22 @@ fn place(
     frame: Frame,
     refused: &mut Refused,
 ) -> Plan
-    requires { length items.now < 2 ^ 30 × Each SparesReserved items.now }
-    ensures { IsPlanned graph.now items.now frame result }
+    requires { length items.now < 2 ^ 30 × Each SparesReserved items.now × red_zone < 2 ^ 31 }
+    ensures { IsPlanned red_zone graph.now items.now frame result }
 {
     if may_wait(items, frame) {
-        if let Some(plan) = search(graph, items, labels, ranks, frame.size - 8) {
-            if is_right(graph, items, frame, &plan) {
+        if let Some(plan) = search(red_zone, graph, items, labels, ranks, frame.size - 8) {
+            if is_right(red_zone, graph, items, frame, &plan) {
                 return plan;
             }
             refused.late_frame = true;
         }
     }
-    prompt(graph, items, frame)
+    prompt(red_zone, graph, items, frame)
 }
 
 pub fn choose(
+    red_zone: u32,
     graph: &Graph,
     items: &[Item],
     labels: usize,
@@ -545,13 +556,13 @@ pub fn choose(
     frame: Frame,
     refused: &mut Refused,
 ) -> Plan
-    requires { length items.now < 2 ^ 30 × Each SparesReserved items.now }
-    ensures { IsPlanned graph.now items.now frame result }
+    requires { length items.now < 2 ^ 30 × Each SparesReserved items.now × red_zone < 2 ^ 31 }
+    ensures { IsPlanned red_zone graph.now items.now frame result }
 {
-    let plan = place(graph, items, labels, ranks, frame, refused);
+    let plan = place(red_zone, graph, items, labels, ranks, frame, refused);
     if may_wait(items, frame) {
-        if let Some(stacked) = stack::search(items, labels, &plan, frame.size - 8) {
-            if is_right(graph, items, frame, &stacked) {
+        if let Some(stacked) = stack::search(red_zone, items, labels, &plan, frame.size - 8) {
+            if is_right(red_zone, graph, items, frame, &stacked) {
                 return stacked;
             }
             refused.pushes = true;

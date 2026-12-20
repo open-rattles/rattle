@@ -44,8 +44,9 @@ mod _ (shift in_frame : Op → Op) where
       ≡ []
   closing_is_no_push = refl
 
-mod _ {names : Names} {places : ℕ → Places} {function : Graph} {items : List Item} {size : ℕ}
-    {lines : List Line} (it : Rewritten names places function items size lines) (i : ℕ) where
+mod _ {red_zone : ℕ} {names : Names} {places : ℕ → Places} {function : Graph}
+    {items : List Item} {size : ℕ} {lines : List Line}
+    (it : Rewritten red_zone names places function items size lines) (i : ℕ) where
   abbrev Operates : (at : ℕ) → Op → Type 0
   Operates at own = get_elem? items at ≡ some (Item.Inst (Inst.Op Coding.Plain own))
 

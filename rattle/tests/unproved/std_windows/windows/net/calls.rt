@@ -1,0 +1,313 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The calls of `std::os::windows::net`, each asked the way `std::os::linux` asks it, and the answers compared with
+//! Linux's: the errno of a refusal, what `poll` does with an entry that is no socket, and what `recvfrom` gives on a
+//! stream. Run on Windows only (it needs `std` built for `--target x86_64-windows` and a compiler that links for it).
+//! It prints one line for each check that fails (and `calls ok` if none), and exits with the number of
+//! the first check that failed, 0 if none.
+
+use std::os::linux;
+use std::time::Instant;
+
+const SOCK_STREAM_CLOEXEC: u32 = 0x8_0001;
+const SOCK_DGRAM_CLOEXEC: u32 = 0x8_0002;
+
+const EFAULT: isize = 14;
+const EINVAL: isize = 22;
+const ENOTSOCK: isize = 88;
+const ESOCKTNOSUPPORT: isize = 94;
+const EOPNOTSUPP: isize = 95;
+const EAFNOSUPPORT: isize = 97;
+const EINPROGRESS: isize = 115;
+const ECONNREFUSED: isize = 111;
+
+const POLLIN: u8 = 1;
+const POLLPRI: u8 = 2;
+const MSG_OOB: u32 = 1;
+const POLLOUT: u8 = 4;
+
+#[derive(Drop)]
+struct Report {
+    text: Vec<u8>,
+    first: u8,
+}
+
+impl Report {
+    fn check(&mut self, number: u8, what: &str, ok: bool) {
+        if !ok {
+            self.text.extend_from_slice(b"FAIL ");
+            self.text.extend_from_slice(what.as_bytes());
+            self.text.push(b'\n');
+            if self.first == 0 {
+                self.first = number;
+            }
+        }
+    }
+}
+
+/// A `sockaddr_in` of Linux for 127.0.0.1.
+fn v4(port: u16) -> [u8; 16] {
+    let [high, low] = port.to_be_bytes();
+    [2, 0, high, low, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+}
+
+/// A `sockaddr_in6` of Linux for ::1.
+fn v6(port: u16) -> [u8; 28] {
+    let [high, low] = port.to_be_bytes();
+    let mut address = [0u8; 28];
+    address[0] = 10;
+    address[2] = high;
+    address[3] = low;
+    address[23] = 1;
+    address
+}
+
+/// The port that a `sockaddr` of either family holds.
+fn port_of(address: &[u8]) -> u16 {
+    u16::from_be_bytes([address[2], address[3]])
+}
+
+/// One `pollfd` of Linux: the descriptor, the events, and `revents` 0.
+fn entry(descriptor: u32, events: u8) -> [u8; 8] {
+    let [a, b, c, d] = descriptor.to_le_bytes();
+    [a, b, c, d, events, 0, 0, 0]
+}
+
+/// A connected pair of sockets on the loopback: the client and the accepted one.
+fn pair() -> (u32, u32) {
+    let listener = linux::socket(2, SOCK_STREAM_CLOEXEC, 0) as u32;
+    linux::bind(listener, Some(&v4(0)), 16);
+    linux::listen(listener, 5);
+    let mut name = [0u8; 128];
+    linux::getsockname(listener, &mut name, &mut [128, 0, 0, 0]);
+    let client = linux::socket(2, SOCK_STREAM_CLOEXEC, 0) as u32;
+    linux::connect(client, Some(&v4(port_of(&name))), 16);
+    let mut peer = [0u8; 128];
+    let accepted = linux::accept4(listener, &mut peer, &mut [128, 0, 0, 0], 0x8_0000) as u32;
+    (client, accepted)
+}
+
+fn main() -> u8 {
+    let mut report = Report { text: Vec::new(), first: 0 };
+    let r = &mut report;
+
+    // `socket` and its refusals: the errno of Linux for each
+    let s = linux::socket(2, SOCK_STREAM_CLOEXEC, 0);
+    r.check(1, "socket gives a descriptor of a socket", s > 2 && s & 3 == 1);
+    r.check(1, "an unknown family is EAFNOSUPPORT", linux::socket(3, SOCK_STREAM_CLOEXEC, 0) == -EAFNOSUPPORT);
+    r.check(1, "a type that INET lacks is ESOCKTNOSUPPORT", linux::socket(2, 0x8_0005, 0) == -ESOCKTNOSUPPORT);
+    r.check(1, "an unknown type bit is EINVAL", linux::socket(2, 0x1001, 0) == -EINVAL);
+    r.check(1, "a protocol above 255 is EINVAL", linux::socket(2, SOCK_STREAM_CLOEXEC, 256) == -EINVAL);
+    r.check(1, "a protocol above i32::MAX is EINVAL", linux::socket(2, SOCK_STREAM_CLOEXEC, 0x8000_0000) == -EINVAL);
+
+    // calls on what is no socket (8 has no tag), and on a socket with a wrong argument
+    let s = s as u32;
+    r.check(2, "bind of a number that is no socket", linux::bind(8, Some(&v4(0)), 16) == -ENOTSOCK);
+    r.check(2, "listen of a number that is no socket", linux::listen(8, 5) == -ENOTSOCK);
+    r.check(2, "shutdown how 3 is EINVAL", linux::shutdown(s, 3) == -EINVAL);
+    r.check(2, "ioctl FIONBIO without a flag is EFAULT", linux::ioctl_fionbio(s, 0x5421, None) == -EFAULT);
+    r.check(2, "ioctl with another request is EINVAL", linux::ioctl_fionbio(s, 0x1234, Some(&[1, 0, 0, 0])) == -EINVAL);
+    r.check(2, "ioctl FIONBIO is 0", linux::ioctl_fionbio(s, 0x5421, Some(&[1, 0, 0, 0])) == 0);
+    r.check(2, "a flag that Windows lacks is EOPNOTSUPP", linux::sendto(s, b"x", 0x40, None, 0) == -EOPNOTSUPP);
+    r.check(2, "bind of the loopback", linux::bind(s, Some(&v4(0)), 16) == 0);
+    let mut name = [0u8; 128];
+    let mut size = [128, 0, 0, 0];
+    r.check(2, "getsockname", linux::getsockname(s, &mut name, &mut size) == 0);
+    r.check(
+        2,
+        "the address is 127.0.0.1 of family 2, 16 bytes",
+        name[0] == 2 && name[1] == 0 && name[4] == 127 && size == [16, 0, 0, 0] && port_of(&name) != 0,
+    );
+    let mut value = [0xEEu8; 128];
+    r.check(
+        2,
+        "SO_ERROR of a new socket is 0",
+        linux::getsockopt_error(s, 1, 4, &mut value, &mut [128, 0, 0, 0]) == 0 && value[..4] == [0, 0, 0, 0],
+    );
+
+    // a non-blocking connect to a closed port: EINPROGRESS, then the error through poll and SO_ERROR
+    {
+        let closed = linux::socket(2, SOCK_STREAM_CLOEXEC, 0) as u32;
+        linux::bind(closed, Some(&v4(0)), 16);
+        let mut at = [0u8; 128];
+        linux::getsockname(closed, &mut at, &mut [128, 0, 0, 0]);
+        let port = port_of(&at);
+        let probe = linux::socket(2, SOCK_STREAM_CLOEXEC, 0) as u32;
+        linux::ioctl_fionbio(probe, 0x5421, Some(&[1, 0, 0, 0]));
+        let answer = linux::connect(probe, Some(&v4(port)), 16);
+        r.check(
+            3,
+            "a non-blocking connect is EINPROGRESS or refused at once",
+            answer == -EINPROGRESS || answer == -ECONNREFUSED,
+        );
+        let mut entries = entry(probe, POLLOUT);
+        r.check(3, "poll sees the end of the connect", linux::poll(&mut entries, 1, 10_000) == 1);
+        let mut error = [0xEEu8; 128];
+        r.check(
+            3,
+            "SO_ERROR gives ECONNREFUSED",
+            linux::getsockopt_error(probe, 1, 4, &mut error, &mut [128, 0, 0, 0]) == 0 && error[..4] == [111, 0, 0, 0],
+        );
+    }
+
+    // poll: an entry that is no socket is POLLNVAL at once, a negative one is ignored, and no entries is a sleep
+    let (client, accepted) = pair();
+    r.check(4, "the pair is made", client > 2 && accepted > 2 && client != accepted);
+    {
+        let mut entries = [0u8; 16];
+        entries[..8].copy_from_slice(&entry(accepted, POLLOUT));
+        entries[8..].copy_from_slice(&entry(0x77, POLLIN));
+        let start = Instant::now();
+        let answer = linux::poll(&mut entries, 2, 5_000);
+        r.check(4, "a socket and an invalid entry: 2", answer == 2);
+        r.check(4, "the socket is writable", entries[6] == POLLOUT);
+        r.check(4, "the invalid entry is POLLNVAL", entries[14] == 0x20 && entries[15] == 0);
+        r.check(4, "it does not wait", start.elapsed().as_millis() < 1_000);
+    }
+    {
+        let mut entries = entry(0x77, POLLIN);
+        let start = Instant::now();
+        r.check(4, "one invalid entry: 1", linux::poll(&mut entries, 1, 5_000) == 1 && entries[6] == 0x20);
+        r.check(4, "it does not wait either", start.elapsed().as_millis() < 1_000);
+    }
+    {
+        let mut entries = entry(0xFFFF_FFFF, POLLIN);
+        let start = Instant::now();
+        let answer = linux::poll(&mut entries, 1, 150);
+        r.check(4, "a negative entry is ignored: 0", answer == 0 && entries[6] == 0 && entries[7] == 0);
+        r.check(4, "and the call waits its timeout", start.elapsed().as_millis() >= 120);
+    }
+    {
+        let mut nothing: [u8; 0] = [];
+        let start = Instant::now();
+        r.check(4, "no entries is a sleep that answers 0", linux::poll(&mut nothing, 0, 150) == 0);
+        r.check(4, "of the whole timeout", start.elapsed().as_millis() >= 120);
+    }
+    {
+        // data on the accepted socket and a negative entry beside it
+        linux::sendto(client, b"x", 0, None, 0);
+        let mut entries = [0u8; 16];
+        entries[..8].copy_from_slice(&entry(0xFFFF_FFFF, POLLIN));
+        entries[8..].copy_from_slice(&entry(accepted, POLLIN));
+        r.check(4, "a ready socket beside a negative entry: 1", linux::poll(&mut entries, 2, 5_000) == 1);
+        r.check(4, "the negative entry has no events", entries[6] == 0 && entries[7] == 0);
+        r.check(4, "the socket is readable", entries[14] == POLLIN);
+        let mut one = [0u8; 8];
+        r.check(
+            4, "and the byte is there", linux::recvfrom_no_address(accepted, &mut one, 0, 0) == 1 && one[0] == b'x'
+        );
+        let mut idle = entry(accepted, POLLIN);
+        let start = Instant::now();
+        r.check(4, "a socket with nothing to read times out", linux::poll(&mut idle, 1, 150) == 0 && idle[6] == 0);
+        r.check(4, "after its timeout", start.elapsed().as_millis() >= 120);
+    }
+
+    // recvfrom on a stream gives no address: the length is 0 and the buffer is as it was
+    {
+        linux::sendto(client, b"hello", 0, None, 0);
+        let mut data = [0u8; 16];
+        let mut address = [0xEEu8; 128];
+        let mut length = [128, 0, 0, 0];
+        r.check(
+            5,
+            "recvfrom reads",
+            linux::recvfrom(accepted, &mut data, 0, &mut address, &mut length) == 5 && &data[..5] == b"hello",
+        );
+        r.check(5, "the length of a stream's sender is 0", length == [0, 0, 0, 0]);
+        r.check(5, "and the address is not touched", address[0] == 0xEE && address[127] == 0xEE);
+    }
+
+    // out-of-band data: POLLPRI (2) alone says so, and POLLIN, which was not told of it, stays out of the answer
+    {
+        r.check(5, "send with MSG_OOB", linux::sendto(client, b"!", MSG_OOB, None, 0) == 1);
+        let mut urgent = entry(accepted, POLLPRI);
+        r.check(5, "POLLPRI asked: 1", linux::poll(&mut urgent, 1, 5_000) == 1);
+        r.check(5, "the answer is POLLPRI alone", urgent[6] == POLLPRI && urgent[7] == 0);
+        let mut plain = entry(accepted, POLLIN);
+        r.check(5, "POLLIN asked: 0", linux::poll(&mut plain, 1, 150) == 0 && plain[6] == 0);
+        let mut both = entry(accepted, POLLIN | POLLPRI);
+        r.check(5, "both asked: POLLPRI alone", linux::poll(&mut both, 1, 5_000) == 1 && both[6] == POLLPRI);
+        let mut one = [0u8; 8];
+        r.check(
+            5,
+            "recvfrom with MSG_OOB reads it",
+            linux::recvfrom_no_address(accepted, &mut one, MSG_OOB, 0) == 1 && one[0] == b'!',
+        );
+    }
+
+    // datagrams: the sender comes with Linux's family number, on both families
+    {
+        let a = linux::socket(2, SOCK_DGRAM_CLOEXEC, 0) as u32;
+        let b = linux::socket(2, SOCK_DGRAM_CLOEXEC, 0) as u32;
+        linux::bind(a, Some(&v4(0)), 16);
+        let mut at = [0u8; 128];
+        linux::getsockname(a, &mut at, &mut [128, 0, 0, 0]);
+        r.check(6, "sendto an address", linux::sendto(b, b"dgram", 0, Some(&v4(port_of(&at))), 16) == 5);
+        let mut data = [0u8; 16];
+        let mut from = [0u8; 128];
+        let mut length = [128, 0, 0, 0];
+        r.check(
+            6,
+            "recvfrom a datagram",
+            linux::recvfrom(a, &mut data, 0, &mut from, &mut length) == 5 && &data[..5] == b"dgram",
+        );
+        r.check(
+            6,
+            "from 127.0.0.1 of family 2, 16 bytes",
+            from[0] == 2 && from[4] == 127 && from[7] == 1 && length == [16, 0, 0, 0] && port_of(&from) != 0,
+        );
+        let a6 = linux::socket(10, SOCK_DGRAM_CLOEXEC, 0) as u32;
+        r.check(6, "an IPv6 socket", a6 > 2);
+        r.check(6, "bind to ::1", linux::bind(a6, Some(&v6(0)), 28) == 0);
+        let mut at6 = [0u8; 128];
+        let mut size6 = [128, 0, 0, 0];
+        r.check(6, "getsockname of it", linux::getsockname(a6, &mut at6, &mut size6) == 0);
+        r.check(6, "is family 10 with 28 bytes", at6[0] == 10 && at6[1] == 0 && size6 == [28, 0, 0, 0] && at6[23] == 1);
+        r.check(6, "sendto ::1", linux::sendto(a6, b"six", 0, Some(&v6(port_of(&at6))), 28) == 3);
+        let mut from6 = [0u8; 128];
+        let mut length6 = [128, 0, 0, 0];
+        r.check(
+            6,
+            "recvfrom of it",
+            linux::recvfrom(a6, &mut data, 0, &mut from6, &mut length6) == 3 && &data[..3] == b"six",
+        );
+        r.check(6, "from family 10, 28 bytes", from6[0] == 10 && from6[23] == 1 && length6 == [28, 0, 0, 0]);
+    }
+
+    // an unconnected datagram socket that sent to a closed port: Windows reports the ICMP answer to the next recvfrom
+    {
+        let gone = linux::socket(2, SOCK_DGRAM_CLOEXEC, 0) as u32;
+        linux::bind(gone, Some(&v4(0)), 16);
+        let mut at = [0u8; 128];
+        linux::getsockname(gone, &mut at, &mut [128, 0, 0, 0]);
+        let port = port_of(&at);
+        r.check(8, "close of the datagram socket", unsafe { linux::close(gone) } == 0);
+        let sender = linux::socket(2, SOCK_DGRAM_CLOEXEC, 0) as u32;
+        linux::bind(sender, Some(&v4(0)), 16);
+        linux::ioctl_fionbio(sender, 0x5421, Some(&[1, 0, 0, 0]));
+        r.check(8, "sendto the closed port", linux::sendto(sender, b"x", 0, Some(&v4(port)), 16) == 1);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let mut data = [0u8; 8];
+        let answer = linux::recvfrom_no_address(sender, &mut data, 0, 0);
+        r.check(8, "recvfrom after it is ECONNRESET (104)", answer == -104);
+        if answer != -104 {
+            r.text.extend_from_slice(b"  (it answered ");
+            r.text.extend_from_slice(answer.to_string().as_bytes());
+            r.text.extend_from_slice(b")\n");
+        }
+    }
+
+    // accept4 with a flag that it does not know, and an unbound accept
+    r.check(
+        7,
+        "accept4 with an unknown flag is EINVAL",
+        linux::accept4(s, &mut [0u8; 128], &mut [128, 0, 0, 0], 1) == -EINVAL,
+    );
+
+    if report.first == 0 {
+        report.text.extend_from_slice(b"calls ok\n");
+    }
+    std::io::Write::write_all(&mut std::io::stdout(), report.text.as_slice()).unwrap();
+    report.first
+}

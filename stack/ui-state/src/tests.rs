@@ -7,6 +7,7 @@ mod boundary;
 mod components;
 mod context;
 mod coroutine;
+mod devtools;
 mod effects;
 mod event_data;
 mod events;
@@ -26,6 +27,7 @@ mod router;
 mod stores;
 mod styling;
 mod suspense;
+mod testing;
 mod transfer;
 
 use crate::runtime::{App, Outbox, Runaway, Runtime, MAX_MESSAGES};
