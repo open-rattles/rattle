@@ -51,8 +51,8 @@ meta:
   checker: python3 -B .github/scripts/functionality_checklist.py --check
   row_count: 346
   openrattle_state_counts:
-    "Yes": 233
-    "No": 107
+    "Yes": 235
+    "No": 105
     "Owner don't need it": 4
     "Owner added function": 1
     "Owner override": 0
@@ -2881,9 +2881,12 @@ rows:
     area: tooling
     feature: "Print the dependency graph"
     rust: "cargo tree"
-    openrattle: "No"
-    issue: 897
-    reason: "stack/cargo-rattle has no tree command."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/tests/test_tree.py]
+    test_file: stack/cargo-rattle/tests/test_tree.py
+    test_name: test_the_tree_is_drawn_like_cargo_tree
+    achieved_at: 2026-12-20
   - id: tool-cargo-vendor
     area: tooling
     feature: "Copy every dependency's source into the repo"
@@ -2909,6 +2912,9 @@ rows:
     area: tooling
     feature: "Machine-readable package and dependency data"
     rust: "cargo metadata"
-    openrattle: "No"
-    issue: 897
-    reason: "stack/cargo-rattle has no metadata command."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/tests/test_metadata.py]
+    test_file: stack/cargo-rattle/tests/test_metadata.py
+    test_name: test_an_archive_in_the_archives_folder_is_read_when_its_hash_matches
+    achieved_at: 2026-12-20
