@@ -1,0 +1,147 @@
+# Release downloads of AnTT: Windows x86-64, Linux x86-64 and arm64, macOS arm64.
+# A maintainer starts this by hand on a commit of main and gives a tag. The build jobs
+# only read the repository; they hand their archive to the publish job, the one job
+# with `contents: write`, which makes a DRAFT release with the archives and
+# SHA256SUMS. A maintainer reads the draft and publishes it by hand. Nothing is
+# signed, and no secret but GITHUB_TOKEN is used.
+# The Rattle compiler is not built here: its bootstrap needs hours and 32 GiB
+# (antt.yml). rattle/bootstrap/release.sh makes its archives on a build machine.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of the release, for example antt-v0.1.0. The draft makes the tag when it is published."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: AnTT (${{ matrix.target }})
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { target: x86_64-windows, os: windows-latest, exe: ".exe", kind: zip }
+          - { target: x86_64-linux, os: ubuntu-latest, exe: "", kind: tar.gz }
+          - { target: aarch64-linux, os: ubuntu-24.04-arm, exe: "", kind: tar.gz }
+          - { target: aarch64-macos, os: macos-latest, exe: "", kind: tar.gz }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # third_party/ files are symlinked into place; Windows needs this to
+      # check them out as links rather than as text files.
+      - name: Keep symlinks
+        run: git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the pinned toolchain
+        working-directory: antt
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Build
+        working-directory: antt
+        run: cargo build --release --locked -p antt -p antt-core
+      - name: Check the standard library
+        working-directory: antt
+        run: ./target/release/antt${{ matrix.exe }} check lib
+      - name: Pack
+        env:
+          TARGET: ${{ matrix.target }}
+          KIND: ${{ matrix.kind }}
+          EXE: ${{ matrix.exe }}
+          MATRIX_OS: ${{ matrix.os }}
+        run: |
+          COMMIT="$GITHUB_SHA"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct "$GITHUB_SHA")"
+          TOOLCHAIN="$(cd antt && rustc -Vv)"
+          RUNNER="$MATRIX_OS, image ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          ANTT_VERSION="$("antt/target/release/antt$EXE" --version)"
+          export COMMIT SOURCE_DATE_EPOCH TOOLCHAIN RUNNER ANTT_VERSION
+          python .github/release/pack_antt.py "$TARGET" "antt/target/release/antt$EXE" "$KIND" out
+      - name: Check the archive as a user would use it
+        env:
+          TARGET: ${{ matrix.target }}
+          KIND: ${{ matrix.kind }}
+          EXE: ${{ matrix.exe }}
+        run: |
+          mkdir unpacked
+          if [ "$KIND" = zip ]; then
+            python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall('unpacked')" "out/antt-$TARGET.zip"
+          else
+            tar -xzf "out/antt-$TARGET.tar.gz" -C unpacked
+          fi
+          cd "unpacked/antt-$TARGET"
+          "./antt$EXE" --version
+          # the archive's own lib, with nothing taken from the cache
+          "./antt$EXE" check --no-cache lib
+          "./antt$EXE" check lib 2> err.txt || { cat err.txt; exit 1; }
+          if grep -q 'cannot tell which build it is' err.txt; then cat err.txt; exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: antt-${{ matrix.target }}
+          path: |
+            out/antt-${{ matrix.target }}.${{ matrix.kind }}
+            out/antt-${{ matrix.target }}.${{ matrix.kind }}.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Draft release
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      # No checkout: this job has the write token and runs nothing from the repository.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: antt-*
+          path: dist
+          merge-multiple: true
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          case "$TAG" in
+            ''|*[!A-Za-z0-9._-]*|-*) echo "bad tag: use letters, digits, dot, dash, underscore" >&2; exit 1 ;;
+          esac
+          cd dist
+          ls -l
+          set -- ./*.sha256
+          [ "$#" = 4 ] || { echo "expected four archives" >&2; exit 1; }
+          cat ./*.sha256 | sort -k2 > SHA256SUMS
+          rm ./*.sha256
+          sha256sum -c SHA256SUMS
+          {
+            echo "AnTT archives built by the workflow \`release\` from commit \`$GITHUB_SHA\` of \`main\`. DRAFT: a maintainer reads and edits this text before publishing."
+            echo
+            echo "Each archive holds \`antt\`, the standard library \`lib\`, the licenses and \`BUILD-INFO.md\` (toolchain, commands, checksum of every file). The files are not signed. To check a download, compare its SHA-256 with \`SHA256SUMS\`:"
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } > ../notes.md
+          cd ..
+          gh release create "$TAG" --repo "$REPO" --draft --target "$GITHUB_SHA" --title "AnTT $TAG" --notes-file notes.md dist/*

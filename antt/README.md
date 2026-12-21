@@ -54,6 +54,12 @@ total = refl
 
 </details>
 
+## Downloads
+
+Each release on the [Releases page](https://github.com/openrattleorg/rattle/releases) has built `antt` for Windows x86-64, Linux x86-64 and arm64, and macOS arm64, with the standard library `lib` beside it. A maintainer starts the workflow `release` (`.github/workflows/release.yml`) on a commit of `main`; it builds, checks `lib` with the build, and drafts the release, and a maintainer reads the draft before publishing it. Each archive has a `BUILD-INFO.md` with the commit, the toolchain and the sha256 of every file, and the release has a `SHA256SUMS` file. The files are not signed.
+
+Unpack an archive and run `antt check lib` in the folder (`antt.exe` on Windows). To build from source instead, see Getting started.
+
 ## Getting started
 
 You will need [rustup](https://rustup.rs/), which fetches the Rust 1.99 nightly[^4] pinned in `rust-toolchain.toml`, and a C compiler, which is used to build `mimalloc`. We have only extensively tested AnTT on x86-64 Linux and can't vouch for compilation on other targets. The build takes about 15 minutes and 9 GiB of memory.
