@@ -13,7 +13,8 @@ Two programs differ on Windows for a reason of Windows, and each is compared wit
   system_signals__signals  `Signals::new` needs `signalfd`; Windows has no signals to take. It reports the error and the program
                           ends with 1, before it prints `ready`.
 """
-import base64, json, os, sys
+import base64, codecs, json, os, sys
+from pathlib import Path
 
 DIFFERENT = {
     "system_dns__messages": (0, lambda text: text.replace(b"[[fe80::1%1]:53, [fe80::2%7]:53]", b"[[fe80::2%7]:53]")),
@@ -22,8 +23,11 @@ DIFFERENT = {
 
 manifest, results, tests = sys.argv[1:4]
 seen = {}
-for line in open(results, encoding="utf-8"):
-    part = line.rstrip("\r\n").split(" ")
+# Windows PowerShell 5.1 redirects with > in UTF-16LE with a BOM. PowerShell 7 uses UTF-8.
+data = Path(results).read_bytes()
+encoding = "utf-16" if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "utf-8-sig"
+for line in data.decode(encoding).splitlines():
+    part = line.split(" ")
     if part[0] == "RESULT":
         seen[part[1]] = (part[2], int(part[3]), base64.b64decode(part[4] if len(part) > 4 else ""))
 good = 0

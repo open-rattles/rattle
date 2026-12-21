@@ -51,8 +51,8 @@ meta:
   checker: python3 -B .github/scripts/functionality_checklist.py --check
   row_count: 346
   openrattle_state_counts:
-    "Yes": 236
-    "No": 104
+    "Yes": 238
+    "No": 102
     "Owner don't need it": 4
     "Owner added function": 1
     "Owner override": 0
@@ -2897,9 +2897,12 @@ rows:
     area: tooling
     feature: "Copy every dependency's source into the repo"
     rust: "cargo vendor"
-    openrattle: "No"
-    issue: 897
-    reason: "stack/cargo-rattle has no vendor command."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/tests/test_vendor.py]
+    test_file: stack/cargo-rattle/tests/test_vendor.py
+    test_name: test_every_package_is_copied_into_its_folder_and_the_paths_are_printed
+    achieved_at: 2026-12-21
   - id: tool-cargo-install
     area: tooling
     feature: "Build and install a binary package"
@@ -2911,9 +2914,12 @@ rows:
     area: tooling
     feature: "Move dependencies to newer versions within their bounds"
     rust: "cargo update"
-    openrattle: "No"
-    issue: 897
-    reason: "Dependencies are pinned by sha256 and changed by hand."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/tests/test_update.py]
+    test_file: stack/cargo-rattle/tests/test_update.py
+    test_name: test_a_package_moves_to_the_newest_version_that_is_compatible
+    achieved_at: 2026-12-21
   - id: tool-cargo-metadata
     area: tooling
     feature: "Machine-readable package and dependency data"
