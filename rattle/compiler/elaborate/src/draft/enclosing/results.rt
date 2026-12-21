@@ -64,6 +64,22 @@ impl Draft {
             {
                 continue;
             }
+            // The new scope ends before the parent drops its locals. A later
+            // destructor could still read a borrow of this result.
+            let mut later = false;
+            let mut has_later_drop = false;
+            for variable in self.variables_of(scope) {
+                if later && !cx.is_trivial(self.places.ty(variable.place)) {
+                    has_later_drop = true;
+                    break;
+                }
+                if variable.place == place {
+                    later = true;
+                }
+            }
+            if has_later_drop {
+                continue;
+            }
             let end = self.close_of(start);
             if i + 2 > end {
                 continue;

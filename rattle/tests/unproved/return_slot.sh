@@ -25,7 +25,28 @@ fn check(i: usize) -> u8 {
     read(&first.bytes, 407) + read(&second.bytes, 0)
 }
 
-fn main() -> u8 { check(0) + check(1) - 18 }
+// A later destructor must still be able to read the earlier call result.
+struct Guard<'a> {
+    bytes: &'a [u8; 408],
+    observed: &'a mut u8,
+}
+
+impl Drop for Guard<'_> {
+    fn drop(&mut self) { *self.observed = read(self.bytes, 407); }
+}
+
+#[inline(never)]
+fn guarded(x: u8, observed: &mut u8) {
+    let first = packet(x);
+    let _guard = Guard { bytes: &first.bytes, observed };
+}
+
+fn main() -> u8 {
+    let mut observed = 0u8;
+    guarded(42, &mut observed);
+    if observed != 42 { return 1; }
+    check(0) + check(1) - 18
+}
 END
 "$RATTLE" build --unproved -O3 --library-crates core --crate-name app --output "$work/app" \
     "core=$(dirname "$0")/../../library/core/src/lib.rt" "app=$work/app.rt,core"
