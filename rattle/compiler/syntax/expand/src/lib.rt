@@ -15,7 +15,7 @@
 //! These can decide which rule matches: a fragment ends where the parser's grammar ends it, a derive
 //! sees no `#[derive]` or ghost field, and a variable named by a keyword has no mark.
 
-#![targets("x86_64-linux")]
+#![targets("x86_64-linux", "x86_64-windows")]
 #![total(derives)]
 #![never_panics]
 
