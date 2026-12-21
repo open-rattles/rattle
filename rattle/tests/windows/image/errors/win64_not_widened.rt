@@ -1,0 +1,13 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// `image_add` is exported by the DLL, and not in the closed list of Windows functions. Declared with `extern "win64"` it is a
+// Windows function, so it is refused: a DLL never widens the list.
+unsafe extern "win64" {
+    safe fn image_add(a: u32, b: u32) -> u32;
+}
+
+fn main() -> u8 {
+    println!("{}", image_add(1, 2));
+    0
+}

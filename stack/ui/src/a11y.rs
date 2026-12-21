@@ -459,13 +459,16 @@ fn tab_stop(node: &Node) -> Option<i32> {
     if flag(node, "disabled") {
         return None;
     }
+    // A tabindex does not make an input in the Hidden state focusable.
+    if node.tag() == "input" && input_type(node) == "hidden" {
+        return None;
+    }
     if let Some(value) = attr(node, "tabindex") {
         return value.trim().parse().ok().filter(|index: &i32| *index >= 0);
     }
     let native = match node.tag() {
         "a" => flag(node, "href"),
-        "input" => input_type(node) != "hidden",
-        "button" | "select" | "textarea" => true,
+        "input" | "button" | "select" | "textarea" => true,
         _ => flag(node, "contenteditable"),
     };
     native.then_some(0)
@@ -473,8 +476,8 @@ fn tab_stop(node: &Node) -> Option<i32> {
 
 /// Where Tab goes, in order: positive `tabindex` values first, lowest
 /// first, then everything else the keyboard reaches in document order.
-/// Disabled, hidden and `tabindex="-1"` elements are left out; they can
-/// still be focused programmatically.
+/// Disabled and hidden elements are left out. A `tabindex="-1"` element
+/// is also left out, even when it can be focused programmatically.
 pub fn focus_order(root: &Element) -> Vec<Path> {
     let mut stops = Vec::new();
     collect_stops(root, &mut Vec::new(), &mut stops);

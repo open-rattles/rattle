@@ -15,19 +15,19 @@ rulings:
       - id: OPT-OR-001
         ruling: "change"
         status: pending-implementation
-        summary: "New root `docs/`. Move `GOVERNANCE.md`, `ROADMAP.md`, `FORK-CHANGES.md`, `rfcs/` into it (`git mv`, one PR). `docs/` is a GitHub-detected folder, so a later CODE_OF_CONDUCT or SUPPORT adds no root entry. Linux keeps process docs under `Documentation/`; Rust keeps governance and RFCs out of the root"
+        summary: "New root `docs/`. Move `GOVERNANCE.yaml`, `ROADMAP.yaml`, `FORK-CHANGES.yaml`, `rfcs/` into it (`git mv`, one PR). `docs/` is a GitHub-detected folder, so a later CODE_OF_CONDUCT or SUPPORT adds no root entry. Linux keeps process docs under `Documentation/`; Rust keeps governance and RFCs out of the root"
         enforced_by: "gate: set when landed"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-002
         ruling: "keep"
         status: kept
-        summary: "`CONTRIBUTING.md` at root. 14 issue bodies (#14, #37-#49), `site/llms.txt:10`, `welcome.yml:24,28`, `AGENTS.md:7`, `antt/README.md:3`, PR template link it; GitHub blob links do not redirect on a move. Rust and Linux keep it at root"
+        summary: "`CONTRIBUTING.yaml` at root. 14 issue bodies (#14, #37-#49), `site/llms.txt:10`, `welcome.yml:24,28`, `AGENTS.md:7`, `antt/README.md:3`, PR template link it; GitHub blob links do not redirect on a move. Rust and Linux keep it at root"
         enforced_by: "judgement: specialist keep/reject verdict"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-003
         ruling: "keep"
         status: kept
-        summary: "`SECURITY.md` at root. One entry saved does not pay for a soundness reporter missing the private channel. Reject `.github/SECURITY.md`: `/.github/` is trusted base, so each policy edit would need a `## Soundness` section"
+        summary: "`SECURITY.yaml` at root. One entry saved does not pay for a soundness reporter missing the private channel. Reject `.github/SECURITY.yaml`: `/.github/` is trusted base, so each policy edit would need a `## Soundness` section"
         enforced_by: "judgement: specialist keep/reject verdict"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-004
@@ -63,13 +63,13 @@ rulings:
       - id: OPT-OR-009
         ruling: "change"
         status: pending-implementation
-        summary: "Order: merge #35, #57, #58 first (they edit `FORK-CHANGES.md`, `ROADMAP.md`, add `rfcs/0000-front-end.md`; a move under them gives rename and directory-rename conflicts). Then OPT-OR-010, then the move PR, then edit issue bodies"
+        summary: "Order: merge #35, #57, #58 first (they edit `FORK-CHANGES.yaml`, `ROADMAP.yaml`, add `rfcs/0000-front-end.md`; a move under them gives rename and directory-rename conflicts). Then OPT-OR-010, then the move PR, then edit issue bodies"
         enforced_by: "gate: set when landed"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-010
         ruling: "change"
         status: pending-implementation
-        summary: "Add a link check to the PR gate before moving: every relative link in fork-owned `.md` files and every `blob/main/<path>` in `site/` and `.github/` resolves to a tracked file. Today nothing checks, and `ROADMAP.md` links `THREAT_MODEL.md` at root, which does not exist (real path `rattle/docs/THREAT_"
+        summary: "Add a link check to the PR gate before moving: every relative link in fork-owned `.md` files and every `blob/main/<path>` in `site/` and `.github/` resolves to a tracked file. Today nothing checks, and `ROADMAP.yaml` links `THREAT_MODEL.md` at root, which does not exist (real path `rattle/docs/THREAT_"
         enforced_by: "gate: set when landed"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-020
@@ -111,7 +111,7 @@ rulings:
       - id: OPT-OR-030
         ruling: "change"
         status: pending-implementation
-        summary: "`fork_changes.py` is run by no workflow on `main`; `FORK-CHANGES.md:8` says it 'checks this list'. Only unmerged #35 wires it in. (Run by hand today: 22 files, 22 rows, exit 0)"
+        summary: "`fork_changes.py` is run by no workflow on `main`; `FORK-CHANGES.yaml:8` says it 'checks this list'. Only unmerged #35 wires it in. (Run by hand today: 22 files, 22 rows, exit 0)"
         enforced_by: "gate: set when landed"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-031
@@ -147,7 +147,7 @@ rulings:
       - id: OPT-OR-036
         ruling: "change"
         status: pending-implementation
-        summary: "`fork_changes.py:20` relies on git's rename guess and on `diff.renames` config, omits typechanges (`T`), and opens `FORK-CHANGES.md` relative to the cwd while `trusted_base.py` uses `ROOT`"
+        summary: "`fork_changes.py:20` relies on git's rename guess and on `diff.renames` config, omits typechanges (`T`), and opens `FORK-CHANGES.yaml` relative to the cwd while `trusted_base.py` uses `ROOT`"
         enforced_by: "gate: set when landed"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-037
@@ -219,6 +219,6 @@ rulings:
       - id: OPT-OR-048
         ruling: "keep (tracked #5)"
         status: kept
-        summary: "Unmet goal: no required check runs a test suite. The Linux landing gate is advisory; the required macOS job only builds and checks `lib`. `ROADMAP.md` says so honestly ('Tier 1: none yet')"
+        summary: "Unmet goal: no required check runs a test suite. The Linux landing gate is advisory; the required macOS job only builds and checks `lib`. `ROADMAP.yaml` says so honestly ('Tier 1: none yet')"
         enforced_by: "judgement: specialist keep/reject verdict"
         revisit_when: "layout or CI structure changes"

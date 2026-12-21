@@ -401,6 +401,10 @@ mod tests {
             assert_eq!(x.less(&y), set(&(&a - &b)));
             assert_eq!(x.meets(&y), !a.is_disjoint(&b));
             assert_eq!(x.up(n), a.iter().map(|k| k + n).collect());
+            let shifted = b.iter().map(|k| k + n).collect::<BTreeSet<_>>();
+            let mut added = x.clone();
+            added.add_up(&y, n);
+            assert_eq!(added, set(&(&a | &shifted)));
             assert_eq!(
                 x.down(n),
                 a.iter().filter_map(|k| k.checked_sub(n)).collect()

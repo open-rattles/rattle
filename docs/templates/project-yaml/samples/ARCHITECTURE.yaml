@@ -1,0 +1,20 @@
+# The modules of the project, what each owns, and which way the dependencies
+# point.
+# Enforced by: check_project_yaml.py (shape); a dependency test that fails
+# when a module imports one listed below it
+schema: architecture-v1
+document: ARCHITECTURE
+purpose: "The modules of the project, what each owns, and which way the dependencies point."
+enforced_by: "check_project_yaml.py (shape); a dependency test that fails when a module imports one listed below it"
+row_shapes:
+  modules: [id, path, owns, depends_on]
+style: "One binary: a web server that serves a notes API and a static page, written in Rattle."
+modules:
+  - id: store
+    path: src/store
+    owns: Reading and writing notes on disk
+    depends_on: []
+  - id: api
+    path: src/api
+    owns: The HTTP routes for notes
+    depends_on: [store]

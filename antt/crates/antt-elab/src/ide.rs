@@ -495,11 +495,23 @@ struct ReadText {
 }
 
 impl ReadText {
-    /// Whether the file is gone, cannot be read, or holds other text. It always reads the file: size and timestamps can miss a write.
-    fn changed(&self) -> bool {
+    /// Read once per poll even when size and timestamps match. Different analyses may have read different versions.
+    fn changed(&self, poll: &mut antt_ide::FilePoll) -> bool {
+        let key = self.path.as_os_str();
+        if let Some(hash) = poll.sha256.get(key) {
+            return *hash != self.hash;
+        }
         // (a read of a FIFO would wait for ever)
-        let same = |bytes: Vec<u8>| crate::artifact::sha256(&bytes) == self.hash;
-        !(self.path.is_file() && std::fs::read(&self.path).is_ok_and(same))
+        if !self.path.is_file() {
+            return true;
+        }
+        let Ok(bytes) = std::fs::read(&self.path) else {
+            return true;
+        };
+        let hash = crate::artifact::sha256(&bytes);
+        let changed = hash != self.hash;
+        poll.sha256.insert(key.to_owned(), hash);
+        changed
     }
 }
 
@@ -2708,9 +2720,23 @@ impl Analysis for SurfaceAnalysis {
         self.long[usize::from(asked)]
     }
     fn changed_files(&mut self) -> Vec<antt_ide::ReadFile> {
-        let read = Vec::from_iter(self.read.iter().filter(|(source, _)| source.changed()));
+        self.changed_files_in(&mut antt_ide::FilePoll::default())
+    }
+    fn changed_files_in(&mut self, poll: &mut antt_ide::FilePoll) -> Vec<antt_ide::ReadFile> {
+        let read = Vec::from_iter(self.read.iter().filter(|(source, _)| source.changed(poll)));
         let places = (self.project.iter()).flat_map(|project| {
-            let all = project.looked.changed().into_iter();
+            let all = project
+                .looked
+                .changed_with(|path| {
+                    let key = path.as_os_str();
+                    if let Some(kind) = poll.file_types.get(key) {
+                        return *kind;
+                    }
+                    let kind = crate::project::what_is_at(path);
+                    poll.file_types.insert(key.to_owned(), kind);
+                    kind
+                })
+                .into_iter();
             all.filter(|(path, _)| *path != project.file)
         });
         (read.iter())

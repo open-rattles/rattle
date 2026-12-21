@@ -92,5 +92,37 @@ fn a_watch_ends_when_dropped_and_restarts_when_its_element_returns() {
     assert_eq!(shown(rect(50.0, 50.0, 100.0, 100.0), viewport), 0.25);
     assert_eq!(shown(rect(-50.0, 0.0, 100.0, 100.0), viewport), 0.5);
     assert_eq!(shown(rect(10.0, 10.0, 0.0, 0.0), viewport), 1.0);
+    assert_eq!(shown(rect(100.0, 100.0, 0.0, 0.0), viewport), 1.0);
+    assert_eq!(shown(rect(100.0, 100.0, 1.0, 1.0), viewport), 0.0);
     assert_eq!(shown(rect(110.0, 10.0, 0.0, 0.0), viewport), 0.0);
+}
+
+#[test]
+fn fully_visible_fractional_elements_reach_the_full_threshold() {
+    let observers = Observers::new();
+    let item = ElementId(1);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&seen);
+    let _watch = observers.on_visibility(item, 1.0, move |event| log.borrow_mut().push(event));
+
+    observers.viewport(rect(0.0, 0.0, 200.0, 200.0));
+    observers.layout(item, rect(10.4, 10.4, 1.2, 1.2));
+    assert_eq!(observers.flush(), 1);
+    assert_eq!(*seen.borrow(), [Visibility { visible: true, ratio: 1.0 }]);
+
+    // Moving to a different fully visible fractional rectangle does not
+    // change the visibility state, and its reported share cannot exceed 1.
+    let element = rect(100.1, 100.1, 0.2, 0.2);
+    assert_eq!(shown(element, rect(0.0, 0.0, 200.0, 200.0)), 1.0);
+    observers.layout(item, element);
+    assert_eq!(observers.flush(), 0);
+}
+
+#[test]
+fn a_fractionally_clipped_element_never_reports_full_visibility() {
+    let element = rect(100.1, 100.1, 1.0, 0.001);
+    let viewport = rect(100.10000000000001, 0.0, 200.0, 200.0);
+    assert!(element.x < viewport.x, "the left edge is outside");
+    let share = shown(element, viewport);
+    assert!(share > 0.99 && share < 1.0, "{share}");
 }

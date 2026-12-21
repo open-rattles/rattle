@@ -19,9 +19,9 @@
 ## Checklist
 
 - [ ] I can explain every line of this PR.
-- [ ] I may send this under Apache 2.0 (see CONTRIBUTING.md, inbound = outbound).
+- [ ] I may send this under Apache 2.0 (see CONTRIBUTING.yaml, inbound = outbound).
 - [ ] Tests or proofs cover the change.
-- [ ] This touches the trusted base (see CONTRIBUTING.md). If so, I explained why the change is sound.
+- [ ] This touches the trusted base (see CONTRIBUTING.yaml). If so, I explained why the change is sound.
 
 ## LLM use
 

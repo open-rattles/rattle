@@ -116,8 +116,11 @@ fn by_hand_hidden() -> Result<Element, BuildError> {
     Ok(Element::node(Node::new("p")?.attr("hidden", "")?))
 }
 
+// A build with Rattle leaves this test and its helper out: its std has no `std::process::Command`, and there is no rustc to run.
+// `panic` is "abort" there and "unwind" under rustc, so the attribute keeps it under rustc only (stack/rattle.sh).
 /// Compiles `body` as a crate that uses this one, and returns rustc's
 /// short-form errors. The test binary sits beside `libui.rlib` (test.sh).
+#[cfg(panic = "unwind")]
 fn compile(body: &str) -> (bool, String) {
     let dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
     let rlib = dir.join("libui.rlib");
@@ -144,6 +147,7 @@ fn compile(body: &str) -> (bool, String) {
 }
 
 #[test]
+#[cfg(panic = "unwind")]
 fn a_misspelled_name_is_a_compile_error_at_the_markup() {
     // The same page, spelled right, compiles: the failures below are the names.
     let (ok, errors) = compile("    let _ = n;\n    markup!(div { class: \"x\",\n        span { \"hi\" } })");

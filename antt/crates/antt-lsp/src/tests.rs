@@ -1054,6 +1054,20 @@ fn requests_before_initialize_and_on_unknown_documents() {
 }
 
 #[test]
+fn semantic_tokens_rejects_unknown_document() {
+    let (out, _) = session(&[
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/semanticTokens/full",
+               "params": {"textDocument": {"uri": URI}}}),
+    ]);
+    assert_eq!(out[1]["error"]["code"], -32600);
+    assert_eq!(
+        out[1]["error"]["message"],
+        json!(format!("{URI} is not open"))
+    );
+}
+
+#[test]
 fn multi_line_tokens_are_split_per_line() {
     struct Block;
     struct BlockA(usize);

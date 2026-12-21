@@ -3,6 +3,9 @@
 
 //! The expected type picks what `as_ref` gives, even where the library has a usual choice.
 
+// Linux only: it expects `/` as the path separator (`PathBuf::set_file_name` gives `winds/cover.svg`).
+#![targets("x86_64-linux")]
+
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};

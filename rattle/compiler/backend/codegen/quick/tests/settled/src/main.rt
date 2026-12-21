@@ -144,7 +144,7 @@ fn number(ty: Ty, bits: u64) -> i128 {
 /// `None` if a side is a NaN.
 fn order(from: Ty, ty: Ty, sides: Sides, x: u64, y: u64) -> Option<Ordering> {
     let (left, right) = match sides {
-        Sides::Cast(constant) => (number(from, x) as u64, constant),
+        Sides::Cast(constant) => ((number(from, x) & 0xFFFF_FFFF_FFFF_FFFF) as u64, constant),
         Sides::Distance(end, start, constant) => (end.wrapping_sub(start), constant),
         Sides::Apart(constant) => (x.wrapping_sub(y).wrapping_add(LENGTH), constant),
         Sides::Same | Sides::Stored if ty == DOUBLE && x == u64::MAX => return None,

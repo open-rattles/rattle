@@ -93,7 +93,7 @@ Compression and pre-compressed files, `Cache-Control` for an ordinary folder (se
 
 | Claim | Test |
 |---|---|
-| Nothing outside the folder | `dot_dot_in_any_spelling_never_leaves_the_folder`, `absolute_paths_nul_controls_and_backslashes_are_refused`, `windows_names_are_refused_on_every_system`, `a_link_that_leads_out_of_the_folder_is_not_followed_and_one_that_stays_in_is` |
+| Nothing outside the folder | `dot_dot_in_any_spelling_never_leaves_the_folder`, `absolute_paths_nul_controls_and_backslashes_are_refused`, `windows_names_are_refused_on_every_system`, `a_link_that_leads_out_of_the_folder_is_not_followed_and_one_that_stays_in_is`, on Windows also `a_junction_that_leads_out_of_the_folder_is_not_followed_and_one_that_stays_in_is` |
 | Dotfiles | `names_that_start_with_a_dot_are_hidden_except_well_known_first`, `a_link_inside_the_folder_cannot_reach_a_hidden_file` |
 | Methods | `only_get_and_head_are_served_everything_else_is_405_with_allow` |
 | Conditions and dates | `preconditions_are_evaluated_in_the_order_of_13_2_2`, `etags_compare_strongly_for_if_match_and_if_range_and_weakly_for_if_none_match`, `if_range_with_a_date_needs_an_exact_match_while_the_file_is_strong`, `http_dates_are_read_in_all_three_formats_and_written_in_one` |

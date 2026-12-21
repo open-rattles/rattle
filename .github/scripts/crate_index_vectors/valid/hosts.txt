@@ -1,0 +1,2 @@
+github.com
+release-assets.githubusercontent.com

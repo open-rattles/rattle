@@ -17,7 +17,7 @@ const SETS = {
 };
 const CONTENTS = ["binary", "genomics", "json", "misc", "png", "text", "web"];
 // Files that come from one download.
-const SIBLINGS = [/altai|canopee/, /foundation|source-map/, /handlebars/, /nanopore|reads.sam/, /pages|urls/];
+const SIBLINGS = [/altai|canopee/, /foundation|source-map/, /handlebars/, /nanopore|reads.sam/, /pages|urls/, /canterbury/];
 const processor = fs.readFileSync("results/machine.txt", "utf8").match(/Model name: *(.*)/)[1];
 
 const sum = list => list.reduce((a, b) => a + b, 0);

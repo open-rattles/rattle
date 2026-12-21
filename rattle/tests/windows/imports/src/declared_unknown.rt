@@ -1,0 +1,12 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// A function that is not in the list, declared and never called. It is not imported, so the link goes through: the
+// list is of what a program uses.
+unsafe extern "win64" {
+    fn NotInTheList(value: u32) -> u32;
+}
+
+fn main() -> u8 {
+    0
+}

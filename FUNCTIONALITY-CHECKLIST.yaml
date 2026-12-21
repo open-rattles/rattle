@@ -51,8 +51,8 @@ meta:
   checker: python3 -B .github/scripts/functionality_checklist.py --check
   row_count: 346
   openrattle_state_counts:
-    "Yes": 235
-    "No": 105
+    "Yes": 236
+    "No": 104
     "Owner don't need it": 4
     "Owner added function": 1
     "Owner override": 0
@@ -251,8 +251,14 @@ rows:
     area: compiler
     feature: "Panic messages that say what went wrong (index and length)"
     rust: "index out of bounds: the len is 3 but the index is 5"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 125
+    origin: fork
+    evidence: [rattle/library/core/src/slice.rt, rattle/library/third_party/rust/core/src/panicking.rt, rattle/library/third_party/rust/alloc/src/vec/editing.rt]
+    test_file: rattle/tests/dialect/messages/messages.txt
+    test_name: "index out of bounds: the len is 2 but the index is 2"
+    reason: "Indexing a slice or Vec out of bounds, and Vec insert, remove, swap_remove and split_off past the end, panic with Rust's words and both numbers. A slice range out of bounds still prints the shorter message shared with str."
+    achieved_at: 2026-12-21
   - id: compiler-stack-overflow-message
     area: compiler
     feature: "A stack overflow prints a message instead of a bare trap"
@@ -665,7 +671,7 @@ rows:
     rust: "Rust UI libraries: server functions"
     openrattle: "Yes"
     origin: fork
-    evidence: [stack/rpc/src/lib.rs, stack/json/src/wire.rs, stack/rpc/src/transport.rs, stack/rpc/examples/shop.rs]
+    evidence: [stack/rpc/src/lib.rs, stack/json/src/wire.rs, stack/rpc/src/transport.rs, stack/rpc/src/tests/shop.rs]
     test_file: stack/rpc/src/tests.rs
     test_name: a_client_build_holds_no_server_body
     issue: 258
@@ -941,7 +947,7 @@ rows:
     rust: "Rust UI libraries: compile-time asset pipelines"
     openrattle: "No"
     issue: 323
-    reason: "stack/assets names files by their content hash at build time, rewrites style sheet references to match and gives an import map for modules (stack/assets/test.py loads a built site in Chrome); the compile-time check waits for build scripts (#232), and minifying and images are not built yet."
+    reason: "stack/assets names files by their content hash at build time, rewrites style sheet references to match, minifies style sheets and gives an import map for modules (stack/assets/test.py loads a built site in Chrome and checks minified sheets read the same); the compile-time check waits for build scripts (#232), and minifying JavaScript and images are not built yet."
   - id: ui-css-modules
     area: frontend
     feature: "Scoped CSS modules with typed class names"

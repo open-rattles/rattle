@@ -24,6 +24,7 @@ cd "$(dirname "$0")"
 
 # folder:crate_name:dependencies (comma separated crate names), in build order
 CRATES=(
+  "foreign:foreign:"
   "ui:ui:"
   "ui-state:ui_state:ui"
   "ui-primitives:ui_primitives:ui"
@@ -32,7 +33,7 @@ CRATES=(
   "ws:ws:http"
   "json:json:"
   "ui-web:ui_web:ui,ui_state,json"
-  "crypto:crypto:"
+  "crypto:crypto:foreign"
   "tls:tls:crypto"
   "ui-pwa:ui_pwa:json,crypto"
   "assets:assets:json,crypto"
@@ -40,7 +41,7 @@ CRATES=(
   "datetime:datetime:"
   "jobs:jobs:datetime"
   "runtime:runtime:"
-  "server:server:http"
+  "server:server:http,http2"
   "metrics:metrics:http,server"
   "client:client:http,ws,server"
   "middleware:middleware:http,server,compress"

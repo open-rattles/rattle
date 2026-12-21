@@ -21,7 +21,7 @@ Big changes start as an RFC (request for comments): a short design document that
 4. A maintainer decides: **accepted** (the PR merges, and the file is renamed to the PR number, e.g. `0031-ptx-backend.md`), **postponed**, or **declined** (closed, with the reasons). Accepted means "we want this, roughly this way", not "it must be done exactly so".
 5. Implementation then lands as ordinary PRs that link the RFC. If the work shows the RFC was wrong, amend it with a follow-up PR.
 
-An RFC may be written by a person, an agent, or both. The rules in [CONTRIBUTING.md](../CONTRIBUTING.md) on disclosure and licensing apply as to any PR.
+An RFC may be written by a person, an agent, or both. The rules in [CONTRIBUTING.yaml](../CONTRIBUTING.yaml) on disclosure and licensing apply as to any PR.
 
 ## Index
 

@@ -138,6 +138,12 @@ impl CrateSettings {
     }
 
     pub(crate) fn of(&self, names: &Names, module: ItemId) -> Settings {
+        let mut settings = self.picked(names, module);
+        settings.lossy_casts |= self.configuration.has_lossy_casts;
+        settings
+    }
+
+    fn picked(&self, names: &Names, module: ItemId) -> Settings {
         let mut next = Some(module);
         while !self.by_module.is_empty()
             && let Some(current) = next
@@ -159,7 +165,9 @@ impl CrateSettings {
     }
 
     pub(crate) fn is_same(&self, other: &CrateSettings) -> bool {
-        self.edition.settings() == other.edition.settings() && self.by_module == other.by_module
+        self.edition.settings() == other.edition.settings()
+            && self.by_module == other.by_module
+            && self.configuration.has_lossy_casts == other.configuration.has_lossy_casts
     }
 }
 

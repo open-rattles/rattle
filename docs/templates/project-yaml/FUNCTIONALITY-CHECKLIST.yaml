@@ -6,9 +6,12 @@
 # a test proves it; partial work stays No with a reason. The owner states need
 # the owner's own words in owner_decision. Keep row_count and the counts equal
 # to the rows; see .github/scripts/functionality_checklist.py in the Open
-# Rattles repository for a checker you can copy.
+# Rattle repository for a checker you can copy.
 schema: functionality-checklist-v1
 document: FUNCTIONALITY-CHECKLIST
+enforced_by: "a functionality_checklist.py --check in CI keeps the counts and states honest"
+row_shapes:
+  rows: [id, area, feature, rust, openrattle]
 meta:
   implementation_column: openrattle
   reference_column: rust

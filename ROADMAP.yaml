@@ -1,0 +1,125 @@
+schema: roadmap-v1
+document: ROADMAP
+title: Roadmap
+body:
+  intro:
+  - 'Open Rattle wants proved code to run on every current platform. Two things make that hard, and this page is honest about
+    both:'
+  - list:
+    - '**Logic-level proofs carry to new targets; machine-level proofs don''t.** A proof about a Rattle function holds on
+      any target its crate allows. A proof that the machine code does what the function says is written against one processor
+      and one operating system model, and each new target needs its own.'
+    - '**The work is large.** The ARM64 Linux plan alone ([#1](https://github.com/openrattleorg/rattle/issues/1)) is 77–147
+      person-weeks for stages S0–S7. Those numbers are estimates; S0 will give the first measured one.'
+  - 'Every row links to a tracking issue. Pick one, comment there, and read [CONTRIBUTING.yaml](CONTRIBUTING.yaml). Current platforms
+    only: Intel Macs, 32-bit x86 and 32-bit ARM are out of scope.'
+  assurance-levels:
+  - Each target row says how far its proofs reach.
+  - table:
+    - level: '**A3**'
+      what-is-proved: The output bytes, against a processor model and a kernel model
+      reachable-for: Linux x86-64 today; Linux ARM64 and RISC-V in principle
+    - level: '**A2**'
+      what-is-proved: The output bytes, against a processor or VM model; calls into the OS are stated assumptions
+      reachable-for: WebAssembly + WASI, macOS, Windows, Android
+    - level: '**A1**'
+      what-is-proved: The program, down to its MIR; the backend or host runtime is trusted
+      reachable-for: iOS libraries, Python wheels, PTX, SPIR-V, StableHLO
+    - level: '**A0**'
+      what-is-proved: Nothing about output for it; the toolchain (`antt`, `rattle`) runs there
+      reachable-for: Any host AnTT builds on
+  - The step from source to MIR is trusted at every level (see [THREAT_MODEL.md](rattle/docs/THREAT_MODEL.md)).
+  tiers:
+  - 'Borrowed from Rust''s target tiers: a tier is a promise about what CI checks.'
+  - table:
+    - tier: '1'
+      promise: Every PR runs the full gate on it; a red result blocks the merge
+      today: None yet. Linux x86-64 becomes Tier 1 when its gate is green three runs in a row ([#5](https://github.com/openrattleorg/rattle/issues/5))
+    - tier: '2'
+      promise: Every PR builds it; tests may lag
+      today: macOS arm64 (AnTT release build), Linux ARM64 (AnTT build)
+    - tier: '3'
+      promise: Someone is working on it; CI may not build it
+      today: Everything else below
+  now-next-8-weeks:
+  - In this order. Each step is what the next one stands on.
+  - table:
+    - step: S0
+      goal: Reproduce the x86-64 bootstrap once in this fork and record its hashes. Until then, Linux x86-64 is inherited
+        from upstream, not reproduced here
+      tracking: '[#10](https://github.com/openrattleorg/rattle/issues/10), [#1](https://github.com/openrattleorg/rattle/issues/1)'
+    - step: Gate
+      goal: Make the Linux landing gate green on a free runner, then required
+      tracking: '[#5](https://github.com/openrattleorg/rattle/issues/5)'
+    - step: Windows host
+      goal: AnTT builds and checks its library on Windows x86-64 and ARM64 (A0)
+      tracking: '[#16](https://github.com/openrattleorg/rattle/issues/16), [#33](https://github.com/openrattleorg/rattle/issues/33)'
+    - step: Try it
+      goal: Prebuilt `antt` binaries, so trying a proof takes minutes, not a build
+      tracking: '[#10](https://github.com/openrattleorg/rattle/issues/10)'
+  next-2027:
+  - table:
+    - target: Name the target end to end (#1 stage S1)
+      aim: x86 output byte-identical; old theorem equals new
+      tracking: '[#1](https://github.com/openrattleorg/rattle/issues/1)'
+    - target: A64 processor model (S2)
+      aim: Lean model with an AnTT twin, co-simulated on free `ubuntu-24.04-arm` runners
+      tracking: '[#7](https://github.com/openrattleorg/rattle/issues/7)'
+    - target: WebAssembly + WASI
+      aim: A2. Formal spec, no weak memory single-threaded, testable on free runners
+      tracking: '[#20](https://github.com/openrattleorg/rattle/issues/20)'
+    - target: Linux ARM64
+      aim: A3, through stages S3–S7
+      tracking: '[#1](https://github.com/openrattleorg/rattle/issues/1), [#21](https://github.com/openrattleorg/rattle/issues/21)'
+  - Which second target comes first, wasm32 or A64, is open for an RFC.
+  later:
+  - table:
+    - target: Linux RISC-V (RV64GC)
+      aim: A3
+      tracking: '[#14](https://github.com/openrattleorg/rattle/issues/14)'
+    - target: macOS (Apple silicon); iOS and iPadOS libraries
+      aim: A2 on macOS; A1 for iOS libraries
+      tracking: '[#15](https://github.com/openrattleorg/rattle/issues/15)'
+    - target: Windows x86-64 and ARM64 as targets
+      aim: A2
+      tracking: '[#16](https://github.com/openrattleorg/rattle/issues/16)'
+    - target: Android (`.so` with JNI)
+      aim: A2
+      tracking: '[#19](https://github.com/openrattleorg/rattle/issues/19)'
+    - target: 'Python and PyTorch: call proved Rattle code from wheels and custom operators'
+      aim: A1
+      tracking: '[#26](https://github.com/openrattleorg/rattle/issues/26)'
+    - target: 'Front end and UI: browser wasm, JS and DOM calls, a UI library'
+      aim: 'A1: browser and OS calls are trusted'
+      tracking: '[#56](https://github.com/openrattleorg/rattle/issues/56)'
+  - macOS, Windows, iOS and Android have no stable system-call ABI, so their models describe library calls (`libSystem`, `ntdll`/`kernel32`).
+    That is why they stop at A2.
+  research:
+  - No free runner has a GPU, so none of this can be tested in CI yet beyond CPU Vulkan (lavapipe) and the StableHLO reference
+    interpreter.
+  - table:
+    - output: PTX
+      reaches: NVIDIA GPUs through NVIDIA's driver. CUDA-compatible, not a CUDA clone
+      tracking: '[#22](https://github.com/openrattleorg/rattle/issues/22)'
+    - output: SPIR-V
+      reaches: 'Vulkan and OpenCL drivers: AMD, Intel, Arm, mobile. Apple Metal only through a translation layer'
+      tracking: '[#22](https://github.com/openrattleorg/rattle/issues/22)'
+    - output: AMD HIP / ROCm
+      reaches: AMD GPUs
+      tracking: '[#22](https://github.com/openrattleorg/rattle/issues/22)'
+    - output: StableHLO
+      reaches: Google TPU and AWS Trainium and Inferentia, through their compilers. The chips' own instruction sets are not
+        public
+      tracking: '[#24](https://github.com/openrattleorg/rattle/issues/24)'
+  - 'All of these are A1 at best: the GPU or accelerator compiler is trusted.'
+  - The [open questions in the README](README.md#open-questions) (effects, legible contracts, stack bounds, liveness and constant
+    time, FFI, kernels, scaling, incremental adoption, packages) are research too. Open an issue to start one.
+  how-the-platform-work-fits-together:
+    list:
+    - '**S0 first.** Nothing below is measured until the base is reproduced.'
+    - '**Processor models** (A64 [#7](https://github.com/openrattleorg/rattle/issues/7), RV64 [#14](https://github.com/openrattleorg/rattle/issues/14),
+      wasm [#20](https://github.com/openrattleorg/rattle/issues/20)) live in their own folders and can start now, in parallel
+      with S1. Windows host work ([#16](https://github.com/openrattleorg/rattle/issues/16)) and wasm don''t wait on S1 either.'
+    - '**OS models**: split Linux into a neutral core plus arch layers (#1 stage S3), then Darwin and Windows.'
+    - '**Relaxed memory**: ARM, RISC-V and GPUs are weaker than x86. Threads stay off on those targets until #1 stage S6 lands.'
+    - '**Packaging**: Mach-O, PE/COFF, Android `.so` with JNI, iOS static libraries, wasm modules.'

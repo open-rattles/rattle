@@ -3,6 +3,9 @@
 
 //! A program's own type can be passed as a path.
 
+// Linux only: it uses Unix paths such as `/b`, `/` and `/no/such/file`, with `/` as the separator.
+#![targets("x86_64-linux")]
+
 use std::path::{Path, PathBuf};
 
 struct Place(&'static str);

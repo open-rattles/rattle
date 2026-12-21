@@ -3,6 +3,8 @@
 
 //! Works on files in the directory that its argument names. Don't regenerate `output` with this library.
 
+// Linux only: it expects the Linux file mode bits (`100700`) that `mode(0o700)` gives.
+#![targets("x86_64-linux")]
 #![dialect(Rust)]
 
 use std::fmt::Debug;

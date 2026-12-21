@@ -33,10 +33,10 @@ pub fn handle_of(descriptor: u32) -> Handle {
     }
 }
 
-/// The descriptor for a handle that Windows gave. The caller has already tested it against 0 and
-/// `INVALID_HANDLE_VALUE`.
+/// The descriptor for a handle that Windows gave: its low 32 bits, the only ones that count. The caller has already
+/// tested it against 0 and `INVALID_HANDLE_VALUE`.
 pub fn descriptor_of(handle: Handle) -> u32 {
-    handle as u32
+    (handle & 0xFFFF_FFFF) as u32
 }
 
 /// Whether a handle answer of `CreateFileW` and its kind says the call failed.

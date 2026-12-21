@@ -70,6 +70,36 @@ pub struct Parser<'s> {
 
 type PResult<T> = Result<T, FrontError>;
 
+/// Clamp a byte offset to `src` and move it back to a UTF-8 character boundary.
+///
+/// This is total for every `usize`, including an offset past the end of the text.
+pub(crate) fn normalize_offset(src: &str, off: usize) -> usize {
+    let mut off = off.min(src.len());
+    while off > 0 && !src.is_char_boundary(off) {
+        off -= 1;
+    }
+    off
+}
+
+/// The half-open span for an error at `off`, bounded by the logical `end` of the text segment.
+///
+/// Both offsets are clamped to `src` and moved back to UTF-8 boundaries. If `off` reaches
+/// `end`, the span is empty at `end`; otherwise it covers at most the character at the
+/// normalized start without crossing `end`. At EOF there is no character to cover, so the
+/// span is empty; the IDE's visible-span conversion handles that diagnostic when displaying it.
+pub(crate) fn error_span(src: &str, end: usize, off: usize) -> (usize, usize) {
+    let logical_end = normalize_offset(src, end);
+    if off >= logical_end {
+        return (logical_end, logical_end);
+    }
+    let start = normalize_offset(src, off);
+    let end = match src[start..logical_end].chars().next() {
+        Some(c) => (start + c.len_utf8()).min(logical_end),
+        None => start,
+    };
+    (start, end)
+}
+
 /// `f x`, where `f` begins at `start`.
 #[inline(never)]
 fn applied(f: PResult<Raw>, x: PResult<Raw>, start: usize) -> PResult<Raw> {
@@ -110,6 +140,7 @@ impl<'s> Parser<'s> {
     }
 
     fn error_at(&self, off: usize, mut message: String) -> FrontError {
+        let (off, end) = error_span(self.src, self.end, off);
         // a marked name at the fault or beside it is likely what went wrong: say what it is
         let at = self.toks.iter().position(|(_, s)| s.start == off);
         let tok = |k: Option<usize>| Some(&self.toks.get(k?)?.0);
@@ -142,7 +173,7 @@ impl<'s> Parser<'s> {
             kind: FrontErrorKind::Parse,
             message,
             pos: Some(self.lines.line_col(off)),
-            span: Some((off, off + 1)),
+            span: Some((off, end)),
             definition: None,
             limit: None,
         }
@@ -153,6 +184,7 @@ impl<'s> Parser<'s> {
     #[cold]
     #[inline(never)]
     fn too_deep(&self, off: usize) -> FrontError {
+        let (off, end) = error_span(self.src, self.end, off);
         FrontError {
             kind: FrontErrorKind::ResourceLimit,
             limit: Some(antt_terms::store::Resource::Stack),
@@ -164,7 +196,7 @@ impl<'s> Parser<'s> {
                 self.stack.bytes() >> 20
             ),
             pos: Some(self.lines.line_col(off)),
-            span: Some((off, off + 1)),
+            span: Some((off, end)),
             definition: None,
         }
     }

@@ -2,7 +2,6 @@ use crate::router::{BadLink, History, Location, ParamError, Params, Route, Scrol
 use std::num::NonZeroU32;
 use ui::element::Element;
 
-#[path = "../../browser/pages.rs"]
 mod pages;
 use pages::Page;
 

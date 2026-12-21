@@ -20,4 +20,4 @@ specifications:
   stack/rpc: [RFC 7578, RFC 8949]
   stack/ui, stack/ui-state, stack/ui-web: [rfcs/0058]
 language:
-  reference: Rust, for names, tiers and behaviour (NAMING.md, ROADMAP.md, FUNCTIONALITY-CHECKLIST.yaml).
+  reference: Rust, for names, tiers and behaviour (NAMING.yaml, ROADMAP.yaml, FUNCTIONALITY-CHECKLIST.yaml).

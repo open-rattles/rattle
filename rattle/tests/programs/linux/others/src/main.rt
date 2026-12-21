@@ -1,5 +1,7 @@
 //! Makes the raw calls whose parameters are unusual. A sandbox or an older kernel may refuse some.
 
+// Linux only: it makes raw Linux system calls (`pipe`, `tee`, `splice`, `select`, `renameat2`, `fstat`).
+#![targets("x86_64-linux")]
 #![never_panics]
 
 use std::os::linux;

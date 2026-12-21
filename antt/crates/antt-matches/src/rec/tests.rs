@@ -3392,6 +3392,38 @@ mod block {
     }
 
     #[test]
+    fn remap_members_remaps_barred_by() {
+        let call = |of| crate::why::CallAt::<M> {
+            id: CallId(0),
+            at: Span(0),
+            of: FunctionId(of),
+        };
+        let why = Why::NotStructural {
+            call: call(0),
+            columns: vec![crate::why::Column {
+                place: PatPlace::column(0),
+                does: Descent::Descends,
+                barred_by: Some(call(1)),
+            }],
+            passed: Vec::new(),
+            bound_by_a_local_elim: false,
+        };
+        let failed =
+            crate::why::Failed::new(why, crate::state::Label::empty(Form::Clauses), Span(0), ());
+        let (why, ..) = failed
+            .remap_members(&[FunctionId(2), FunctionId(3)])
+            .into_parts();
+        let Why::NotStructural { call, columns, .. } = why else {
+            panic!("another refusal")
+        };
+        assert_eq!(call.of, FunctionId(2));
+        assert_eq!(
+            columns[0].barred_by.as_ref().map(|call| call.of),
+            Some(FunctionId(3))
+        );
+    }
+
+    #[test]
     fn a_siblings_call_that_descends_nowhere_refuses_the_block() {
         // even (suc n) = odd (suc n)
         let mut p = Prelude::new();

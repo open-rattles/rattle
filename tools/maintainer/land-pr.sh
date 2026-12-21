@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Land a pull request the way CLAUDE.md says, keeping the author's credit:
 #   1. bring main into the PR branch with a merge (never a rebase), and keep
-#      both sides of any FORK-CHANGES.md table conflict;
+#      both sides of any FORK-CHANGES.yaml list conflict;
 #   2. refuse unless the PR head is the commit the maintainer reviewed
 #      (--reviewed SHA), so nothing pushed after the review can land and no
 #      unread script of the PR runs in the steps below;
@@ -60,12 +60,12 @@ esac
 
 if ! git merge -q --no-edit origin/main; then
   conflicted=$(git diff --name-only --diff-filter=U)
-  if [ "$conflicted" != FORK-CHANGES.md ]; then
+  if [ "$conflicted" != FORK-CHANGES.yaml ]; then
     echo "land-pr: resolve these by hand, then commit and rerun:" >&2; echo "$conflicted" >&2; exit 1
   fi
   python3 -B - <<'PY'
 import re
-p = "FORK-CHANGES.md"
+p = "FORK-CHANGES.yaml"
 s = open(p, encoding="utf-8").read()
 def keep_both(m):
     ours = m.group(1)
@@ -73,7 +73,7 @@ def keep_both(m):
 s = re.sub(r"<<<<<<< [^\n]*\n(.*?)=======\n(.*?)>>>>>>> [^\n]*\n", keep_both, s, flags=re.S)
 open(p, "w", encoding="utf-8").write(s)
 PY
-  git add FORK-CHANGES.md && git commit -q --no-edit
+  git add FORK-CHANGES.yaml && git commit -q --no-edit
 fi
 
 python3 -B .github/scripts/redtest_checklist.py >/dev/null

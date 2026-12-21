@@ -7,7 +7,7 @@ use crate::arguments::{Arguments, has_name};
 use crate::disk::Summed;
 use crate::header::Kind;
 use crate::stored::{self, Input};
-use crate::{disk, messages, render};
+use crate::{disk, messages, render, windows_link};
 use base::{ItemId, Name};
 use codegen::{BuildError, Unit};
 use driver::{Diagnostic, Loaded, Session, Tests};
@@ -208,9 +208,7 @@ pub fn link_inputs(
     pool: &Pool,
 ) -> Result<(), String> {
     if arguments.is_windows {
-        return Err(String::from(
-            "error: `link --target x86_64-windows` is done by the program `link_windows` (compiler/cli/link_windows), not by this one",
-        ));
+        return windows_link::link(arguments, inputs, pool);
     }
     if let Some(path) = arguments.image {
         return link_hosted(arguments, path, stored::load_whole(inputs, pool)?, pool);
@@ -354,6 +352,9 @@ pub fn open_objects(
 pub fn link_error(arguments: &Arguments<'_>, error: &BuildError) -> String {
     let main = format!("{}::main", arguments.crate_name);
     match error {
+        BuildError::Link(error) if arguments.is_windows => {
+            format!("error: {}", messages::windows_link_error(error, &main))
+        }
         BuildError::Link(error) => format!("error: {}", messages::link_error(error, &main)),
         _ => format!("error: {}", messages::build_error(error, &main)),
     }
@@ -447,6 +448,7 @@ fn load(
     session.find_tests_below();
     session.set_features(arguments.features_of(arguments.crate_name));
     session.set_debug_assertions(arguments.has_debug_assertions(arguments.crate_name));
+    session.set_lossy_casts(arguments.has_lossy_casts(arguments.crate_name));
     session.set_edition(arguments.edition_of(arguments.crate_name));
     session.set_variables(arguments.variables_of(arguments.crate_name));
     session.set_windows(arguments.is_windows);

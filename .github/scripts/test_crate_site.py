@@ -465,7 +465,7 @@ def tree_bytes(out):
 
 def index_files(spec):
     """An index (as {path: bytes}) from {name: [records]}. Every record is built the way the validator wants it."""
-    files = {"config.json": VALID["config.json"], "reserved.txt": VALID["reserved.txt"]}
+    files = {"config.json": VALID["config.json"], "reserved.txt": VALID["reserved.txt"], "hosts.txt": VALID["hosts.txt"]}
     for name, records in spec.items():
         files["packages/%s/%s.json" % (name[:2], name)] = b"".join(B.line_bytes(r) for r in records)
     return files
@@ -820,10 +820,13 @@ def scenario_files(S):
         out = Path(out)
         for path, data in files.items():
             copy = out / "index" / path
-            if not copy.is_file() or copy.read_bytes() != data:
+            if path == "hosts.txt":  # which hosts a download may ask is for the validator, not for a reader of the site
+                if copy.exists():
+                    problems.append("index/hosts.txt is published, and the site copies only config.json, reserved.txt and the packages")
+            elif not copy.is_file() or copy.read_bytes() != data:
                 problems.append("index/%s is not the index file, byte for byte" % path)
         extra = sorted(set(tree_bytes(out)) - {"index/" + p for p in files})
-        expect = {"index.html", "404.html", "p/http/index.html", "search.json", "search.js", "style.css", "logo.svg", ".nojekyll", "_headers"}
+        expect = {"index.html", "404.html", "p/ascii/index.html", "p/http/index.html", "search.json", "search.js", "style.css", "logo.svg", ".nojekyll", "_headers"}
         if set(extra) != expect:
             problems.append("the files of the site are %r" % extra)
         if counts["files"] != 10 + 2 * counts["packages"] or counts["files"] != len(tree_bytes(out)):
@@ -839,7 +842,8 @@ def scenario_files(S):
         if re.search(r"[<>&]", search):
             problems.append("search.json has < > or & in it")
         entries = json.loads(search)
-        if entries != [{"name": "http", "description": "An HTTP/1.1 parser", "version": "0.1.1", "yanked": False}]:
+        if entries != [{"name": "ascii", "description": "ASCII text helpers", "version": "0.2.0", "yanked": False},
+                       {"name": "http", "description": "An HTTP/1.1 parser", "version": "0.1.1", "yanked": False}]:
             problems.append("search.json is %r" % entries)
         # The policy is in every page, in a meta element: GitHub Pages sends no header of its own.
         directives = policy_of(scan(out / "index.html"))
@@ -1289,6 +1293,8 @@ def scenario_collisions(S):
                 if any(part[0] in "_.#" for part in parts) and path not in (".nojekyll", "_headers"):
                     problems.append("a path that Jekyll would skip: %s" % path)
             for path, data in special_spec().items():
+                if path == "hosts.txt":  # for the validator, not published
+                    continue
                 if (Path(out) / (top + path)).read_bytes() != data:
                     problems.append("%s is not the index file, byte for byte" % path)
     for name in ("p", "404", "ab", "p0", "0pp", "index.html"):
@@ -1370,22 +1376,33 @@ def scenario_command(S):
     # an address with characters that a shell reads is never put in a command
     # the validator refuses `%USERNAME%` itself (a broken escape), but `%41%42` has the shape of a variable name too, and the pattern must
     # not depend on that: it is tested on its own
-    for bad in ("https://example.org/%USERNAME%/x.zip", "https://example.org/%PATH%", "https://example.org/a,b", "https://example.org/%2B", "https://example.org/a=b",
-                "https://example.org/a|b", "https://example.org/a b", "https://example.org/a^b"):
-        if S._SHELL_SAFE.fullmatch(bad):
-            problems.append("the shell-safe pattern accepts %r" % bad)
-    for hostile in ("https://example.org/a;touch$IFS/tmp/x.zip", "https://example.org/a&b.zip", "https://example.org/a'b.zip",
+    hostile_urls = ("https://example.org/a;touch$IFS/tmp/x.zip", "https://example.org/a&b.zip", "https://example.org/a'b.zip",
                     "https://example.org/a?x=(1).zip", "https://example.org/a*.zip", "https://example.org/a!b.zip",
                     "https://example.org/%41%42.zip", "https://example.org/a%2Bb.zip", "https://example.org/a,b.zip",
-                    "https://example.org/a=b.zip"):
+                    "https://example.org/a=b.zip")
+    for bad in ("https://example.org/%USERNAME%/x.zip", "https://example.org/%PATH%", "https://example.org/a,b", "https://example.org/%2B", "https://example.org/a=b",
+                "https://example.org/a|b", "https://example.org/a b", "https://example.org/a^b") + hostile_urls:
+        if S._SHELL_SAFE.fullmatch(bad):
+            problems.append("the shell-safe pattern accepts %r" % bad)
+    built = 0
+    for hostile in hostile_urls:
         files = index_files({"hostile": [owners(), version("hostile", "0.1.0", url=hostile)]})
-        folder, out, _, _ = build_tree(S, files)
+        try:
+            folder, out, _, _ = build_tree(S, files)
+        except B.Stop as stop:
+            # the validator refuses most of these addresses itself (V1), so no page is built for them
+            if stop.code != "url-form":
+                problems.append("the address %r was refused for %s, and not for its form" % (hostile, stop.code))
+            continue
+        built += 1
         with folder:
             page = (Path(out) / "p" / "hostile" / "index.html").read_text(encoding="utf-8")
             if "cargo rattle add" in html_lib.unescape(re.sub(r"<[^>]+>", "", page)) or 'class="cmd"' in page:
                 problems.append("a command was made for the address %r" % hostile)
             if "has characters that a shell reads" not in page:
                 problems.append("the page does not say why it offers no command for %r" % hostile)
+    if built < 1:
+        problems.append("no address that the validator takes and a shell reads was tried (a%2Bb)")
     return problems
 
 
@@ -1683,13 +1700,13 @@ class TestSite(unittest.TestCase):
         folder, out, counts, log = build_tree(SITE, dict(VALID))
         with folder:
             out = Path(out)
-            self.assertEqual((counts["packages"], counts["versions"], counts["files"]), (1, 2, 12))
+            self.assertEqual((counts["packages"], counts["versions"], counts["files"]), (2, 3, 14))
             page = (out / "p" / "http" / "index.html").read_text(encoding="utf-8")
             text = html_lib.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page)))
             for expected in ["cargo rattle add https://github.com/someone/http/releases/download/v0.1.1/http-0.1.1.zip",
                              "unsound contract of Request::parse, fixed in 0.1.1", "someone", "Apache-2.0", "An HTTP/1.1 parser",
                              "b2bc88467c1dc2631530efd32d636ecca9c60eb32e458be6627638e58e6e7d86", "48.4 kB",
-                             "ascii (not in this index) 0.2.0+", "This site has not read the archive."]:
+                             "ascii 0.2.0+", "This site has not read the archive."]:
                 self.assertIn(expected, text)
             self.assertNotIn("Every version", text)
             self.assertIn('"version": "0.1.1"', page.replace("&quot;", '"'))
@@ -1834,7 +1851,7 @@ class TestSite(unittest.TestCase):
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout):
                 self.assertEqual(SITE.main([str(index), str(out2)]), 0)
-            self.assertEqual(stdout.getvalue(), "built 1 packages, 2 versions, 12 files\n")
+            self.assertEqual(stdout.getvalue(), "built 2 packages, 3 versions, 14 files\n")
 
     def test_the_style_sheet_and_the_script_match_the_pages(self):
         folder, out, _, _ = build_tree(SITE, dict(VALID))

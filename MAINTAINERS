@@ -17,7 +17,7 @@ Fields:
        Maintained   Someone looks after it.
        Odd fixes    Someone will merge fixes, but nobody is working on it.
        Orphan       No maintainer. Volunteers welcome.
-       Planned      Doesn't exist yet: see ROADMAP.md and the issue.
+       Planned      Doesn't exist yet: see ROADMAP.yaml and the issue.
   L: Where to discuss (issue label or tracking issue).
   F: Files and folders (a trailing / means everything below). A leading /
      or **/ marks an exact owned CODEOWNERS rule for the drift check. Plain
@@ -29,7 +29,7 @@ once CI is green and the static gate finds nothing. For example, stack/ is
 maintained by @noler-projects but stays open except for its explicit owned subpaths.
 
 Which paths are trusted base is in .github/CODEOWNERS alone, not here:
-the trusted-base check reads that list (CONTRIBUTING.md, "The trusted base").
+the trusted-base check reads that list (CONTRIBUTING.yaml, "The trusted base").
 The drift check reads its ownerless exceptions and existing rule order as-is;
 rooted F: entries mirror the owned selectors so missing rules are detectable.
 
@@ -52,9 +52,9 @@ M:	@noler-projects
 S:	Maintained
 L:	A-docs
 F:	README.md
-F:	CONTRIBUTING.md
-F:	ROADMAP.md
-F:	SECURITY.md
+F:	CONTRIBUTING.yaml
+F:	ROADMAP.yaml
+F:	SECURITY.yaml
 F:	MAINTAINERS
 F:	rfcs/
 F:	site/

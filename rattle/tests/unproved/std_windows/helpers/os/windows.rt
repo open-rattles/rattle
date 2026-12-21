@@ -1,9 +1,9 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! The modules of `std::os::windows` that the program runs (`consts`, `error`, `files/pure`, `net/descriptor`,
-//! `net/names`, `net/pure`, `types`, `paths/pure` and `wide`, copied here by the test), and a `kernel32` of its own,
-//! since the real one imports from Windows.
+//! The modules of `std::os::windows` that the program runs (`consts`, `error`, `files/pure`, `handle`,
+//! `net/descriptor`, `net/names`, `net/pure`, `types`, `paths/pure` and `wide`, copied here by the test), and a
+//! `kernel32` of its own, since the real one imports from Windows.
 
 pub mod consts;
 pub mod error;
@@ -13,6 +13,7 @@ pub mod files {
     pub mod pure;
     pub mod status;
 }
+pub mod handle;
 /// Only the plain parts of `std::os::windows::net` (`net/descriptor.rt`, `net/names.rt` and `net/pure.rt`, copied here
 /// by the test).
 pub mod net {
@@ -33,6 +34,11 @@ pub mod wide;
 
 pub mod kernel32 {
     pub fn GetLastError() -> u32 {
+        0
+    }
+
+    /// `handle.rt` names it, and no check calls it.
+    pub fn GetStdHandle(_which: u32) -> crate::os::windows::types::Handle {
         0
     }
 }

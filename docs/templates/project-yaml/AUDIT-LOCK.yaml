@@ -2,6 +2,7 @@
 # the exact commit being released.
 schema: audit-lock
 document: AUDIT-LOCK
+enforced_by: "the release workflow refuses to publish unless status is ready for the tagged commit"
 release_readiness:
   status: not-ready
   reason: No release audit has run yet.

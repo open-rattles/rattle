@@ -1,8 +1,9 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
-//! `assets SOURCE OUTPUT`: copies every file under SOURCE into OUTPUT with
+//! `assets [--minify-css] SOURCE OUTPUT`: copies every file under SOURCE into OUTPUT with
 //! the hash of its content in its name, rewrites the references in its style
-//! sheets to match, and writes OUTPUT/assets.json, the map from each name to
+//! sheets to match (and with `--minify-css` takes out of them what a browser
+//! does not need), and writes OUTPUT/assets.json, the map from each name to
 //! its hashed one. Prints one line for each file: its name and its hashed
 //! name.
 //!
@@ -12,7 +13,7 @@
 
 use std::path::Path;
 
-use assets::Manifest;
+use assets::{Manifest, Options};
 
 fn fail(message: String) -> ! {
     eprintln!("assets: {message}");
@@ -27,17 +28,24 @@ fn main() {
             let map = manifest.import_map(prefix).unwrap_or_else(|| fail(format!("{prefix:?} is not \"\" or like /assets")));
             println!("{map}");
         }
-        [source, output] if !source.starts_with("--") => match assets::build(Path::new(source), Path::new(output)) {
-            Ok(manifest) => {
-                for (name, hashed) in manifest.iter() {
-                    println!("{name} {hashed}");
-                }
-            }
-            Err(e) => fail(format!("{e:?}")),
-        },
+        [flags @ .., source, output] if flags.len() <= 1 && flags.iter().all(|f| *f == "--minify-css") && !source.starts_with("--") => {
+            let options = Options { minify_css: !flags.is_empty() };
+            build(source, output, options)
+        }
         _ => {
-            eprintln!("usage: assets SOURCE OUTPUT\n       assets --import-map PREFIX MANIFEST");
+            eprintln!("usage: assets [--minify-css] SOURCE OUTPUT\n       assets --import-map PREFIX MANIFEST");
             std::process::exit(2);
         }
+    }
+}
+
+fn build(source: &str, output: &str, options: Options) {
+    match assets::build_with(Path::new(source), Path::new(output), options) {
+        Ok(manifest) => {
+            for (name, hashed) in manifest.iter() {
+                println!("{name} {hashed}");
+            }
+        }
+        Err(e) => fail(format!("{e:?}")),
     }
 }

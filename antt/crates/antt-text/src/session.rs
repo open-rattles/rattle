@@ -7,7 +7,7 @@
 use crate::ast::{Clause, Decl, Span};
 use crate::lexer::{LineMap, blocks, check_characters, lex, line_col};
 use crate::names::quoting;
-use crate::parser::Parser;
+use crate::parser::{Parser, error_span};
 use crate::pool::{Checked, Pool, Schedule};
 use crate::print::{Names, Printer};
 use crate::refusal::Refusal;
@@ -881,13 +881,16 @@ impl<G: std::borrow::BorrowMut<Globals>> Session<G> {
         let mut pending: Option<(String, Vec<String>, crate::ast::Raw, Span)> = None;
         // the parser's descent is probed against the budget of the thread this session runs on
         let stack = table(&self.globals).limits().stack;
-        let parse_err = |off: usize, message: String| FrontError {
-            kind: FrontErrorKind::Parse,
-            message,
-            pos: Some(line_col(src, off)),
-            span: Some((off, off + 1)),
-            definition: None,
-            limit: None,
+        let parse_err = |off: usize, message: String| {
+            let (off, end) = error_span(src, src.len(), off);
+            FrontError {
+                kind: FrontErrorKind::Parse,
+                message,
+                pos: Some(line_col(src, off)),
+                span: Some((off, end)),
+                definition: None,
+                limit: None,
+            }
         };
         let lines = LineMap::new(src);
         // the kernel's duplicate-name verdict, given here — before anything is submitted — in

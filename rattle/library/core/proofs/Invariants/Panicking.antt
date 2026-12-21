@@ -19,6 +19,12 @@ panicking-append_number = record {
   loop-start-measure = λ it. it.start;
 }
 
+abbrev pub panicking-append_decimal : asked_for.panicking-append_decimal-given
+panicking-append_decimal = record {
+  loop-start = λ it. it.start ≤ 20;
+  loop-start-measure = λ it. it.start;
+}
+
 abbrev pub panicking-bytes_of : asked_for.panicking-bytes_of-given
 panicking-bytes_of = record {
   loop-index = λ _. Unit {0};

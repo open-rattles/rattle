@@ -1,10 +1,11 @@
 # assets
 
-A site's static files with the hash of their content in their names, so a browser may keep each one for good, and a new build never shows a stale one. Tracking: [#323](https://github.com/openrattleorg/rattle/issues/323). This is its build-time half: the compile-time check that a referenced file exists waits for build scripts ([#232](https://github.com/openrattleorg/rattle/issues/232)), and minifying and images come in later steps.
+A site's static files with the hash of their content in their names, so a browser may keep each one for good, and a new build never shows a stale one. Tracking: [#323](https://github.com/openrattleorg/rattle/issues/323). This is its build-time half: the compile-time check that a referenced file exists waits for build scripts ([#232](https://github.com/openrattleorg/rattle/issues/232)), minifying JavaScript and images come in later steps.
 
 ```sh
 stack/test.sh assets                        # builds $STACK_OUT/assets too
 $STACK_OUT/assets public site/assets        # public/css/app.css -> site/assets/css/app.3f2a9c1e5b7d0a42.css
+$STACK_OUT/assets --minify-css public site/assets   # the same, with each style sheet minified
 $STACK_OUT/assets --import-map /assets site/assets/assets.json
 ```
 
@@ -37,6 +38,22 @@ let page = format!(
 
 The references in a sheet are found by the tokenizer of CSS Syntax Level 3, so `url(` in a comment, in a string, in a longer name (`myurl(`), after `#` or a number is not one, an `@import` inside a block is not one, and escapes (`url(a\.png)`, `\68 .png`) are decoded first. Left as they are: an empty URL, a fragment (`url(#clip)`), a path from the root of the site (`/x.png`), a network path (`//host/x`), and anything with a scheme (`data:`, `https:`).
 
+## Minifying style sheets
+
+With `--minify-css` (`build_with(.., Options { minify_css: true })`, which `app bundle` uses), each sheet is minified after its references are rewritten and before it is hashed. `css::minify` works on the same tokenizer and never changes a token, only what lies between them:
+
+| Taken out | Kept |
+|---|---|
+| Comments | Those that start with `/*!`, which by custom hold a license. A comment between two tokens that would run together without it (`a/**/b`, `1px/**/2px`) stays as `/**/` |
+| Whitespace beside `{ } ; , ( ) [ ]`, after `:` and after a function's `(` | A space that is a combinator or keeps tokens apart: `a :hover`, `a b`, `and (`, `1px -2px`, `calc(1px + 2px)`. Any other run of whitespace becomes one space |
+| A `;` just before `}` | |
+| | What a browser keeps as written, copied as it is: a custom property's declaration (`--x:  a   b`, which a script reads as written), a declaration with `var(`, `env(` or `attr(`, and the condition of `@supports` |
+| | A byte order mark, and whitespace before `@charset` (which makes it no charset rule) |
+
+A sheet with a string cut by a newline or a broken `url(` is left as it is: its error recovery is not worth the risk. Values are not rewritten (`0px` stays `0px`, `#ffffff` stays `#ffffff`): that would need to know each property.
+
+`test.py` checks the promise in Chrome: a sheet of awkward cases and the site's own `site/style.css` (8802 to 6954 bytes) read into the same rules, compared by `cssText`, minified or not.
+
 ## What is refused
 
 Nothing is written when any of these holds:
@@ -50,12 +67,12 @@ Names that start with a dot, and everything below them, are left out: `.git` and
 
 ## Not here yet
 
-Minifying CSS (on the same tokenizer) and JavaScript, resizing images and AVIF, and the compile-time check. Workers (`new Worker("./w.js")`) and `fetch` do not go through an import map: give them `manifest.url(...)`.
+Minifying JavaScript, resizing images and AVIF, and the compile-time check. Workers (`new Worker("./w.js")`) and `fetch` do not go through an import map: give them `manifest.url(...)`.
 
 ## Run the tests
 
 ```sh
-stack/test.sh assets files
-python3 stack/assets/test.py     # loads a built site in headless Chrome
-stack/controls.py assets files
+stack/test.sh assets files app
+python3 stack/assets/test.py     # loads a built site in headless Chrome, and compares minified sheets there
+stack/controls.py assets files app
 ```

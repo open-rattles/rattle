@@ -1,8 +1,18 @@
 //! A boundary renders either a complete subtree or its placeholder.
 //! Resource polling belongs to the renderer. A view only reads snapshots,
 //! so a pending sibling never prevents other loads from starting.
+//!
+//! `Suspense` lets a component know when it is really on screen: a view
+//! settles its boundary by returning `Poll::Ready` to `Suspense::show`, and
+//! the renderer calls `Suspense::after_apply` once that view is in place,
+//! which runs the `Scope::after_suspense_resolved` hooks that were waiting.
 
+use crate::components::Scope;
+use crate::props::Callback;
 use crate::resource::State;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::rc::{Rc, Weak};
 use std::task::Poll;
 use ui::element::{Element, Node};
 use ui::render::render_to_string;
@@ -26,6 +36,179 @@ pub fn suspense(view: Poll<Element>, fallback: impl FnOnce() -> Element) -> Elem
     match view {
         Poll::Ready(content) => content,
         Poll::Pending => fallback(),
+    }
+}
+
+#[derive(Default)]
+struct Place {
+    above: Option<Suspense>,
+    pending: Cell<bool>,
+    /// One list for the whole page.
+    waiting: Rc<RefCell<Waiting>>,
+}
+
+#[derive(Default)]
+struct Waiting {
+    next: u64,
+    hooks: BTreeMap<u64, Hook>,
+}
+
+#[derive(Clone)]
+struct Hook {
+    above: Suspense,
+    body: Callback<()>,
+}
+
+impl Waiting {
+    /// Take the body of a hook that is still waiting and may now run.
+    fn take_resolved(&mut self, id: u64) -> Option<Callback<()>> {
+        if self.hooks.get(&id)?.above.is_pending() {
+            return None;
+        }
+        self.hooks.remove(&id).map(|hook| hook.body)
+    }
+}
+
+/// A boundary as the components below it see it. The renderer keeps the
+/// page's own (`Suspense::new`), a component makes one below it with
+/// `Scope::suspense`, and each is passed down as a prop. Clones are the
+/// same boundary and compare equal, whether or not it is pending, so a
+/// child does not rerun only because its boundary settled.
+#[derive(Clone, Default)]
+pub struct Suspense {
+    place: Rc<Place>,
+}
+
+impl PartialEq for Suspense {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.place, &other.place)
+    }
+}
+
+impl Eq for Suspense {}
+
+impl Suspense {
+    /// The top of a page, where nothing is pending.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A boundary below this one, pending until its first `show`. In a
+    /// component, use `Scope::suspense`, which keeps it across renders.
+    pub fn nested(&self) -> Suspense {
+        Suspense {
+            place: Rc::new(Place {
+                above: Some(self.clone()),
+                pending: Cell::new(true),
+                waiting: Rc::clone(&self.place.waiting),
+            }),
+        }
+    }
+
+    /// `suspense`, noting whether the view is pending. Call it on every
+    /// render of the boundary. A failure the view shows is settled too.
+    pub fn show(&self, view: Poll<Element>, fallback: impl FnOnce() -> Element) -> Element {
+        self.place.pending.set(view.is_pending());
+        suspense(view, fallback)
+    }
+
+    /// Whether this boundary or any above it shows its placeholder.
+    pub fn is_pending(&self) -> bool {
+        self.place.pending.get() || self.place.above.as_ref().is_some_and(Suspense::is_pending)
+    }
+
+    /// Runs the hooks whose boundaries have all resolved, in the order they
+    /// began to wait, and returns how many ran. The renderer calls it on
+    /// the page after it has applied the latest view. If applying fails,
+    /// skip the call: the hooks wait for the next successful one.
+    ///
+    /// A hook may render: one that this unmounts or suspends again does not
+    /// run, and a new one waits for the next call.
+    pub fn after_apply(&self) -> usize {
+        let resolved: Vec<u64> = {
+            let waiting = self.place.waiting.borrow();
+            waiting.hooks.iter().filter(|(_, hook)| !hook.above.is_pending()).map(|(&id, _)| id).collect()
+        };
+        let mut ran = 0;
+        for id in resolved {
+            // A separate statement, so the borrow ends before the body runs.
+            let body = self.place.waiting.borrow_mut().take_resolved(id);
+            if let Some(body) = body {
+                body.call(());
+                ran += 1;
+            }
+        }
+        ran
+    }
+
+    fn wait(&self, body: Callback<()>) -> Wait {
+        let mut waiting = self.place.waiting.borrow_mut();
+        let id = waiting.next;
+        waiting.next += 1;
+        waiting.hooks.insert(id, Hook { above: self.clone(), body });
+        Wait { waiting: Rc::downgrade(&self.place.waiting), id }
+    }
+}
+
+/// A component's place in the page's list. Dropping it leaves the list.
+/// Only the list holds the body and the boundary, so a hook that has run
+/// holds on to neither.
+struct Wait {
+    waiting: Weak<RefCell<Waiting>>,
+    id: u64,
+}
+
+impl Wait {
+    /// The hook, unless it has run.
+    fn pending(&self) -> Option<Hook> {
+        self.waiting.upgrade()?.borrow().hooks.get(&self.id).cloned()
+    }
+}
+
+impl Drop for Wait {
+    fn drop(&mut self) {
+        if let Some(waiting) = self.waiting.upgrade() {
+            // Bound to a name so the borrow ends before the body drops.
+            let _hook = waiting.borrow_mut().hooks.remove(&self.id);
+        }
+    }
+}
+
+impl Scope<'_> {
+    /// This component's own boundary below `above`, kept across renders.
+    /// Pass it to the children and give it this component's view with
+    /// `Suspense::show`. A different `above` makes a new boundary. This is
+    /// a state hook: call it in the same order every render.
+    pub fn suspense(&mut self, above: &Suspense) -> Suspense {
+        let hook = self.state(|| RefCell::new(above.nested()));
+        let mut boundary = self.get(hook).borrow_mut();
+        if boundary.place.above.as_ref() != Some(above) {
+            *boundary = above.nested();
+        }
+        boundary.clone()
+    }
+
+    /// Calls `body` once, after the first applied view in which neither
+    /// `above`, the nearest boundary, nor any boundary above that is
+    /// pending. With nothing pending that is the next view applied. Other
+    /// boundaries, beside or below this component, do not matter.
+    ///
+    /// It runs the `body` of the latest render, and never again while this
+    /// component is mounted, even if a boundary goes back to pending.
+    /// Removing the component, or any above it, first cancels it. This is
+    /// a state hook: call it in the same order every render.
+    pub fn after_suspense_resolved(&mut self, above: &Suspense, body: impl Fn() + 'static) {
+        let hook = self.state(|| RefCell::new(None::<Wait>));
+        let mut wait = self.get(hook).borrow_mut();
+        if let Some(started) = wait.as_ref() {
+            // Once it has run it never waits again, wherever it moves.
+            let Some(pending) = started.pending() else { return };
+            if pending.above == *above {
+                pending.body.update(move |()| body());
+                return;
+            }
+        }
+        *wait = Some(above.wait(Callback::new(move |()| body())));
     }
 }
 

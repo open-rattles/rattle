@@ -3,6 +3,9 @@
 
 //! Lists of buffers that are empty or too long. The input is this file.
 
+// Linux only: it calls `std::os::linux` sockets (`socket`, `bind`), which are raw Linux system calls.
+#![targets("x86_64-linux")]
+
 use std::io::{self, IoSlice, IoSliceMut};
 
 /// Each byte is a buffer of its own.

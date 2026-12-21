@@ -36,13 +36,25 @@ pub struct Visibility {
 /// The share of `element` inside `viewport`. An empty element shows when
 /// its point lies inside.
 pub fn shown(element: Rect, viewport: Rect) -> f64 {
-    let width = (element.x + element.width).min(viewport.x + viewport.width) - element.x.max(viewport.x);
-    let height = (element.y + element.height).min(viewport.y + viewport.height) - element.y.max(viewport.y);
+    let right = element.x + element.width;
+    let bottom = element.y + element.height;
+    let viewport_right = viewport.x + viewport.width;
+    let viewport_bottom = viewport.y + viewport.height;
+    let width = right.min(viewport_right) - element.x.max(viewport.x);
+    let height = bottom.min(viewport_bottom) - element.y.max(viewport.y);
     let area = element.width * element.height;
     if area <= 0.0 {
         return if width >= 0.0 && height >= 0.0 { 1.0 } else { 0.0 };
     }
-    width.max(0.0) * height.max(0.0) / area
+    if element.x >= viewport.x && element.y >= viewport.y
+        && right <= viewport_right && bottom <= viewport_bottom
+    {
+        return 1.0;
+    }
+    // A clipped rectangle cannot meet a 100% threshold, even if rounding
+    // put its measured overlap at or above the element's area.
+    let share = width.max(0.0) * height.max(0.0) / area;
+    if share >= 1.0 { 1.0 - f64::EPSILON / 2.0 } else { share }
 }
 
 enum Kind {

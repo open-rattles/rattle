@@ -1,11 +1,12 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 """Tests for crate_index.py: the RFC's example rebuilt byte for byte, one vector per refusal, and the hostile inputs.
-The archive part (V5 and V6, from `ZIP_CASES` on) builds its hostile zips here from bytes.
+The archive part (V4 to V6, from `ZIP_CASES` on) builds its hostile zips here from bytes, and fakes the network.
 
 The vectors are files in crate_index_vectors/ (see its README.md): this test is one reader of them, and
 stack/cargo-rattle will be another. Each vector runs twice, on trees in memory and on folders on disk.
 """
+import ast
 import contextlib
 import hashlib
 import io
@@ -14,11 +15,15 @@ import json
 import os
 import random
 import re
+import socket
+import ssl
 import stat
 import string
 import struct
 import tempfile
+import time
 import unittest
+from unittest import mock
 import zipfile
 import zlib
 from pathlib import Path
@@ -110,7 +115,8 @@ def run_case(case, old, new):
             verdict = B.lint(new)
         else:
             verdict = B.check(old, new, author=case["author"], approved=case.get("approved", []),
-                              recent_new_names=case.get("recent_new_names"), author_login=case.get("author_login"))
+                              recent_new_names=case.get("recent_new_names"), author_login=case.get("author_login"),
+                              logins={int(k): v for k, v in case.get("approved_logins", {}).items()})
     except B.Stop as stop:
         verdict = B.Verdict(stop.status, stop.code, stop.detail)
     return verdict.status, verdict.code, verdict.detail
@@ -178,6 +184,14 @@ class Vectors(unittest.TestCase):
         self.assertEqual(len(lines), 5)
         self.assertEqual([len(it) for it in lines[:4]], [58, 304, 304, 89])
         self.assertEqual(VALID["reserved.txt"], b"rattle\ncargo\nantt\n")
+
+    def test_the_valid_index_has_the_package_that_the_example_requires_and_the_hosts_of_a_download(self):
+        import hashlib
+        owners, version, rest = VALID["packages/as/ascii.json"].split(b"\n")
+        self.assertEqual((rest, json.loads(owners)["github"][0]["id"]), (b"", 1000001))
+        self.assertEqual(json.loads(version)["sha256"], hashlib.sha256(b"ascii-0.2.0 example archive").hexdigest())
+        self.assertEqual(json.loads(VALID[PATH].split(b"\n")[1])["requires"], {"ascii": json.loads(version)["vers"]})
+        self.assertEqual(VALID["hosts.txt"], b"github.com\nrelease-assets.githubusercontent.com\n")
 
     def test_a_vector_changes_what_it_says(self):
         """A refusal vector that passes by chance would test nothing: it has to differ from the valid index."""
@@ -325,6 +339,68 @@ class Hostile(unittest.TestCase):
                     B.build_yank("0.1.0", "a%sb" % char)
                 self.assertEqual(caught.exception.code, "text-form")
 
+    # Characters that change what a line of text reads as, or that show nothing: the controls of direction (U+061C, U+200E and
+    # U+200F, U+202A to U+202E, U+2066 to U+2069), zero width ones, spaces that are not U+0020, fillers, variation selectors.
+    HIDING = ([0x00a0, 0x00ad, 0x034f, 0x061c, 0x115f, 0x1160, 0x1680, 0x17b4, 0x17b5, 0x2800, 0x3000, 0x3164, 0xfeff, 0xffa0]
+              + list(range(0x180b, 0x1810)) + list(range(0x2000, 0x2010)) + list(range(0x2028, 0x2030)) + list(range(0x205f, 0x2070))
+              + list(range(0xfe00, 0xfe10)) + [0x85, 0x9f, 0xe0001, 0xe0020, 0xe007f, 0xe0100, 0xe01ef])
+
+    def test_no_text_that_is_shown_has_a_character_that_hides_or_reorders(self):
+        """The website and the bot show `description`, `reason` and the `login`s: no such character is in any of them."""
+        for number in self.HIDING:
+            char = chr(number)
+            with self.subTest(hex(number)):
+                for build in (lambda: B.build_yank("0.1.0", "a%sb" % char),
+                              lambda: B.build_version({"name": "http", "version": "0.1.0", "crates": {"http": {}}}, url="https://github.com/x/y.zip",
+                                                      sha256="0" * 64, size=100, license="MIT", description="a%sb" % char),
+                              lambda: B.build_owners([(1, "a%sb" % char)]),
+                              lambda: B.build_version({"name": "http", "version": "0.1.0", "crates": {"http": {}}}, url="https://github.com/x/y.zip",
+                                                      sha256="0" * 64, size=100, license="MIT" + char),
+                              lambda: B.build_version({"name": "http", "version": "0.1.0", "crates": {"http": {}}}, url="https://github.com/x%s.zip" % char,
+                                                      sha256="0" * 64, size=100, license="MIT"),
+                              lambda: B.build_version({"name": "http", "version": "0.1.0", "crates": {"http": {}}}, url="https://github.com/x/y.zip",
+                                                      sha256="0" * 64, size=100, license="MIT", repository="https://github.com/x/y%s" % char),
+                              lambda: B.build_version({"name": "http", "version": "0.1.0", "crates": {"http": {}}, "requires": {"as%s" % char: "1.0.0"}},
+                                                      url="https://github.com/x/y.zip", sha256="0" * 64, size=100, license="MIT")):
+                    with self.assertRaises(B.Stop):
+                        build()
+
+    def test_a_character_that_is_not_listed_is_taken_where_a_description_may_have_it(self):
+        for char in ("\u00fc", "\u4e2d", "\U0001f600", "\u0301", "\u00b7", "\u2013", "\u2019", "\u00e9"):
+            line = B.build_version({"name": "http", "version": "0.1.0", "crates": {"http": {}}}, url="https://github.com/x/y.zip", sha256="0" * 64,
+                                   size=100, license="MIT", description="a%sb" % char)
+            self.assertEqual(B.parse_line(line[:-1], "http", "x")["description"], "a%sb" % char)
+
+    URL = "https://github.com/someone/http/releases/download/v0.1.2/http-0.1.2.zip"
+
+    def test_which_urls_are_taken(self):
+        taken = [self.URL, "https://example.org", "https://example.org/", "https://a-b.example.org/x/", "https://xn--bcher-kva.example/x",
+                 self.URL + "?"[:0] + "%2B%C3%A9", "https://example.org/%25", "https://example.org/a~b_c-d.e/%20x"]
+        refused = ["http://example.org/x", "https://example.org:443/x", "https://example.org:8443/x", "https://Example.org/x", "https://example.org/x?a=1",
+                   "https://example.org/x#a", "https://user@example.org/x", "https://example.org\\@evil.example/x", "https://example.org/a b",
+                   "https://example.org/a%2fb", "https://example.org/a%2Fb", "https://example.org/a%5Cb", "https://example.org/a%5cb", "https://example.org/%41",
+                   "https://example.org/%7e", "https://example.org/%2E%2E/x", "https://example.org/%00", "https://example.org/%1f", "https://example.org/%7F",
+                   "https://example.org/%", "https://example.org/%4", "https://example.org/%GG", "https://example.org//x", "https://example.org/a//b",
+                   "https://example.org/./x", "https://example.org/a/..", "https://example.org/a+b", "https://example.org/a:b", "https://example.org/a@b",
+                   "https://example.org/a;b", "https://example.org/a,b", "https://example.org/a'b", "https://example.org/a(b)", "https://example.org/a!b",
+                   "https://example.org/a$b", "https://example.org/a&b", "https://example.org/a=b", "https://example.org/a*b", "https://example.org/a[b]",
+                   "https://example.org/a\\b", "https://example.org/a\nb", "https://example.org/a\u00e9", "https://example.org/a\u202eb",
+                   "https://exa_mple.org/x", "https://example.org./x", "https://.example.org/x", "https://127.0.0.1/x", "https://[::1]/x", "https://localhost/x",
+                   "https://example/x", "https://example.org/" + "a" * 1100, "file:///x.zip", "", "https://", "https:///x"]
+        for text in taken:
+            with self.subTest(text[:60]):
+                self.assertIsNone(B._url_problem(text))
+        for text in refused:
+            with self.subTest(text[:60]):
+                self.assertIsNotNone(B._url_problem(text))
+
+    def test_a_url_of_the_longest_kind_is_read_in_linear_time(self):
+        import time
+        started = time.perf_counter()
+        for text in ("https://example.org/" + "/a" * 500, "https://example.org/" + "%41" * 330, "https://example.org/" + "/" * 1000, "https://" + "a." * 500 + "b"):
+            B._url_problem(text)
+        self.assertLess(time.perf_counter() - started, 1.0)
+
     def test_numbers_of_other_scripts_are_no_digits(self):
         for text in ("\u0660.1.0", "\uff10.1.0", "0.1.\u0663", "0.1.0\n", "0.1.0 ", " 0.1.0"):
             with self.assertRaises(B.Stop):
@@ -461,7 +537,12 @@ class Command(unittest.TestCase):
             old, new = self.trees({PATH: {"append": B.build_owners([(1000001, "someone"), (1000002, "other")]).decode()}}, tmp)
             code, out, _ = self.run_cli("check", old, new, "--author", "1000001")
             self.assertEqual((code, out.split(":")[0]), (2, "hold owners-approval"))
-            self.assertEqual(self.run_cli("check", old, new, "--author", "1000001", "--approved", "1000002")[0], 0)
+            self.assertEqual(self.run_cli("check", old, new, "--author", "1000001", "--approved", "1000002")[0], 1)  # no login given
+            self.assertEqual(self.run_cli("check", old, new, "--author", "1000001", "--approved", "1000002",
+                                          "--approved-login", "1000002=other")[0], 0)
+            self.assertEqual(self.run_cli("check", old, new, "--author", "1000001", "--approved", "1000002",
+                                          "--approved-login", "1000002=nobody")[0], 1)
+            self.assertEqual(self.run_cli("check", old, new, "--author", "1000001", "--approved-login", "other")[0], 3)
 
     def test_unreadable_input_and_bad_arguments_are_no_verdict(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -497,7 +578,7 @@ class Command(unittest.TestCase):
 
     def test_lint_and_explain(self):
         code, out, _ = self.run_cli("lint", str(VECTORS / "valid"))
-        self.assertEqual((code, out), (0, "ok: 1 packages, 2 versions\n"))
+        self.assertEqual((code, out), (0, "ok: 2 packages, 3 versions\n"))
         code, out, _ = self.run_cli("--explain")
         self.assertEqual(code, 0)
         self.assertEqual(len(out.splitlines()), len(B.CODES))
@@ -814,6 +895,39 @@ def zip_cases():
         ("utf8-name", "zip-name-form", lambda: zip_bytes(base([entry((PREFIX + "/caf\u00e9").encode("utf-8"), b"x", flags=0x800)]))),
         ("cp437-name", "zip-name-form", lambda: zip_bytes(base([entry(PREFIX.encode() + b"/caf\x82", b"x")]))),
         ("bidi-name", "zip-name-form", lambda: zip_bytes(base([entry((PREFIX + "/a\u202eb").encode("utf-8"), b"x", flags=0x800)]))),
+        ("name-of-201-bytes", "zip-name-form", lambda: zip_bytes(base([entry(PREFIX + "/" + "/".join(["a" * 60] * 3) + "/" + "a" * (201 - len(PREFIX) - 3 * 61 - 1), b"x")]))),
+        ("part-of-65-bytes", "zip-name-form", lambda: zip_bytes(base([entry(PREFIX + "/" + "a" * 65, b"x")]))),
+        ("folder-17-deep", "zip-name-depth", lambda: zip_bytes(base([entry(PREFIX + "/d" * 17 + "/x", b"x")]))),
+        ("folder-entry-17-deep", "zip-name-depth", lambda: zip_bytes(base([entry(PREFIX + "/d" * 17 + "/", b"", attr=FOLDER)]))),
+        ("a-device-name-of-windows", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/src/con", b"x")]))),
+        ("a-device-name-with-an-extension", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/src/NUL.rt", b"x")]))),
+        ("a-device-name-with-two-extensions", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/src/aux.tar.rt", b"x")]))),
+        ("a-device-name-of-a-folder", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/prn/x.rt", b"x")]))),
+        ("a-numbered-device-name", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/Com1.txt", b"x")]))),
+        ("the-console-input-device", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/src/conin$", b"x")]))),
+        ("the-console-output-device-with-an-extension", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/src/CONOUT$.rt", b"x")]))),
+        ("a-device-name-with-a-space-before-the-dot", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/src/con .txt", b"x")]))),
+        ("a-device-name-with-spaces-before-the-dot", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/src/nul   .rt", b"x")]))),
+        ("a-numbered-printer-name", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/lpt9", b"x")]))),
+        ("a-colon-in-a-name", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/a:b", b"x")]))),
+        ("a-data-stream-name", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/Rattle.json:x", b"x")]))),
+        ("a-star-in-a-name", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/a*b", b"x")]))),
+        ("a-question-mark-in-a-name", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/a?b", b"x")]))),
+        ("a-quote-in-a-name", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + '/a"b', b"x")]))),
+        ("a-pipe-in-a-name", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/a|b", b"x")]))),
+        ("an-angle-bracket-in-a-name", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/a<b", b"x")]))),
+        ("a-space-at-the-start-of-a-part", "zip-name-windows", lambda: zip_bytes(base([entry(PREFIX + "/ a", b"x")]))),
+        ("a-build-file", "zip-name-bazel", lambda: zip_bytes(base([entry(PREFIX + "/BUILD", b"x")]))),
+        ("a-build-bazel-file", "zip-name-bazel", lambda: zip_bytes(base([entry(PREFIX + "/src/build.bazel", b"x")]))),
+        ("a-build-bazel-file-in-other-case", "zip-name-bazel", lambda: zip_bytes(base([entry(PREFIX + "/Build.Bazel", b"x")]))),
+        ("a-module-file", "zip-name-bazel", lambda: zip_bytes(base([entry(PREFIX + "/MODULE.bazel", b"x")]))),
+        ("a-repo-file", "zip-name-bazel", lambda: zip_bytes(base([entry(PREFIX + "/specs/REPO.bazel", b"x")]))),
+        ("a-workspace-file", "zip-name-bazel", lambda: zip_bytes(base([entry(PREFIX + "/WORKSPACE", b"x")]))),
+        ("a-workspace-bazel-file", "zip-name-bazel", lambda: zip_bytes(base([entry(PREFIX + "/workspace.bazel", b"x")]))),
+        ("a-bzl-file", "zip-name-bazel", lambda: zip_bytes(base([entry(PREFIX + "/proofs/defs.bzl", b"x")]))),
+        ("a-bzl-file-in-other-case", "zip-name-bazel", lambda: zip_bytes(base([entry(PREFIX + "/DEFS.BZL", b"x")]))),
+        ("a-folder-named-build", "zip-name-bazel", lambda: zip_bytes(base([entry(PREFIX + "/src/build/lib.rt", b"x")]))),
+        ("a-folder-entry-named-build", "zip-name-bazel", lambda: zip_bytes(base([entry(PREFIX + "/build/", b"", attr=FOLDER)]))),
         # Links and special files.
         ("symlink", "zip-symlink", lambda: zip_bytes(base([entry(PREFIX + "/src/link.rt", b"lib.rt", attr=0o120777 << 16)]))),
         ("symlink-to-outside", "zip-symlink", lambda: zip_bytes(base([entry(PREFIX + "/src/link.rt", b"../../../../etc/hostname", attr=0o120777 << 16)]))),
@@ -1019,6 +1133,31 @@ class Archive(unittest.TestCase):
         finally:
             B.zlib = original
 
+    def test_names_at_the_limit_and_names_that_only_look_like_a_refused_one_are_taken(self):
+        longest = PREFIX + "/" + "/".join(["a" * 60] * 3) + "/" + "a" * (200 - len(PREFIX) - 3 * 61 - 1)
+        self.assertEqual(len(longest), 200)
+        for name in (longest, PREFIX + "/" + "a" * 64, PREFIX + "/d" * 16 + "/x", PREFIX + "/d" * 16 + "/",
+                     PREFIX + "/src/console.rt", PREFIX + "/src/connect", PREFIX + "/src/null.rt", PREFIX + "/src/com10.rt",
+                     PREFIX + "/src/auxiliary.rt", PREFIX + "/src/build.rs", PREFIX + "/src/BUILDING.md", PREFIX + "/src/rebuild.rt",
+                     PREFIX + "/src/workspace_test.rt", PREFIX + "/src/bzl", PREFIX + "/src/a.bzl.rt", PREFIX + "/src/a b.rt",
+                     PREFIX + "/src/a'b", PREFIX + "/src/a(1).rt", PREFIX + "/src/lib+x.rt", PREFIX + "/src/.hidden"):
+            with self.subTest(name=name):
+                data = zip_bytes(base([entry(name, attr=FOLDER) if name.endswith("/") else entry(name)]))
+                self.assertGreaterEqual(check(data).entries, 3)
+
+    def test_every_windows_device_name_is_refused_as_a_part_of_an_entry(self):
+        for device in sorted(B._WINDOWS_FILE_DEVICES):
+            for spelling in (device, device.upper(), device + ".rt", device.title() + ".tar.gz", device + " .rt", device + "  .tar.gz"):
+                with self.subTest(name=spelling):
+                    refusal(self, zip_bytes(base([entry(PREFIX + "/src/" + spelling, b"x")])), "zip-name-windows")
+
+    def test_the_names_that_the_extension_refuses_are_the_names_of_the_validator(self):
+        """`crates.bzl` lists the names of build files in `_BUILD_FILES`, and refuses a `.bzl` file."""
+        bzl = (HERE.parents[1] / "rattle" / "bazel" / "crates.bzl").read_text(encoding="utf-8")
+        listed = json.loads(re.search(r"_BUILD_FILES = (\[.*?\])", bzl).group(1))
+        self.assertEqual(sorted(listed), sorted(B._BAZEL_FILES))
+        self.assertIn('name.endswith(".bzl")', bzl)
+
     def test_the_limits_are_taken_exactly(self):
         many = [entry(PREFIX + "/Rattle.json", manifest_bytes())] + [entry(PREFIX + "/f%d" % i) for i in range(9999)]
         self.assertEqual(check(zip_bytes(many)).entries, 10000)
@@ -1135,6 +1274,663 @@ class Archive(unittest.TestCase):
         self.assertEqual(B.code_rule("json-depth"), "V1")
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# V4: the download, against fakes. No test opens a socket.
+
+GOOD_HOST, GOOD_ADDRESS = "files.example.org", "93.184.216.34"
+HOSTS = ["example.org", "files.example.org", "cdn.example.org", "internal.example.org"]  # the hosts.txt of these tests
+GOOD_URL = "https://files.example.org/a.zip"
+A_ZIP = (GOOD_HOST, "/a.zip")
+
+
+def http(status=200, body=b"", headers=(), reason="OK", length=True):
+    """An answer as bytes."""
+    lines = ["HTTP/1.1 %d %s" % (status, reason)] + (["Content-Length: %d" % len(body)] if length else []) + list(headers)
+    return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body
+
+
+def chunked(body, size=1000):
+    out = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+    for at in range(0, len(body), size):
+        piece = body[at:at + size]
+        out += b"%x\r\n" % len(piece) + piece + b"\r\n"
+    return out + b"0\r\n\r\n"
+
+
+def redirect(to, status=302):
+    return http(status, b"", ["Location: " + to], reason="Found")
+
+
+def hops(count, final=b"data"):
+    """`count` redirects (each to the next path of one host), then the file."""
+    if count == 0:
+        return {A_ZIP: http(200, final)}
+    pages = {A_ZIP: redirect("/h1")}
+    for i in range(1, count):
+        pages[(GOOD_HOST, "/h%d" % i)] = redirect("/h%d" % (i + 1))
+    pages[(GOOD_HOST, "/h%d" % count)] = http(200, final)
+    return pages
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+class FakeConnection:
+    """A socket that serves `pieces` (bytes, an exception to raise, or a function that gives the next piece), one for each
+    `recv` that has nothing left from the one before."""
+
+    def __init__(self, net):
+        self.net, self.pieces, self.sent, self.closed, self.timeouts = net, iter(()), b"", False, []
+        self.pending = memoryview(b"")
+
+    def settimeout(self, seconds):
+        self.timeouts.append(seconds)
+
+    def sendall(self, data):
+        self.sent += data
+        path = re.match(rb"GET (\S+) HTTP/1\.1", data).group(1).decode("ascii")
+        page = self.net.pages[(self.host, path)]
+        self.pieces = iter(page if isinstance(page, list) else [page])
+
+    def recv(self, most):
+        self.net.clock.now += self.net.tick
+        if not len(self.pending):
+            piece = next(self.pieces, b"")
+            if callable(piece):
+                piece = piece()
+            if isinstance(piece, BaseException):
+                raise piece
+            self.pending = memoryview(piece)
+        out, self.pending = self.pending[:most], self.pending[most:]
+        self.net.served += len(out)
+        return bytes(out)
+
+    def close(self):
+        self.closed = True
+
+
+class FakeNet:
+    """DNS and servers, by host name and path: `answers[host]` are the addresses, `pages[(host, path)]` what is served."""
+
+    def __init__(self, pages, answers=None, tick=0.0):
+        self.pages, self.answers, self.tick = pages, answers or {}, tick
+        self.clock, self.served = FakeClock(), 0
+        self.resolved, self.connected, self.connections = [], [], []
+        self.refuse_addresses = set()
+        self.hosts, self.lookup_seconds, self.lookup_timeouts = HOSTS, 0.0, []
+
+    def resolve(self, host, timeout):
+        self.resolved.append(host)
+        self.lookup_timeouts.append(timeout)
+        self.clock.now += self.lookup_seconds
+        found = self.answers.get(host, [GOOD_ADDRESS])
+        if isinstance(found, BaseException):
+            raise found
+        return list(found)
+
+    def connect(self, host, port, address, timeout):
+        self.connected.append((host, port, address))
+        if address in self.refuse_addresses:
+            raise ConnectionRefusedError()
+        connection = FakeConnection(self)
+        connection.host = host
+        self.connections.append(connection)
+        return connection
+
+    def downloader(self, **kw):
+        return B.Download(self.resolve, self.connect, self.hosts, self.clock, **kw)
+
+
+def fetch(pages, url=GOOD_URL, answers=None, size=None, tick=0.0, **kw):
+    net = FakeNet(pages, answers, tick)
+    return net, net.downloader(**kw).fetch(url, size)
+
+
+def refused_download(test, pages, code, url=GOOD_URL, answers=None, tick=0.0, size=None, **kw):
+    net = FakeNet(pages, answers, tick)
+    with test.assertRaises(B.Stop) as caught:
+        net.downloader(**kw).fetch(url, size)
+    stop = caught.exception
+    test.assertEqual((stop.status, stop.code), ("refuse", code), stop.detail)
+    test.assertTrue(stop.detail.isascii() and "\n" not in stop.detail and "```" not in stop.detail, stop.detail)
+    test.assertNotIn("secretmark", stop.detail.lower(), "a word of the server is in the reason")
+    test.assertIn(code, B.ARCHIVE_CODES)
+    test.assertTrue(all(it.closed for it in net.connections))
+    return net, stop
+
+
+def served(*pieces):
+    """A server that sends a header and then many pieces: for a body that never ends."""
+    return list(pieces)
+
+
+MORE_THAN_32_MIB = (32 << 20) + 1
+
+# (id, the code that has to refuse it, what the servers say, the URL, what DNS says).
+NET_CASES = [
+    ("http-url", "dl-scheme", {}, "http://files.example.org/a.zip", None),
+    ("ftp-url", "dl-scheme", {}, "ftp://files.example.org/a.zip", None),
+    ("file-url", "dl-scheme", {}, "file:///etc/passwd", None),
+    ("scheme-in-capitals", "dl-scheme", {}, "HTTPS://files.example.org/a.zip", None),
+    ("no-scheme", "dl-scheme", {}, "files.example.org/a.zip", None),
+    ("user-and-password", "dl-url", {}, "https://user:pass@files.example.org/a.zip", None),
+    ("user-only", "dl-url", {}, "https://user@files.example.org/a.zip", None),
+    ("an-at-sign-that-hides-the-host", "dl-url", {}, "https://files.example.org@127.0.0.1/a.zip", None),
+    ("ipv4-literal", "dl-url", {}, "https://127.0.0.1/a.zip", None),
+    ("ipv4-literal-public", "dl-url", {}, "https://93.184.216.34/a.zip", None),
+    ("ipv6-literal", "dl-url", {}, "https://[::1]/a.zip", None),
+    ("ipv6-literal-mapped", "dl-url", {}, "https://[::ffff:127.0.0.1]/a.zip", None),
+    ("decimal-literal", "dl-url", {}, "https://2130706433/a.zip", None),
+    ("hex-literal", "dl-url", {}, "https://0x7f000001/a.zip", None),
+    ("dotted-hex-literal", "dl-url", {}, "https://0x7f.0.0.1/a.zip", None),
+    ("octal-literal", "dl-url", {}, "https://017700000001/a.zip", None),
+    ("short-literal", "dl-url", {}, "https://127.1/a.zip", None),
+    ("literal-with-a-port", "dl-url", {}, "https://10.0.0.1:8443/a.zip", None),
+    ("localhost", "dl-url", {}, "https://localhost/a.zip", None),
+    ("localhost-in-capitals", "dl-url", {}, "https://LOCALHOST/a.zip", None),
+    ("a-name-below-localhost", "dl-host", {}, "https://evil.localhost/a.zip", None),
+    ("a-name-ending-in-a-dot", "dl-url", {}, "https://files.example.org./a.zip", None),
+    ("a-name-with-no-dot", "dl-url", {}, "https://intranet/a.zip", None),
+    ("an-empty-host", "dl-url", {}, "https:///a.zip", None),
+    ("a-fragment", "dl-url", {}, "https://files.example.org/a.zip#x", None),
+    ("a-space", "dl-url", {}, "https://files.example.org/a b.zip", None),
+    ("a-port-out-of-range", "dl-url", {}, "https://files.example.org:99999/a.zip", None),
+    ("an-underscore-in-the-host", "dl-url", {}, "https://a_b.example.org/a.zip", None),
+    ("a-dotdot-path", "dl-url", {}, "https://files.example.org/../a.zip", None),
+    ("a-name-that-is-not-ascii", "dl-url", {}, "https://b\u00fccher.example.org/a.zip", None),
+    ("a-very-long-url", "dl-url", {}, "https://files.example.org/" + "a" * 1100, None),
+    ("port-443-spelled-out", "dl-url", {}, "https://files.example.org:443/a.zip", None),
+    ("a-port-of-a-service", "dl-url", {}, "https://files.example.org:8443/a.zip", None),
+    ("a-query-on-the-first-url", "dl-url", {}, "https://files.example.org/a.zip?x=1", None),
+    ("a-host-in-capitals", "dl-url", {}, "https://FILES.example.org/a.zip", None),
+    ("an-escape-for-a-slash", "dl-url", {}, "https://files.example.org/a%2fb.zip", None),
+    ("an-escape-in-lower-case", "dl-url", {}, "https://files.example.org/a%2e%2e/b", None),
+    ("a-host-that-is-not-listed", "dl-host", {}, "https://other.example.org/a.zip", None),
+    ("a-subdomain-of-a-listed-host", "dl-host", {}, "https://evil.files.example.org/a.zip", None),
+    ("a-host-that-ends-like-a-listed-one", "dl-host", {}, "https://notfiles.example.org/a.zip", None),
+    ("a-listed-host-as-the-start-of-another", "dl-host", {}, "https://files.example.org.evil.org/a.zip", None),
+    ("resolves-to-loopback", "dl-host-private", {}, GOOD_URL, {GOOD_HOST: ["127.0.0.1"]}),
+    ("resolves-to-a-public-and-a-private-address", "dl-host-private", {}, GOOD_URL, {GOOD_HOST: [GOOD_ADDRESS, "10.0.0.1"]}),
+    ("resolves-to-a-private-address-after-public-ones", "dl-host-private", {}, GOOD_URL, {GOOD_HOST: ["8.8.8.8", "1.1.1.1", "169.254.169.254"]}),
+    ("resolves-to-ipv4-mapped-loopback", "dl-host-private", {}, GOOD_URL, {GOOD_HOST: ["::ffff:127.0.0.1"]}),
+    ("resolves-to-ipv4-mapped-public", "dl-host-private", {}, GOOD_URL, {GOOD_HOST: ["::ffff:8.8.8.8"]}),
+    ("resolves-to-nat64-public", "dl-host-private", {}, GOOD_URL, {GOOD_HOST: ["64:ff9b::808:808"]}),
+    ("resolves-to-6to4", "dl-host-private", {}, GOOD_URL, {GOOD_HOST: ["2002:808:808::1"]}),
+    ("resolves-to-teredo", "dl-host-private", {}, GOOD_URL, {GOOD_HOST: ["2001:0:4136:e378:8000:63bf:3fff:fdd2"]}),
+    ("resolves-to-ipv4-compatible", "dl-host-private", {}, GOOD_URL, {GOOD_HOST: ["::8.8.8.8"]}),
+    ("resolves-to-a-range-that-no-list-has-heard-of", "dl-host-private", {}, GOOD_URL, {GOOD_HOST: ["4000::1"]}),
+    ("resolves-to-azure-host-service", "dl-host-private", {}, GOOD_URL, {GOOD_HOST: ["168.63.129.16"]}),
+    ("resolves-to-multicast", "dl-host-private", {}, GOOD_URL, {GOOD_HOST: ["224.0.0.1"]}),
+    ("resolves-to-an-address-with-a-zone", "dl-host-private", {}, GOOD_URL, {GOOD_HOST: ["2606:4700::1%eth0"]}),
+    ("does-not-resolve", "dl-unreachable", {}, GOOD_URL, {GOOD_HOST: socket.gaierror(-2, "no name")}),
+    ("resolves-to-nothing", "dl-unreachable", {}, GOOD_URL, {GOOD_HOST: []}),
+    ("resolves-to-text-that-is-no-address", "dl-host-private", {}, GOOD_URL, {GOOD_HOST: ["files.example.org"]}),
+    ("resolves-to-something-that-is-not-text", "dl-unreachable", {}, GOOD_URL, {GOOD_HOST: [b"\x7f\x00\x00\x01"]}),
+    ("redirect-to-a-private-address", "dl-url", {A_ZIP: redirect("https://10.0.0.1/a.zip")}, GOOD_URL, None),
+    ("redirect-to-the-metadata-address", "dl-url", {A_ZIP: redirect("https://169.254.169.254/latest/meta-data/")}, GOOD_URL, None),
+    ("redirect-to-a-name-that-resolves-private", "dl-host-private", {A_ZIP: redirect("https://internal.example.org/a.zip")}, GOOD_URL,
+     {"internal.example.org": ["192.168.1.5"]}),
+    ("redirect-to-an-unlisted-host", "dl-host", {A_ZIP: redirect("https://other.example.org/a.zip")}, GOOD_URL, None),
+    ("redirect-to-a-listed-host-on-another-port", "dl-url", {A_ZIP: redirect("https://cdn.example.org:8443/b.zip")}, GOOD_URL, None),
+    ("redirect-to-port-443-spelled-out", "dl-url", {A_ZIP: redirect("https://cdn.example.org:443/b.zip")}, GOOD_URL, None),
+    ("redirect-with-a-fragment", "dl-url", {A_ZIP: redirect("https://cdn.example.org/b.zip#x")}, GOOD_URL, None),
+    ("redirect-with-a-relative-path-and-a-fragment", "dl-url", {A_ZIP: redirect("/b#x")}, GOOD_URL, None),
+    ("redirect-with-a-quote-in-the-query", "dl-url", {A_ZIP: redirect('https://cdn.example.org/b.zip?a="b"')}, GOOD_URL, None),
+    ("redirect-with-a-bad-escape-in-the-query", "dl-url", {A_ZIP: redirect("https://cdn.example.org/b.zip?a=%zz")}, GOOD_URL, None),
+    ("redirect-with-a-bare-percent-sign-in-the-query", "dl-url", {A_ZIP: redirect("https://cdn.example.org/b.zip?a=%")}, GOOD_URL, None),
+    ("redirect-with-an-escaped-backslash-in-the-path", "dl-url", {A_ZIP: redirect("https://cdn.example.org/a%5Cb")}, GOOD_URL, None),
+    ("redirect-with-a-dotdot-path", "dl-url", {A_ZIP: redirect("https://cdn.example.org/a/../b")}, GOOD_URL, None),
+    ("redirect-in-capitals", "dl-scheme", {A_ZIP: redirect("HTTPS://cdn.example.org/b.zip")}, GOOD_URL, None),
+    ("redirect-to-http", "dl-scheme", {A_ZIP: redirect("http://files.example.org/a.zip")}, GOOD_URL, None),
+    ("redirect-to-file", "dl-scheme", {A_ZIP: redirect("file:///etc/passwd")}, GOOD_URL, None),
+    ("redirect-to-gopher", "dl-scheme", {A_ZIP: redirect("gopher://x/")}, GOOD_URL, None),
+    ("redirect-with-credentials", "dl-url", {A_ZIP: redirect("https://user:pass@other.example.org/a.zip")}, GOOD_URL, None),
+    ("redirect-with-credentials-that-hide-the-host", "dl-url", {A_ZIP: redirect("https://files.example.org@evil.example.org/")}, GOOD_URL, None),
+    ("redirect-to-localhost", "dl-url", {A_ZIP: redirect("https://localhost:8080/")}, GOOD_URL, None),
+    ("redirect-without-a-location", "dl-redirect-form", {A_ZIP: http(302, b"", [], reason="Found")}, GOOD_URL, None),
+    ("redirect-with-two-locations", "dl-redirect-form", {A_ZIP: http(302, b"", ["Location: /a", "Location: /b"], reason="Found")}, GOOD_URL, None),
+    ("redirect-with-an-empty-location", "dl-redirect-form", {A_ZIP: http(302, b"", ["Location:"], reason="Found")}, GOOD_URL, None),
+    ("redirect-to-a-relative-path", "dl-redirect-form", {A_ZIP: redirect("other.zip")}, GOOD_URL, None),
+    ("redirect-to-a-path-with-no-scheme-and-a-host", "dl-redirect-form", {A_ZIP: redirect("//evil.example.org/a.zip")}, GOOD_URL, None),
+    ("redirect-to-a-very-long-location", "dl-redirect-form", {A_ZIP: redirect("/" + "a" * 3000)}, GOOD_URL, None),
+    ("a-fourth-redirect", "dl-redirects", hops(4), GOOD_URL, None),
+    ("a-ninth-redirect", "dl-redirects", hops(9), GOOD_URL, None),
+    ("a-redirect-to-itself", "dl-redirects", {A_ZIP: redirect("/a.zip")}, GOOD_URL, None),
+    ("not-found", "dl-status", {A_ZIP: http(404, b"no", reason="Not Found")}, GOOD_URL, None),
+    ("a-server-error", "dl-status", {A_ZIP: http(500, b"no", reason="Error")}, GOOD_URL, None),
+    ("partial-content", "dl-status", {A_ZIP: http(206, b"no", reason="Partial")}, GOOD_URL, None),
+    ("continue-as-the-answer", "dl-status", {A_ZIP: http(100, b"", reason="Continue")}, GOOD_URL, None),
+    ("not-modified", "dl-status", {A_ZIP: http(304, b"", reason="Not Modified")}, GOOD_URL, None),
+    ("not-http", "dl-response", {A_ZIP: b"SSH-2.0-OpenSSH\r\n\r\n"}, GOOD_URL, None),
+    ("a-status-line-of-http-2", "dl-response", {A_ZIP: b"HTTP/2 200\r\n\r\n"}, GOOD_URL, None),
+    ("a-header-line-without-a-colon", "dl-response", {A_ZIP: b"HTTP/1.1 200 OK\r\nbad header\r\n\r\n"}, GOOD_URL, None),
+    ("a-folded-header", "dl-response", {A_ZIP: b"HTTP/1.1 200 OK\r\nX-A: a\r\n b\r\n\r\n"}, GOOD_URL, None),
+    ("a-header-that-never-ends", "dl-response", {A_ZIP: [b"HTTP/1.1 200 OK\r\n"] + [b"X-A: " + b"a" * 1000 + b"\r\n"] * 40}, GOOD_URL, None),
+    ("the-answer-ends-in-the-header", "dl-response", {A_ZIP: b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n"}, GOOD_URL, None),
+    ("a-content-encoding", "dl-response", {A_ZIP: http(200, b"abc", ["Content-Encoding: gzip"])}, GOOD_URL, None),
+    ("a-content-length-and-chunks", "dl-response",
+     {A_ZIP: b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"}, GOOD_URL, None),
+    ("a-transfer-encoding-that-is-not-only-chunked", "dl-response",
+     {A_ZIP: b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n"}, GOOD_URL, None),
+    ("two-different-content-lengths", "dl-response", {A_ZIP: b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabc"}, GOOD_URL, None),
+    ("a-content-length-that-is-no-number", "dl-response", {A_ZIP: b"HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\nabc"}, GOOD_URL, None),
+    ("a-body-shorter-than-its-length", "dl-response", {A_ZIP: b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc"}, GOOD_URL, None),
+    ("a-body-longer-than-its-length", "dl-response", {A_ZIP: b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nabc"}, GOOD_URL, None),
+    ("a-chunk-with-an-extension", "dl-response", {A_ZIP: b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3;x=y\r\nabc\r\n0\r\n\r\n"}, GOOD_URL, None),
+    ("a-chunk-size-that-is-no-number", "dl-response", {A_ZIP: b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nabc\r\n0\r\n\r\n"}, GOOD_URL, None),
+    ("a-chunk-that-does-not-end-in-crlf", "dl-response", {A_ZIP: b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabcXX0\r\n\r\n"}, GOOD_URL, None),
+    ("chunks-cut-short", "dl-response", {A_ZIP: b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nab"}, GOOD_URL, None),
+    ("a-content-length-over-32-mib", "dl-too-big", {A_ZIP: http(200, b"", ["Content-Length: %d" % MORE_THAN_32_MIB], length=False)}, GOOD_URL, None),
+    ("a-chunk-size-line-that-never-ends", "dl-response", {A_ZIP: b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + b"f" * 20000}, GOOD_URL, None),
+    ("the-connection-ends-in-a-chunk-size", "dl-response", {A_ZIP: b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3"}, GOOD_URL, None),
+    ("too-many-trailer-lines", "dl-response",
+     {A_ZIP: b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n" + b"X-T: 1\r\n" * 101 + b"\r\n"}, GOOD_URL, None),
+    ("a-chunk-over-32-mib", "dl-too-big", {A_ZIP: b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n" % MORE_THAN_32_MIB}, GOOD_URL, None),
+    ("the-server-stops-answering", "dl-timeout", {A_ZIP: [b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nab", TimeoutError()]}, GOOD_URL, None),
+    ("the-connection-breaks", "dl-unreachable", {A_ZIP: [b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nab", ConnectionResetError()]}, GOOD_URL, None),
+]
+
+
+class Network(unittest.TestCase):
+    """V4, with the resolver, the connector and the clock faked."""
+
+    def test_each_hostile_url_answer_or_address_is_refused_with_its_code(self):
+        for case, code, pages, url, answers in NET_CASES:
+            with self.subTest(case):
+                net, stop = refused_download(self, pages, code, url, answers)
+                if not pages and code in ("dl-scheme", "dl-url", "dl-host"):
+                    self.assertEqual((net.resolved, net.connected), ([], []), "refused before anything was looked up")
+                if code == "dl-host-private" and not pages:
+                    self.assertEqual(net.connected, [], "no connection to a host that has a private address")
+
+    def test_a_certificate_that_is_not_valid_is_refused(self):
+        net = FakeNet({A_ZIP: b""})
+
+        def connect(host, port, address, timeout):
+            raise ssl.SSLCertVerificationError("certificate verify failed")
+        net.connect = connect
+        with self.assertRaises(B.Stop) as caught:
+            net.downloader().fetch(GOOD_URL)
+        self.assertEqual(caught.exception.code, "dl-unreachable")
+
+    def test_every_code_of_the_download_has_a_case(self):
+        wanted = {code for code, (rule, _, _) in B.ARCHIVE_CODES.items() if rule == "V4"}
+        self.assertEqual(sorted(wanted - {code for _, code, _, _, _ in NET_CASES} - {"dl-hash", "dl-length"}), [])
+        ids = [case for case, *_ in NET_CASES]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_a_plain_download(self):
+        net, body = fetch({A_ZIP: http(200, b"hello")})
+        self.assertEqual(body, b"hello")
+        self.assertEqual(net.connected, [(GOOD_HOST, 443, GOOD_ADDRESS)])
+        self.assertEqual(net.resolved, [GOOD_HOST])
+        self.assertTrue(net.connections[0].closed)
+        self.assertEqual(net.connections[0].sent, (
+            b"GET /a.zip HTTP/1.1\r\nHost: files.example.org\r\nUser-Agent: crate-index-validator\r\nAccept: */*\r\n"
+            b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n"))
+
+    def test_a_redirect_may_have_a_query_and_it_is_sent_on_with_no_credentials_or_cookies(self):
+        query = "sp=r&sv=2018-11-09&se=2026-12-20T19%3A27%3A39Z&rscd=attachment%3B+filename%3Dx.zip&sig=ab%2Bc%3D&jwt=eyJ0e.eyJ1_2-3.sig-_"
+        net, body = fetch({A_ZIP: redirect("https://cdn.example.org/b.zip?" + query), ("cdn.example.org", "/b.zip?" + query): http(200, b"x")})
+        self.assertEqual(body, b"x")
+        sent = net.connections[1].sent
+        self.assertTrue(sent.startswith(b"GET /b.zip?" + query.encode() + b" HTTP/1.1\r\nHost: cdn.example.org\r\n"))
+        self.assertNotIn(b"Authorization", sent)
+        self.assertNotIn(b"Cookie", sent)
+        self.assertEqual(sent.count(b"\r\n"), 7)
+
+    def test_a_github_release_download_in_the_shape_that_github_answers_with(self):
+        """The release URL of the example record, one redirect to the host of GitHub's release assets with a long query."""
+        first = "https://github.com/someone/http/releases/download/v0.1.0/http-0.1.0.zip"
+        query = ("sp=r&sv=2018-11-09&sr=b&spr=https&se=2026-12-20T19%3A27%3A39Z&rscd=attachment%3B+filename%3Dhttp-0.1.0.zip"
+                 "&rsct=application%2Foctet-stream&skoid=aaaa-bbbb&sktid=cccc&skt=2026-12-20T19%3A26%3A55Z&sks=b&skv=2018-11-09"
+                 "&sig=Ab%2Fc%2BdEf%3D&jwt=" + "eyJ0eXAiOiJKV1QifQ." * 20 + "x-_")
+        asset = "/github-production-release-asset/123456/0a1b2c3d-1111-2222-3333-444455556666"
+        net = FakeNet({("github.com", "/someone/http/releases/download/v0.1.0/http-0.1.0.zip"): redirect("https://release-assets.githubusercontent.com" + asset + "?" + query, 302),
+                       ("release-assets.githubusercontent.com", asset + "?" + query): http(200, b"zip bytes")},
+                      {"github.com": ["140.82.112.3"], "release-assets.githubusercontent.com": ["185.199.108.133"]})
+        net.hosts = ["github.com", "release-assets.githubusercontent.com"]
+        self.assertEqual(net.downloader().fetch(first), b"zip bytes")
+        self.assertEqual([it[0] for it in net.connected], ["github.com", "release-assets.githubusercontent.com"])
+
+    def test_a_query_in_a_relative_redirect_is_kept_and_the_host_is_the_same(self):
+        net, body = fetch({A_ZIP: redirect("/b?x=1"), (GOOD_HOST, "/b?x=1"): http(200, b"b")})
+        self.assertEqual((body, net.resolved), (b"b", [GOOD_HOST, GOOD_HOST]))
+
+    def test_every_connection_is_to_port_443_and_the_request_names_the_host_only(self):
+        net, _ = fetch({A_ZIP: redirect("https://cdn.example.org/b.zip"), ("cdn.example.org", "/b.zip"): http(200, b"x")})
+        self.assertEqual([port for _, port, _ in net.connected], [443, 443])
+        self.assertIn(b"Host: files.example.org\r\n", net.connections[0].sent)
+        self.assertIn(b"Host: cdn.example.org\r\n", net.connections[1].sent)
+
+    def test_the_connection_goes_to_the_checked_address_and_not_to_the_name(self):
+        net, _ = fetch({A_ZIP: http(200, b"x")}, answers={GOOD_HOST: ["8.8.8.8", "8.8.4.4"]})
+        self.assertEqual(net.connected, [(GOOD_HOST, 443, "8.8.8.8")])
+        for host, port, address in net.connected:
+            self.assertNotEqual(address, host)
+            self.assertIsNone(B.address_problem(address))
+
+    def test_the_name_is_looked_up_once_so_a_changed_answer_does_not_matter(self):
+        """DNS rebinding: the second answer for the name is a private address. The name is not asked a second time."""
+        answers = iter([["8.8.8.8"], ["127.0.0.1"], ["127.0.0.1"]])
+        net = FakeNet({A_ZIP: http(200, b"x")})
+        net.resolve = lambda host, timeout: next(answers)
+        self.assertEqual(net.downloader().fetch(GOOD_URL), b"x")
+        self.assertEqual(net.connected, [(GOOD_HOST, 443, "8.8.8.8")])
+
+    def test_a_redirect_is_looked_up_and_checked_again(self):
+        net, body = fetch({A_ZIP: redirect("https://cdn.example.org/b.zip"), ("cdn.example.org", "/b.zip"): http(200, b"cdn")},
+                          answers={"cdn.example.org": ["1.1.1.1"]})
+        self.assertEqual(body, b"cdn")
+        self.assertEqual(net.resolved, [GOOD_HOST, "cdn.example.org"])
+        self.assertEqual(net.connected, [(GOOD_HOST, 443, GOOD_ADDRESS), ("cdn.example.org", 443, "1.1.1.1")])
+        self.assertTrue(all(it.closed for it in net.connections))
+
+    def test_the_first_address_may_fail_and_the_next_is_tried_but_only_a_checked_one(self):
+        net = FakeNet({A_ZIP: http(200, b"x")}, {GOOD_HOST: ["8.8.8.8", "1.1.1.1"]})
+        net.refuse_addresses = {"8.8.8.8"}
+        self.assertEqual(net.downloader().fetch(GOOD_URL), b"x")
+        self.assertEqual([it[2] for it in net.connected], ["8.8.8.8", "1.1.1.1"])
+        net = FakeNet({A_ZIP: http(200, b"x")}, {GOOD_HOST: ["8.8.8.8", "1.1.1.1"]})
+        net.refuse_addresses = {"8.8.8.8", "1.1.1.1"}
+        with self.assertRaises(B.Stop) as caught:
+            net.downloader().fetch(GOOD_URL)
+        self.assertEqual(caught.exception.code, "dl-unreachable")
+
+    def test_three_redirects_are_followed_and_the_fourth_is_not(self):
+        for count in (0, 1, 2, 3):
+            with self.subTest(count):
+                self.assertEqual(fetch(hops(count))[1], b"data")
+        net, stop = refused_download(self, hops(4), "dl-redirects")
+        self.assertEqual(len(net.connections), 4)
+
+    def test_every_redirect_status_is_followed(self):
+        for status in (301, 302, 303, 307, 308):
+            self.assertEqual(fetch({A_ZIP: redirect("/b", status), (GOOD_HOST, "/b"): http(200, b"b")})[1], b"b")
+
+    def test_a_redirect_to_a_host_that_is_not_listed_is_not_even_looked_up(self):
+        net, stop = refused_download(self, {A_ZIP: redirect("https://other.example.org/b.zip")}, "dl-host")
+        self.assertEqual(net.resolved, [GOOD_HOST])
+        net = FakeNet({A_ZIP: redirect("https://cdn.example.org/b.zip"), ("cdn.example.org", "/b.zip"): http(200, b"x")})
+        net.hosts = [GOOD_HOST]
+        with self.assertRaises(B.Stop) as caught:
+            net.downloader().fetch(GOOD_URL)
+        self.assertEqual(caught.exception.code, "dl-host")
+
+    def test_no_word_of_the_server_is_in_a_reason(self):
+        mark = "secretmark"
+        pages = [
+            ({A_ZIP: redirect("https://%s.example.org/x" % mark)}, "dl-host"), ({A_ZIP: redirect("http://%s.example.org/x" % mark)}, "dl-scheme"),
+            ({A_ZIP: redirect("ftp://%s/" % mark)}, "dl-scheme"), ({A_ZIP: redirect("//%s.example.org/" % mark)}, "dl-redirect-form"),
+            ({A_ZIP: redirect(mark + ".zip")}, "dl-redirect-form"), ({A_ZIP: redirect("https://cdn.example.org/%s?a=%%zz" % mark)}, "dl-url"),
+            ({A_ZIP: redirect("https://cdn.example.org:99/" + mark)}, "dl-url"), ({A_ZIP: http(404, b"", reason=mark)}, "dl-status"),
+            ({A_ZIP: b"HTTP/1.1 200 OK\r\n%s\r\n\r\n" % mark.encode()}, "dl-response"),
+            ({A_ZIP: http(200, b"x", ["Content-Encoding: " + mark])}, "dl-response"),
+            ({A_ZIP: b"HTTP/1.1 200 OK\r\nTransfer-Encoding: %s\r\n\r\n" % mark.encode()}, "dl-response"),
+            ({A_ZIP: b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%s\r\n" % mark.encode()}, "dl-response"),
+            ({A_ZIP: http(302, b"", ["Location: " + mark * 300], reason="Found")}, "dl-redirect-form"),
+        ]
+        for page, code in pages:
+            with self.subTest(code=code):
+                refused_download(self, page, code)  # the helper looks for the mark
+        for address in (mark, "%s::1" % mark, "1.1.1.1 " + mark):
+            refused_download(self, {}, "dl-host-private", answers={GOOD_HOST: [address]})
+        refused_download(self, {}, "dl-unreachable", answers={GOOD_HOST: OSError(mark)})
+
+    def test_chunked_and_close_delimited_bodies_and_pieces_of_any_size(self):
+        body = bytes(range(256)) * 20
+        self.assertEqual(fetch({A_ZIP: chunked(body, 700)})[1], body)
+        self.assertEqual(fetch({A_ZIP: chunked(body, 1)})[1], body)
+        self.assertEqual(fetch({A_ZIP: b"HTTP/1.1 200 OK\r\n\r\n" + body})[1], body)
+        page = http(200, body)
+        self.assertEqual(fetch({A_ZIP: [page[:20], page[20:300], page[300:]]})[1], body)
+        self.assertEqual(fetch({A_ZIP: [page[i:i + 1] for i in range(len(page))]})[1], body)
+        self.assertEqual(fetch({A_ZIP: b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\nX-T: 1\r\n\r\n"})[1], b"abc")
+        self.assertEqual(fetch({A_ZIP: b"HTTP/1.0 200 OK\r\nContent-Encoding: identity\r\nContent-Length: 0\r\n\r\n"})[1], b"")
+
+    def test_a_body_of_exactly_32_mib_is_taken(self):
+        self.assertEqual(len(fetch({A_ZIP: http(200, bytes(32 << 20))})[1]), 32 << 20)
+        self.assertEqual(len(fetch({A_ZIP: chunked(bytes(32 << 20), 1 << 20)})[1]), 32 << 20)
+
+    def test_one_byte_over_32_mib_is_refused_while_the_body_is_read(self):
+        """A server that never stops: the read ends at the first byte past the limit, and does not go on to the end."""
+        head = b"HTTP/1.1 200 OK\r\n\r\n"
+        net, _ = refused_download(self, {A_ZIP: [head] + [lambda: bytes(1 << 20)] * 100}, "dl-too-big")
+        self.assertEqual(net.served, len(head) + (32 << 20) + 1)
+        head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        net, _ = refused_download(self, {A_ZIP: [head] + [lambda: b"100000\r\n" + bytes(1 << 20) + b"\r\n"] * 100}, "dl-too-big")
+        self.assertLess(net.served, len(head) + (34 << 20))
+        refused_download(self, {A_ZIP: http(200, bytes(MORE_THAN_32_MIB))}, "dl-too-big")
+        refused_download(self, {A_ZIP: chunked(bytes(MORE_THAN_32_MIB), 1 << 20)}, "dl-too-big")
+
+    def test_a_content_length_over_the_limit_is_refused_before_one_byte_of_the_body(self):
+        head = http(200, b"", ["Content-Length: %d" % MORE_THAN_32_MIB], length=False)
+        net, _ = refused_download(self, {A_ZIP: [head, lambda: bytes(1 << 20)]}, "dl-too-big")
+        self.assertEqual(net.served, len(head))
+
+    def test_the_size_of_the_record_stops_the_read_at_the_first_byte_past_it(self):
+        head = b"HTTP/1.1 200 OK\r\n\r\n"
+        net, _ = refused_download(self, {A_ZIP: [head] + [lambda: bytes(1 << 16)] * 100000}, "dl-length", size=1000)
+        self.assertEqual(net.served, len(head) + 1001)
+        refused_download(self, {A_ZIP: http(200, bytes(1001))}, "dl-length", size=1000)
+        refused_download(self, {A_ZIP: chunked(bytes(1001), 500)}, "dl-length", size=1000)
+        self.assertEqual(len(fetch({A_ZIP: http(200, bytes(1000))}, size=1000)[1]), 1000)
+        self.assertEqual(len(fetch({A_ZIP: http(200, bytes(999))}, size=1000)[1]), 999)  # shorter: the length check comes after
+
+    def test_the_time_limit_is_for_the_whole_download_not_for_each_read(self):
+        """Each read is quick (one second) and the body is endless: the limit still ends it."""
+        head = http(200, b"", ["Content-Length: 1000000"], length=False)
+        net, _ = refused_download(self, {A_ZIP: [head] + [lambda: b"x"] * 10000}, "dl-timeout", tick=1.0, seconds=30)
+        self.assertLessEqual(net.served, len(head) + 30)
+        self.assertGreaterEqual(net.clock.now - 1000.0, 30)
+
+    def test_a_read_that_ends_after_the_limit_is_too_late_even_if_nothing_more_is_needed(self):
+        refused_download(self, {A_ZIP: http(200, b"complete in one piece")}, "dl-timeout", tick=100.0, seconds=60)
+
+    def test_a_server_that_is_slow_in_the_header_is_stopped(self):
+        refused_download(self, {A_ZIP: [b"HTTP/1.1 200 OK\r\n"] + [lambda: b"X: y\r\n"] * 1000}, "dl-timeout", tick=1.0, seconds=20)
+
+    def test_redirects_share_the_one_time_limit(self):
+        refused_download(self, hops(3), "dl-timeout", tick=5.0, seconds=12)
+
+    def test_the_lookup_is_inside_the_time_limit(self):
+        net = FakeNet({A_ZIP: http(200, b"x")})
+        net.lookup_seconds = 100.0
+        with self.assertRaises(B.Stop) as caught:
+            net.downloader(seconds=60).fetch(GOOD_URL)
+        self.assertEqual(caught.exception.code, "dl-timeout")
+        self.assertEqual(net.connected, [], "no connection after a lookup that took the whole time")
+        # the limit that nobody names is 60 seconds
+        net = FakeNet({A_ZIP: http(200, b"x")})
+        net.lookup_seconds = 59.0
+        self.assertEqual(net.downloader().fetch(GOOD_URL), b"x")
+        net = FakeNet({A_ZIP: http(200, b"x")})
+        net.lookup_seconds = 61.0
+        with self.assertRaises(B.Stop) as caught:
+            net.downloader().fetch(GOOD_URL)
+        self.assertEqual(caught.exception.code, "dl-timeout")
+
+    def test_the_lookup_gets_the_time_that_is_left_and_a_lookup_that_gives_up_is_a_timeout(self):
+        net = FakeNet({A_ZIP: redirect("https://cdn.example.org/b.zip"), ("cdn.example.org", "/b.zip"): http(200, b"x")})
+        net.lookup_seconds = 10.0
+        net.downloader(seconds=60).fetch(GOOD_URL)
+        self.assertEqual(net.lookup_timeouts, [60.0, 50.0])
+        net = FakeNet({A_ZIP: http(200, b"x")}, {GOOD_HOST: TimeoutError("the lookup took too long")})
+        with self.assertRaises(B.Stop) as caught:
+            net.downloader().fetch(GOOD_URL)
+        self.assertEqual(caught.exception.code, "dl-timeout")
+
+    def test_a_failed_download_is_one_refusal_and_not_a_retry(self):
+        addresses = ["8.8.8.8", "1.1.1.1", "9.9.9.9", "8.8.4.4", "4.4.4.4"]
+        net = FakeNet({A_ZIP: http(200, b"x")}, {GOOD_HOST: addresses})
+        net.refuse_addresses = set(addresses)
+        with self.assertRaises(B.Stop) as caught:
+            net.downloader().fetch(GOOD_URL)
+        self.assertEqual(caught.exception.code, "dl-unreachable")
+        self.assertEqual(net.resolved, [GOOD_HOST], "one lookup")
+        self.assertEqual(len(net.connected), 4, "at most four addresses of that one lookup")
+
+    def test_the_connection_gets_the_time_that_is_left(self):
+        net = FakeNet({A_ZIP: http(200, b"x")}, tick=1.0)
+        seconds, original = [], net.connect
+        net.connect = lambda host, port, address, timeout: seconds.append(timeout) or original(host, port, address, timeout)
+        net.downloader(seconds=30).fetch(GOOD_URL)
+        self.assertEqual(seconds, [30.0])
+        times = net.connections[0].timeouts
+        self.assertTrue(times and all(0 < t <= 30 for t in times))
+        self.assertEqual(times, sorted(times, reverse=True))
+
+    def test_time_runs_out_between_two_addresses(self):
+        net = FakeNet({A_ZIP: http(200, b"x")}, {GOOD_HOST: ["8.8.8.8", "1.1.1.1"]})
+
+        def connect(host, port, address, timeout):
+            net.clock.now += 100
+            raise ConnectionRefusedError()
+        net.connect = connect
+        with self.assertRaises(B.Stop) as caught:
+            net.downloader(seconds=60).fetch(GOOD_URL)
+        self.assertEqual(caught.exception.code, "dl-timeout")
+
+    def test_a_connection_that_breaks_when_the_request_is_sent_or_closed(self):
+        net = FakeNet({A_ZIP: http(200, b"x")})
+        original = net.connect
+
+        def connect(host, port, address, timeout):
+            connection = original(host, port, address, timeout)
+
+            def broken(data):
+                raise BrokenPipeError()
+            connection.sendall = broken
+            return connection
+        net.connect = connect
+        with self.assertRaises(B.Stop) as caught:
+            net.downloader().fetch(GOOD_URL)
+        self.assertEqual(caught.exception.code, "dl-unreachable")
+        net = FakeNet({A_ZIP: http(200, b"x")})
+        original = net.connect
+
+        def connect(host, port, address, timeout):
+            connection = original(host, port, address, timeout)
+            connection.close = lambda: (_ for _ in ()).throw(OSError("already closed"))
+            return connection
+        net.connect = connect
+        self.assertEqual(net.downloader().fetch(GOOD_URL), b"x")
+
+    def test_the_time_a_connection_takes_counts(self):
+        net = FakeNet({A_ZIP: http(200, b"x")})
+        original = net.connect
+        net.connect = lambda host, port, address, timeout: setattr(net.clock, "now", net.clock.now + 100) or original(host, port, address, timeout)
+        with self.assertRaises(B.Stop) as caught:
+            net.downloader(seconds=60).fetch(GOOD_URL)
+        self.assertEqual(caught.exception.code, "dl-timeout")
+
+    def test_download_archive_checks_the_hash_and_the_length_against_the_record(self):
+        data = zip_bytes(base())
+        record = record_for(data)
+        pages = {("example.org", "/larger-0.1.0.zip"): http(200, data)}
+        net = FakeNet(pages)
+        self.assertEqual(B.download_archive(net.downloader(), record), data)
+        self.assertEqual(net.resolved, ["example.org"], "the url of the record is the one that is fetched")
+        for change, code in ((dict(sha256="0" * 64), "dl-hash"), (dict(size=len(data) + 1), "dl-length"), (dict(size=len(data) - 1), "dl-length")):
+            with self.subTest(change):
+                with self.assertRaises(B.Stop) as caught:
+                    B.download_archive(FakeNet(pages).downloader(), dict(record, **change))
+                self.assertEqual(caught.exception.code, code)
+
+    def test_check_download_gives_the_hash_of_what_came_even_when_it_is_refused(self):
+        data = zip_bytes(base())
+        record = record_for(data)
+        pages = {("example.org", "/larger-0.1.0.zip"): http(200, data)}
+        verdict, digest = B.check_download(FakeNet(pages).downloader(), NAME, record)
+        self.assertEqual((verdict.status, digest), ("ok", hashlib.sha256(data).hexdigest()))
+        verdict, digest = B.check_download(FakeNet(pages).downloader(), NAME, dict(record, sha256="0" * 64))
+        self.assertEqual((verdict.status, verdict.code, digest), ("refuse", "dl-hash", hashlib.sha256(data).hexdigest()))
+        bad = zip_bytes(base([entry(PREFIX + "/../escape", b"x")]))
+        verdict, digest = B.check_download(FakeNet({("example.org", "/larger-0.1.0.zip"): http(200, bad)}).downloader(), NAME, record_for(bad))
+        self.assertEqual((verdict.code, digest), ("zip-name-dots", hashlib.sha256(bad).hexdigest()))
+        verdict, digest = B.check_download(FakeNet({}, {"example.org": ["10.0.0.1"]}).downloader(), NAME, record)
+        self.assertEqual((verdict.code, digest), ("dl-host-private", None))
+
+    def test_a_download_then_the_archive_rules_are_one_chain(self):
+        data = zip_bytes(base([entry(PREFIX + "/../escape", b"x")]))
+        record = record_for(data)
+        got = B.download_archive(FakeNet({("example.org", "/larger-0.1.0.zip"): http(200, data)}).downloader(), record)
+        with self.assertRaises(B.Stop) as caught:
+            B.check_archive(got, NAME, VERS, record)
+        self.assertEqual(caught.exception.code, "zip-name-dots")
+
+
+class Addresses(unittest.TestCase):
+    NOT_PUBLIC = [
+        "0.0.0.0", "0.1.2.3", "10.0.0.1", "10.255.255.255", "100.64.0.1", "100.127.255.255", "127.0.0.1", "127.255.255.254", "169.254.169.254",
+        "172.16.0.1", "172.31.255.255", "192.0.0.1", "192.0.2.1", "192.88.99.1", "192.168.0.1", "198.18.0.1", "198.19.255.255", "198.51.100.1",
+        "203.0.113.1", "224.0.0.1", "239.255.255.255", "240.0.0.1", "255.255.255.255", "168.63.129.16",
+        "::", "::1", "::2", "::7f00:1", "::127.0.0.1", "fe80::1", "fe80::1%eth0", "febf::1", "fc00::1", "fd12:3456::1", "fec0::1", "ff02::1", "ff0e::1",
+        "100::1", "2001:db8::1", "2001::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "2001:10::1", "2002::1", "2002:a00:1::1", "2002:808:808::1",
+        "2002:7f00:1::1", "3fff::1", "64:ff9b:1::1",
+        "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254", "::ffff:192.168.0.1", "::ffff:0.0.0.0", "::ffff:7f00:1",
+        "64:ff9b::a00:1", "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b::c0a8:1",
+        # what carries a public IPv4 address, or is outside 2000::/3, is refused too
+        "::ffff:8.8.8.8", "::ffff:1.1.1.1", "64:ff9b::808:808", "64:ff9b::101:101", "::8.8.8.8", "::808:808", "2002:808:808::1",
+        "4000::1", "8000::1", "c000::1", "e000::1", "3fff:fff::1", "192.88.99.255", "224.0.0.251", "239.1.1.1",
+        "", " ", "localhost", "example.org", "1.2.3", "256.1.1.1", "1.2.3.4.5", "0x7f.0.0.1", "127.1", "2130706433", "[::1]", "::1/128", "1.1.1.1 ",
+    ]
+    PUBLIC = ["1.1.1.1", "8.8.8.8", "93.184.216.34", "168.63.129.15", "168.63.129.17",
+              "100.63.255.255", "100.128.0.1", "172.15.255.255", "172.32.0.1", "192.0.1.1", "192.169.0.1",
+              "198.17.255.255", "198.20.0.1", "223.255.255.255", "2606:4700:4700::1111", "2a00:1450:4001::200e", "2620:fe::fe",
+              "2001:4860:4860::8888", "2600::1", "2a03:2880::1", "2400:cb00::1"]
+
+    def test_what_is_not_public(self):
+        for address in self.NOT_PUBLIC:
+            with self.subTest(address):
+                self.assertIsNotNone(B.address_problem(address))
+
+    def test_what_is_public(self):
+        for address in self.PUBLIC:
+            with self.subTest(address):
+                self.assertIsNone(B.address_problem(address))
+
+    SPECIAL = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24",
+               "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
+               "168.63.129.16/32", "::/3", "4000::/2", "8000::/1", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20", "fc00::/7"]
+
+    def test_each_special_range_is_refused_at_its_edges_and_middle(self):
+        """The table is written out here, apart from the module's own, and holds on every Python the gate runs."""
+        import ipaddress
+        for text in self.SPECIAL:
+            net = ipaddress.ip_network(text)
+            for ip in (net[0], net[-1], net[net.num_addresses // 2]):
+                with self.subTest(text, ip=str(ip)):
+                    self.assertIsNotNone(B.address_problem(str(ip)))
+
+    def test_what_is_just_outside_a_special_range_is_taken(self):
+        for address in ("9.255.255.255", "11.0.0.0", "100.63.255.255", "100.128.0.0", "126.255.255.255", "128.0.0.0", "169.253.255.255", "169.255.0.0",
+                        "172.15.255.255", "172.32.0.0", "192.0.1.0", "192.167.255.255", "192.169.0.0", "198.17.255.255", "198.20.0.0", "223.255.255.254",
+                        "168.63.129.15", "168.63.129.17"):
+            with self.subTest(address):
+                self.assertIsNone(B.address_problem(address))
+
+    def test_an_ipv6_address_is_taken_only_in_2000_3(self):
+        for text in ("2000::1", "2606:4700:4700::1111", "3fee::1"):
+            self.assertIsNone(B.address_problem(text), text)
+        for text in ("1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "4000::", "ffff::1"):
+            self.assertIsNotNone(B.address_problem(text), text)
+
+    def test_the_ranges_that_the_python_version_may_not_know_are_in_the_module_s_own_list(self):
+        import ipaddress
+        for text in ("168.63.129.16/32", "192.88.99.0/24", "3fff::/20"):
+            self.assertIn(ipaddress.ip_network(text), B._ALSO_NOT_PUBLIC)
+
+    def test_the_reason_is_a_fixed_text_that_names_no_address(self):
+        for address in ("::ffff:10.0.0.1", "64:ff9b::7f00:1", "10.0.0.1", "fe80::1%eth0", "not an address"):
+            self.assertNotIn(address.split("%")[0], B.address_problem(address))
+
+
 class ArchiveCommand(unittest.TestCase):
     """`crate_index.py archive`: the same checks from the command line."""
 
@@ -1188,6 +1984,7 @@ class ArchiveCommand(unittest.TestCase):
             self.assertEqual(self.run_cli("archive", NAME, record, "--file", tmp + "/nope")[0], 3)
             self.assertEqual(self.run_cli("archive", NAME, tmp + "/nope", "--file", path)[0], 3)
             self.assertEqual(self.run_cli("archive", NAME, record)[0], 3)
+            self.assertEqual(self.run_cli("archive", NAME, record, "--file", path, "--download")[0], 3)
             Path(record).write_bytes(B.build_yank("0.1.0", "x"))
             code, _, err = self.run_cli("archive", NAME, record, "--file", path)
             self.assertEqual(code, 3)
@@ -1199,8 +1996,150 @@ class ArchiveCommand(unittest.TestCase):
             Path(record).write_bytes(b"x" * 5000 + b"\n")
             self.assertEqual(self.run_cli("archive", NAME, record, "--file", path)[0], 3)
 
-    def test_nothing_in_the_module_can_reach_the_network_or_run_a_program(self):
-        self.assertNotRegex(SOURCE, r"(?m)^\s*(import|from)\s+(socket|ssl|ipaddress|urllib|http|subprocess|requests|shutil)\b")
+    HEAD = "0123456789abcdef0123456789abcdef01234567"
+
+    def index_with_hosts(self, tmp, name="main", hosts="example.org\n"):
+        index = Path(tmp) / name
+        index.mkdir()
+        if hosts is not None:
+            (index / "hosts.txt").write_text(hosts, newline="")
+        return str(index)
+
+    def test_download_uses_the_url_of_the_record_with_the_system_functions(self):
+        data = zip_bytes(base())
+        net = FakeNet({("example.org", "/larger-0.1.0.zip"): http(200, data)})
+        with tempfile.TemporaryDirectory() as tmp:
+            record, _ = self.files(tmp, data)
+            index = self.index_with_hosts(tmp)
+            with mock.patch.object(B, "system_resolve", net.resolve), mock.patch.object(B, "system_connect", net.connect):
+                code, out, err = self.run_cli("archive", NAME, record, "--download", "--index", index)
+                self.assertEqual((code, err), (0, ""))
+                self.assertTrue(out.startswith("ok: "), out)
+                self.assertEqual(net.resolved, ["example.org"])
+                net.answers["example.org"] = ["127.0.0.1"]
+                code, out, _ = self.run_cli("archive", NAME, record, "--download", "--index", index)
+                self.assertEqual((code, out.split(":")[0]), (1, "refuse dl-host-private"))
+
+    def test_the_json_has_number_head_archive_hash_and_verdict_for_every_way_it_ends(self):
+        data = zip_bytes(base())
+        digest = hashlib.sha256(data).hexdigest()
+        net = FakeNet({("example.org", "/larger-0.1.0.zip"): http(200, data)})
+        keys = ["number", "head", "archive_sha256", "status", "code", "rule", "detail"]
+        with tempfile.TemporaryDirectory() as tmp:
+            record, path = self.files(tmp, data)
+            index = self.index_with_hosts(tmp)
+            args = ("--number", "17", "--head", self.HEAD, "--json")
+            with mock.patch.object(B, "system_resolve", net.resolve), mock.patch.object(B, "system_connect", net.connect):
+                code, out, err = self.run_cli("archive", NAME, record, "--download", "--index", index, *args)
+                got = json.loads(out)
+                self.assertEqual((code, err, list(got)), (0, "", keys))
+                self.assertEqual((got["number"], got["head"], got["archive_sha256"], got["status"], got["code"], got["rule"]),
+                                 (17, self.HEAD, digest, "ok", "", ""))
+                # a hash that is not the record's: refused, and the hash of what came is still there
+                other, _ = self.files(tmp, data, dict(record_for(data), sha256="1" * 64))
+                code, out, _ = self.run_cli("archive", NAME, other, "--download", "--index", index, *args)
+                got = json.loads(out)
+                self.assertEqual((code, got["code"], got["rule"], got["archive_sha256"], got["number"], got["head"]),
+                                 (1, "dl-hash", "V4", digest, 17, self.HEAD))
+                # a refusal before any byte came: the hash is null
+                net.answers["example.org"] = ["10.0.0.1"]
+                code, out, _ = self.run_cli("archive", NAME, record, "--download", "--index", index, *args)
+                got = json.loads(out)
+                self.assertEqual((code, got["code"], got["archive_sha256"], got["number"]), (1, "dl-host-private", None, 17))
+                # an index with no hosts.txt: a refusal with the same keys
+                code, out, _ = self.run_cli("archive", NAME, record, "--download", "--index", self.index_with_hosts(tmp, "nohosts", None), *args)
+                got = json.loads(out)
+                self.assertEqual((code, list(got), got["code"], got["archive_sha256"], got["number"], got["head"]),
+                                 (1, keys, "hosts-invalid", None, 17, self.HEAD))
+            # --file: the same keys, the hash of the file, and number and head null when they are not given
+            record, path = self.files(tmp, data)
+            code, out, _ = self.run_cli("archive", NAME, record, "--file", path, "--json")
+            got = json.loads(out)
+            self.assertEqual((code, list(got), got["number"], got["head"], got["archive_sha256"], got["status"]), (0, keys, None, None, digest, "ok"))
+
+    def test_download_needs_the_index_and_the_options_must_be_well_formed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record, path = self.files(tmp, zip_bytes(base()))
+            self.assertEqual(self.run_cli("archive", NAME, record, "--download")[0], 3)
+            for bad in (("--number", "x"), ("--number", "-1"), ("--head", "abc"), ("--head", self.HEAD.upper()), ("--head", self.HEAD + "0")):
+                self.assertEqual(self.run_cli("archive", NAME, record, "--file", path, *bad)[0], 3, bad)
+
+    def test_a_hosts_file_that_is_not_valid_is_a_refusal_of_the_download(self):
+        data = zip_bytes(base())
+        net = FakeNet({("example.org", "/larger-0.1.0.zip"): http(200, data)})
+        with tempfile.TemporaryDirectory() as tmp:
+            record, _ = self.files(tmp, data)
+            with mock.patch.object(B, "system_resolve", net.resolve), mock.patch.object(B, "system_connect", net.connect):
+                for number, text in enumerate(("example.org", "Example.org\n", "example.org\nexample.org\n", "10.0.0.1\n", "a/b.org\n", "\n"), 1):
+                    index = self.index_with_hosts(tmp, "main%d" % number, text)
+                    code, out, _ = self.run_cli("archive", NAME, record, "--download", "--index", index)
+                    self.assertEqual((code, out.split(":")[0]), (1, "refuse hosts-invalid"), text)
+        self.assertEqual(net.resolved, [], "nothing was looked up")
+
+    def test_a_host_that_hosts_txt_does_not_list_is_refused_before_a_lookup(self):
+        data = zip_bytes(base())
+        net = FakeNet({("example.org", "/larger-0.1.0.zip"): http(200, data)})
+        with tempfile.TemporaryDirectory() as tmp:
+            record, _ = self.files(tmp, data)
+            index = self.index_with_hosts(tmp, hosts="github.com\n")
+            with mock.patch.object(B, "system_resolve", net.resolve), mock.patch.object(B, "system_connect", net.connect):
+                code, out, _ = self.run_cli("archive", NAME, record, "--download", "--index", index)
+        self.assertEqual((code, out.split(":")[0]), (1, "refuse dl-host"))
+        self.assertEqual(net.resolved, [])
+
+    def test_system_resolve_gives_up_on_a_lookup_that_hangs_and_passes_the_rest_on(self):
+        import threading
+        release = threading.Event()
+
+        def hang(*args, **kw):
+            release.wait(10)
+            return []
+        with mock.patch.object(socket, "getaddrinfo", hang):
+            started = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                B.system_resolve("files.example.org", 0.2)
+            self.assertLess(time.monotonic() - started, 5)
+        release.set()
+        one, two = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 0)), (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 0))
+        with mock.patch.object(socket, "getaddrinfo", lambda *args, **kw: [one, two, one]):
+            self.assertEqual(B.system_resolve("files.example.org", 5), ["1.1.1.1", "8.8.8.8"])
+        with mock.patch.object(socket, "getaddrinfo", side_effect=socket.gaierror(-2, "no name")):
+            with self.assertRaises(socket.gaierror):
+                B.system_resolve("files.example.org", 5)
+
+    def test_system_connect_goes_to_the_address_with_tls_for_the_name_and_a_floor_of_1_2(self):
+        calls = {}
+
+        class Sock:
+            closed = False
+
+            def settimeout(self, seconds):
+                calls["settimeout"] = seconds
+
+            def close(self):
+                self.closed = True
+
+        class Context:
+            def wrap_socket(self, sock, server_hostname):
+                calls["server_hostname"] = server_hostname
+                return ("tls", sock)
+        context = Context()
+        sock = Sock()
+        with mock.patch.object(socket, "create_connection", lambda address, timeout: calls.update(address=address, timeout=timeout) or sock), \
+                mock.patch.object(ssl, "create_default_context", lambda: context):
+            got = B.system_connect("files.example.org", 443, "93.184.216.34", 12.5)
+        self.assertEqual(got, ("tls", sock))
+        self.assertEqual((calls["address"], calls["timeout"], calls["server_hostname"]), (("93.184.216.34", 443), 12.5, "files.example.org"))
+        self.assertEqual(context.minimum_version, ssl.TLSVersion.TLSv1_2)
+
+        class Failing(Context):
+            def wrap_socket(self, sock, server_hostname):
+                raise ssl.SSLCertVerificationError("no")
+        sock = Sock()
+        with mock.patch.object(socket, "create_connection", lambda address, timeout: sock), mock.patch.object(ssl, "create_default_context", Failing):
+            with self.assertRaises(ssl.SSLCertVerificationError):
+                B.system_connect("files.example.org", 443, "93.184.216.34", 5)
+        self.assertTrue(sock.closed, "the socket is closed when TLS fails")
 
     def test_explain_archive_lists_each_code_once(self):
         code, out, _ = self.run_cli("--explain-archive")
@@ -1208,6 +2147,16 @@ class ArchiveCommand(unittest.TestCase):
         lines = out.splitlines()
         self.assertEqual([line.split()[0] for line in lines], list(B.ARCHIVE_CODES))
         self.assertEqual(self.run_cli("--explain")[1].splitlines()[0].split()[0], next(iter(B.CODES)))
+
+    def test_only_the_two_real_network_functions_touch_a_socket(self):
+        """socket and ssl are imported inside system_resolve and system_connect, and nowhere else, so that no other path can
+        reach the network. Both are run by tests with the standard library's calls replaced, and by none against a real server."""
+        self.assertEqual(re.findall(r"(?m)^(?:import|from)\s+(?:socket|ssl|threading)\b", SOURCE), [])
+        self.assertEqual(re.findall(r"(?m)^    import (socket|ssl|threading)$", SOURCE), ["socket", "threading", "socket", "ssl"])
+        inside = {node.name for node in ast.walk(ast.parse(SOURCE)) if isinstance(node, ast.FunctionDef) and any(
+            isinstance(it, ast.Import) and any(name.name in ("socket", "ssl") for name in it.names) for it in ast.walk(node))}
+        self.assertEqual(inside, {"system_resolve", "system_connect"})
+
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Damage and nonsense: the checker only ever says yes or refuses with a code of its own.
@@ -1338,12 +2287,13 @@ class Damage(unittest.TestCase):
             self.assertLess(peak, 16 << 20)
 
     @staticmethod
-    def deep_names(count, length=1000):
-        """Entries named NAME-VERS/<four letters>/a/a/.../a: no two share a prefix, so a check that makes a string for each
-        prefix of each name needs about count * length * length / 4 bytes (the old `_names` took 280 MiB for 1,000)."""
+    def deep_names(count, length=B.MOST_NAME_BYTES):
+        """Entries named NAME-VERS/<four letters>/aaa.../aaa...: no two share a prefix, and each name is as long as a name may
+        be, so a check that makes a string for each prefix of each name needs about count * length * parts bytes."""
         letters = itertools.product(string.ascii_lowercase, repeat=4)
         names = [PREFIX + "/" + "".join(four) for _, four in zip(range(count), letters)]
-        return [entry(PREFIX + "/Rattle.json", manifest_bytes())] + [entry(it + "/a" * ((length - len(it)) // 2)) for it in names]
+        part = "/" + "a" * 40
+        return [entry(PREFIX + "/Rattle.json", manifest_bytes())] + [entry(it + part * ((length - len(it)) // len(part))) for it in names]
 
     def test_names_that_are_deep_and_all_different_need_memory_of_their_own_size_only(self):
         import tracemalloc

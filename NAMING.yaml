@@ -1,0 +1,75 @@
+# How Open Rattle names things. .github/scripts/naming.py --check enforces it in CI (the repo checks job).
+# Every entry under rust_names, words and retired is one line of JSON; naming.py reads them line by line.
+schema: naming-v1
+document: NAMING
+title: Naming
+purpose: "Open Rattle follows Rust in naming. When Rust has a word for a thing, we use Rust's word. When Rust has none, we use a plain English word that says what the thing does. Never invent a name: no brand, nickname, mascot or pun, for a tool, file, folder, crate, command or concept. A newcomer from Rust should read each name and know the thing."
+enforcement:
+  words-only: "Each folder in stack/ and each rattle/bazel/*.bzl file is named only with words from `words` below (split on - and _, trailing digits ignored). To add a word, add its entry in the same pull request, with Rust's term or the plain meaning."
+  retired-stay-retired: "A name under `retired` may not come back, except in the files its entry lists (the history of the decision)."
+  check: python3 -B .github/scripts/naming.py --check
+rust_names:
+  - {"ours": "`cargo rattle` (the program `cargo-rattle`)", "rust": "`cargo`", "what": "The package manager. Cargo runs any `cargo-NAME` on `PATH` as `cargo NAME`"}
+  - {"ours": "crate", "rust": "crate", "what": "One unit of code that compiles alone"}
+  - {"ours": "package", "rust": "package", "what": "An archive of crates with one manifest"}
+  - {"ours": "`Rattle.json`", "rust": "`Cargo.toml`", "what": "A package's manifest; JSON because Bazel's Starlark has no TOML reader"}
+  - {"ours": "`crates.openrattle.org`", "rust": "`crates.io`", "what": "The package index and its website"}
+  - {"ours": "`openrattleorg/crates-index`", "rust": "`rust-lang/crates.io-index`", "what": "The index repository"}
+  - {"ours": "`crates.bzl`", "rust": "(none)", "what": "The Bazel extension that fetches packages"}
+  - {"ours": "`std`", "rust": "`std`", "what": "The standard library"}
+words:
+  - {"word": "antt", "meaning": "AnTT, the upstream checker of Rattle proofs"}
+  - {"word": "app", "meaning": "An application"}
+  - {"word": "assets", "meaning": "Static files an app serves"}
+  - {"word": "auth", "meaning": "Authentication"}
+  - {"word": "cargo", "meaning": "Rust's package tool; ours is run through it"}
+  - {"word": "checked", "meaning": "Checked by a proof or test"}
+  - {"word": "choice", "meaning": "A choice between rules"}
+  - {"word": "client", "meaning": "The side that sends requests"}
+  - {"word": "cloud", "meaning": "Hosting in a cloud"}
+  - {"word": "compress", "meaning": "Compression"}
+  - {"word": "crates", "meaning": "Crates, as in Rust"}
+  - {"word": "crypto", "meaning": "Cryptography"}
+  - {"word": "datetime", "meaning": "Dates and times"}
+  - {"word": "db", "meaning": "Database"}
+  - {"word": "deploy", "meaning": "Deployment"}
+  - {"word": "dev", "meaning": "Development"}
+  - {"word": "docs", "meaning": "Documentation"}
+  - {"word": "files", "meaning": "Files served from a folder"}
+  - {"word": "foreign", "meaning": "Code from another language"}
+  - {"word": "http", "meaning": "HTTP"}
+  - {"word": "jobs", "meaning": "Background jobs"}
+  - {"word": "json", "meaning": "JSON"}
+  - {"word": "limits", "meaning": "Limits"}
+  - {"word": "live", "meaning": "Updated live from the server"}
+  - {"word": "log", "meaning": "Logging"}
+  - {"word": "logic", "meaning": "Logic (proofs)"}
+  - {"word": "malloc", "meaning": "Memory allocation"}
+  - {"word": "metrics", "meaning": "Metrics"}
+  - {"word": "middleware", "meaning": "Layers around request handlers"}
+  - {"word": "notes", "meaning": "The example notes app"}
+  - {"word": "postgres", "meaning": "PostgreSQL"}
+  - {"word": "primitives", "meaning": "Basic building blocks"}
+  - {"word": "proofs", "meaning": "Proofs"}
+  - {"word": "pwa", "meaning": "Progressive web app"}
+  - {"word": "rattle", "meaning": "Rattle, the language"}
+  - {"word": "rpc", "meaning": "Remote procedure calls"}
+  - {"word": "rules", "meaning": "Bazel rules"}
+  - {"word": "runfiles", "meaning": "Bazel runfiles"}
+  - {"word": "runtime", "meaning": "Async runtime, as in Rust"}
+  - {"word": "rust", "meaning": "Rust"}
+  - {"word": "safety", "meaning": "Safety checks"}
+  - {"word": "server", "meaning": "The side that answers requests"}
+  - {"word": "serverless", "meaning": "Functions run by a cloud on demand"}
+  - {"word": "session", "meaning": "User sessions and cookies"}
+  - {"word": "src", "meaning": "Source"}
+  - {"word": "state", "meaning": "App state"}
+  - {"word": "tls", "meaning": "TLS"}
+  - {"word": "trusted", "meaning": "Trusted code"}
+  - {"word": "ui", "meaning": "User interface"}
+  - {"word": "web", "meaning": "The web and browsers"}
+  - {"word": "ws", "meaning": "WebSockets"}
+retired:
+  - {"name": "buzztail", "instead": "`cargo rattle`, crates, `Rattle.json`, `crates.bzl`", "kept_only_in": ["rfcs/0000-packages.md", "MISTAKES.yaml", ".github/scripts/test_naming.py"]}
+  - {"name": "rattle-pkg", "instead": "`cargo rattle`", "kept_only_in": ["rfcs/0000-packages.md"]}
+  - {"name": "packages.openrattle.org", "instead": "`crates.openrattle.org`", "kept_only_in": []}

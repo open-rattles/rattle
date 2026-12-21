@@ -3,6 +3,8 @@
 
 //! The panic's text goes where the output went.
 
+// Linux only: it uses `linux::dup2` and expects the Linux `Broken pipe` text.
+#![targets("x86_64-linux")]
 #![dialect(Rust)]
 
 use std::io;

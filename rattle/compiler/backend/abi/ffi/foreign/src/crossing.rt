@@ -183,6 +183,20 @@ impl Crossing {
         })
     }
 
+    /// The same crossing, called in Microsoft's convention. A Windows program takes `extern "Rust"` shims and
+    /// `extern "C"` imports from a DLL that the platform's compiler built, so the platform's convention for them is that one.
+    /// An export or a call of a pointer keeps its own.
+    ///
+    /// What it promises: the function, name, symbol, header and slices of the result are those of `self`; the role is
+    /// the same; the convention is `Abi::Win64` if the role is `Import` or `ShimImport`, and what it was otherwise.
+    #[total]
+    pub fn in_platform_convention(mut self) -> Crossing {
+        if matches!(self.role, Role::Import | Role::ShimImport) {
+            self.abi = Abi::Win64;
+        }
+        self
+    }
+
     #[total]
     pub fn function(&self) -> ItemId {
         self.function

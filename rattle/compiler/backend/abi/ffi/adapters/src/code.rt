@@ -56,8 +56,8 @@ const PAGE_BYTES: u64 = 4096;
 const FIRST_KEPT_VECTOR: u8 = 6;
 
 /// `vmovups xmm, memory` and `vmovups memory, xmm`.
-const LOAD_VECTOR: u8 = 0x10;
-const STORE_VECTOR: u8 = 0x11;
+pub const LOAD_VECTOR: u8 = 0x10;
+pub const STORE_VECTOR: u8 = 0x11;
 
 /// Where the shim's frame holds `rdi` and `rsi`, after the ten registers of 16 bytes.
 const SAVED_VECTORS: i32 = 160;
@@ -158,7 +158,7 @@ fn kept_vector(index: u8) -> i32 {
 /// code that the adapters write other than through the assembler: the assembler's `LoadWide` and
 /// `StoreWide` take `ymm15` alone. A load into an `xmm` register clears the register's upper bits,
 /// which Microsoft's convention leaves with the callee.
-fn vector_move(opcode: u8, index: u8, offset: i32) -> Option<Code> {
+pub fn vector_move(opcode: u8, index: u8, offset: i32) -> Option<Code> {
     // Two-byte VEX prefix: `R` is inverted and set for `xmm0` to `xmm7`, the other bits mean no
     // second source, 128 bits and no mandatory prefix.
     let prefix = if index < 8 { 0xF8 } else { 0x78 };

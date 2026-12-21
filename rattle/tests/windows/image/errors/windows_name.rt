@@ -1,0 +1,13 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// `GetLastError` is a function of Windows in the closed list, and the DLL has one too. A name is one function: declared with
+// `extern "C"` it is refused, though the DLL exports it.
+unsafe extern "C" {
+    safe fn GetLastError() -> u32;
+}
+
+fn main() -> u8 {
+    println!("{}", GetLastError());
+    0
+}

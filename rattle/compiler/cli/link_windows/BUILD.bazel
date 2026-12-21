@@ -10,6 +10,7 @@ rattle_binary(
     cc_deps = [],
     proved = False,
     deps = [
+        "//compiler/backend/abi/ffi/adapters",
         "//compiler/backend/link/versions:link_versions",
         "//compiler/backend/windows",
         "//compiler/base",

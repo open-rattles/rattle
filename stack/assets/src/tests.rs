@@ -204,12 +204,21 @@ fn dotfiles_are_left_out_and_a_linked_folder_is_refused() {
     let (source, output) = site("dot", &[("a.png", "x"), (".env", "SECRET=1"), (".git/config", "x")]);
     let manifest = build(&source, &output).unwrap();
     assert_eq!(manifest.iter().map(|(name, _)| name).collect::<Vec<_>>(), ["a.png"]);
-    // Making a link needs a privilege on Windows, which a test can't count on.
+    let (source, output) = site("linked", &[("a/b.png", "x")]);
+    make_folder_link(&source.join("a"), &source.join("loop"));
+    assert_eq!(build(&source, &output), Err(AssetError::LinkedFolder { path: "loop".into() }));
+}
+
+/// Makes `link` a folder that leads to `target`. On Unix a symbolic link; on Windows a junction
+/// (`mklink /J`), because a symbolic link needs a privilege there that a test can't count on, and a
+/// junction needs none.
+fn make_folder_link(target: &Path, link: &Path) {
     #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
     {
-        let (source, output) = site("linked", &[("a/b.png", "x")]);
-        std::os::unix::fs::symlink(source.join("a"), source.join("loop")).unwrap();
-        assert_eq!(build(&source, &output), Err(AssetError::LinkedFolder { path: "loop".into() }));
+        let made = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().unwrap();
+        assert!(made.status.success(), "mklink /J failed: {}", String::from_utf8_lossy(&made.stdout));
     }
 }
 
@@ -262,4 +271,140 @@ fn a_rewritten_reference_is_quoted_and_escaped() {
     let image = manifest.get("b.png").unwrap();
     assert_eq!(written(&output, &manifest, "a.css"), format!("a {{ background: url(\"{image}?q=a\\\"b\") }}"));
     assert_eq!(named(&written(&output, &manifest, "a.css")), [format!("{image}?q=a\"b")]);
+}
+
+/// `sheet` minified, as text.
+fn minified(sheet: &str) -> String {
+    String::from_utf8(css::minify(sheet.as_bytes()).expect("minified")).unwrap()
+}
+
+#[test]
+fn minifying_takes_out_comments_and_whitespace_a_browser_does_not_need() {
+    assert_eq!(
+        minified("/* header */\n.a ,\n.b > .c {\n  color : red ;\n  margin: 0 auto;\n}\n\n@media screen and (min-width: 600px) {\n  .a { display: none; }\n}\n"),
+        ".a,.b > .c{color :red;margin:0 auto}@media screen and (min-width:600px){.a{display:none}}"
+    );
+    assert_eq!(minified("a { b: c; ; }"), "a{b:c;}");
+    assert_eq!(minified("a{b:calc( 1px + 2px );c:rgb( 1 , 2 , 3 )}"), "a{b:calc(1px + 2px);c:rgb(1,2,3)}");
+    assert_eq!(minified("a[ x = \"y\" ] { }"), "a[x = \"y\"]{}");
+    assert_eq!(minified("  \n\t "), "");
+}
+
+#[test]
+fn minifying_keeps_every_space_that_means_something() {
+    for sheet in [
+        "a :hover{}",
+        "a b{}",
+        "a .b #c [d]{}",
+        "@media screen and (color){}",
+        "a{margin:1px -2px}",
+        "a{width:calc(100% - 2px)}",
+        "a{grid-area:1 / 2}",
+        "a{color:red !important}",
+        "a{content:\"  two  spaces  \"}",
+        "@import url(a.css) screen;",
+        "a{--x:  a   b  }",
+    ] {
+        let got = minified(sheet);
+        let spaces = |s: &str| s.split(' ').filter(|w| !w.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+        assert!(
+            got.contains(' ') || !sheet.trim().contains(' '),
+            "{sheet:?} lost all its spaces: {got:?}"
+        );
+        if !sheet.contains('"') && !sheet.contains("--x") {
+            assert_eq!(spaces(&got), spaces(sheet), "{sheet:?} gave {got:?}");
+        }
+    }
+    assert_eq!(minified("a{content:\"  two  spaces  \"}"), "a{content:\"  two  spaces  \"}");
+}
+
+#[test]
+fn what_a_browser_keeps_as_written_is_kept_as_written() {
+    // A custom property's value, which a script reads as it was written.
+    assert_eq!(minified("a { --x :  a   b  ; color : red }"), "a{--x :  a   b;color :red}");
+    assert_eq!(minified("a { --y : { c : d } ; e : f }"), "a{--y : { c : d };e :f}");
+    // A declaration that waits for var(), env() or attr().
+    assert_eq!(minified("a { color : var( --x , red ) ; b : c }"), "a{color : var( --x , red );b :c}");
+    assert_eq!(minified("a { margin : env( safe-area-inset-top , 0 ) }"), "a{margin : env( safe-area-inset-top , 0 )}");
+    // The condition of @supports, but not its block.
+    assert_eq!(
+        minified("@supports (display : grid) and (not (x : y)) { a { b : c } }"),
+        "@supports (display : grid) and (not (x : y)){a{b :c}}"
+    );
+    // Inside a nested rule too.
+    assert_eq!(minified(".a { & .b { --z :  1  2 } }"), ".a{& .b{--z :  1  2}}");
+}
+
+#[test]
+fn a_comment_between_tokens_that_would_run_together_stays_as_an_empty_one() {
+    assert_eq!(minified("a/* x */b{}"), "a/**/b{}");
+    assert_eq!(minified("a{margin:1px/* x */2px}"), "a{margin:1px/**/2px}");
+    assert_eq!(minified("a{margin:1px/* x */-2px}"), "a{margin:1px/**/-2px}");
+    // Where they stay apart anyway, it goes.
+    assert_eq!(minified("a/* x */.b{}"), "a.b{}");
+    assert_eq!(minified("a{color:red/* x */!important}"), "a{color:red!important}");
+}
+
+#[test]
+fn license_comments_a_byte_order_mark_and_charset_are_kept() {
+    assert_eq!(minified("/*! MIT */\n/* gone */\na { }\n/*! end */"), "/*! MIT */a{}/*! end */");
+    assert_eq!(minified("\u{feff} a { }"), "\u{feff}a{}");
+    assert_eq!(minified("@charset \"utf-8\";\na { }"), "@charset \"utf-8\";a{}");
+    // Whitespace before it makes it no charset rule, and that stays so.
+    assert_eq!(minified("\n@charset \"utf-8\";"), " @charset \"utf-8\";");
+}
+
+#[test]
+fn a_sheet_with_a_broken_string_or_url_is_left_as_it_is() {
+    assert_eq!(css::minify(b"a { content: \"cut\n; } b { c: d }"), None);
+    assert_eq!(css::minify(b"a { background: url(a b) } c { d: e }"), None);
+    // A backslash before a newline escapes nothing; without the newline it
+    // would escape the `}`.
+    assert_eq!(css::minify(b"a{b:c\\\n}"), None);
+}
+
+#[test]
+fn a_space_after_a_colon_in_a_selector_stays() {
+    // `a: first-child` is no selector, so `:is()` drops it; `a:first-child` is one.
+    assert_eq!(minified(":is(.safe, a: first-child){x:y}"), ":is(.safe,a: first-child){x:y}");
+    assert_eq!(minified(".card { & a: hover { b : c } }"), ".card{& a: hover{b :c}}");
+    // In a declaration and in an at-rule's condition it means nothing.
+    assert_eq!(minified("@media (min-width: 1px) { a { b: c } }"), "@media (min-width:1px){a{b:c}}");
+}
+
+#[test]
+fn an_escaped_custom_property_name_is_kept_as_written_too() {
+    assert_eq!(minified(":root{\\2d\\2d mode: left   right}"), ":root{\\2d\\2d mode: left   right}");
+}
+
+#[test]
+fn a_comment_before_charset_keeps_it_from_being_a_charset_rule() {
+    assert_eq!(minified("/*c*/@charset \"utf-8\";a{}"), " @charset \"utf-8\";a{}");
+    assert_eq!(minified("@charset \"utf-8\";a{}"), "@charset \"utf-8\";a{}");
+}
+
+#[test]
+fn many_byte_order_marks_and_many_var_rules_are_read_in_one_pass() {
+    assert_eq!(minified("\u{feff}\u{feff} a { }"), "\u{feff}\u{feff}a{}");
+    let sheet = "a { b : var( --x ) }\n".repeat(20_000);
+    let start = std::time::Instant::now();
+    assert_eq!(minified(&sheet), "a{b : var( --x )}".repeat(20_000));
+    assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
+}
+
+#[test]
+fn a_minified_sheet_is_hashed_as_written_and_names_the_hashed_files() {
+    let files = [("a.css", "@import \"b.css\";\n/* note */\nbody {\n  background: url(bg.png);\n}\n"), ("b.css", "p { color: red; }\n"), ("bg.png", "x")];
+    let (source, output) = site("minify", &files);
+    let manifest = build_with(&source, &output, Options { minify_css: true }).unwrap();
+    let (b, bg) = (manifest.get("b.css").unwrap(), manifest.get("bg.png").unwrap());
+    assert_eq!(written(&output, &manifest, "b.css"), "p{color:red}");
+    let a = written(&output, &manifest, "a.css");
+    assert_eq!(a, format!("@import \"{b}\";body{{background:url(\"{bg}\")}}"));
+    assert_eq!(manifest.get("a.css").unwrap(), hashed_name("a.css", &digest(a.as_bytes())));
+    // Without the option, nothing is minified.
+    let (source, output) = site("no-minify", &files);
+    let plain = build(&source, &output).unwrap();
+    assert_eq!(written(&output, &plain, "b.css"), "p { color: red; }\n");
+    assert_ne!(plain.get("b.css"), manifest.get("b.css"));
 }

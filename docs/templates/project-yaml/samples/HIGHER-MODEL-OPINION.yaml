@@ -1,0 +1,16 @@
+# Opinions asked of a stronger reviewer model on one question, kept with the
+# commit it read.
+# Enforced by: check_project_yaml.py (shape); each opinion names the commit
+# and its output file
+schema: higher-model-opinion-v1
+document: HIGHER-MODEL-OPINION
+purpose: "Opinions asked of a stronger reviewer model on one question, kept with the commit it read."
+enforced_by: "check_project_yaml.py (shape); each opinion names the commit and its output file"
+row_shapes:
+  opinions: [id, question, commit, answer, acted_on]
+opinions:
+  - id: store-2026-12-02
+    question: "Is the save path crash-safe?"
+    commit: "4f1c2a9"
+    answer: Yes once the rename is fsynced
+    acted_on: Added the fsync and its test

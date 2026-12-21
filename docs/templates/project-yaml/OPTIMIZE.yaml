@@ -2,6 +2,9 @@
 # exactly one final status: implemented, kept or rejected.
 schema: optimize
 document: OPTIMIZE
+enforced_by: "check_project_yaml.py (shape); every finding has one final status"
+row_shapes:
+  rulings: [id, reviewer, repo_commit_read, findings]
 about: >-
   /optimize rulings for this project. A finding is implemented only when its
   change is merged with its test passing.

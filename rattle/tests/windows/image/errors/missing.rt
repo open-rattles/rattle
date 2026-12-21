@@ -1,0 +1,12 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// The DLL has no `image_missing`, and the program calls it: the link names it.
+unsafe extern "C" {
+    safe fn image_missing(a: u32) -> u32;
+}
+
+fn main() -> u8 {
+    println!("{}", image_missing(1));
+    0
+}

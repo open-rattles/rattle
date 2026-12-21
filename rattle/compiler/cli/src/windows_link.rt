@@ -1,0 +1,21 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `link --unproved --target x86_64-windows`, which writes a PE executable. No theorem covers it, so a program that
+//! has a verdict (`rattle`, `bootstrap`, `verified`) refuses it here and names the program `link_windows`
+//! (`compiler/cli/link_windows`), which does the same step and has no verdict.
+//!
+//! A `rattle` that is itself built for Windows reads `windows_link.windows.rt` in place of this file, which links.
+//! That file is the only one of `cli` that uses `compiler/backend/windows`, and the Linux build never reads it: the
+//! crate is listed as a dependency of `cli` for Windows only (`compiler/cli/windows.deps`).
+
+use crate::arguments::Arguments;
+use crate::stored::Input;
+use pool::Pool;
+
+#[unconfined]
+pub fn link(_arguments: &Arguments<'_>, _inputs: Vec<Input>, _pool: &Pool) -> Result<(), String> {
+    Err(String::from(
+        "error: `link --target x86_64-windows` is done by the program `link_windows` (compiler/cli/link_windows), not by this one",
+    ))
+}

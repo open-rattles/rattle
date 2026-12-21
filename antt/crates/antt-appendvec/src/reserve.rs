@@ -47,7 +47,7 @@ pub enum ReserveError {
     /// asked for): usually the system's commit limit under strict overcommit accounting, or a
     /// memory limit on the process; `errno` says.
     CommitRefused { bytes: usize, errno: i32 },
-    /// the sizes asked for overflow the address computations
+    /// the requested entry count or byte size exceeds the supported limit
     TooLarge,
     /// the owner could not put in what it puts into every new reservation: a table was sized too
     /// small, the operating system would not commit the memory, or the owner met another limit of
@@ -88,8 +88,8 @@ impl std::fmt::Display for ReserveError {
             ),
             ReserveError::TooLarge => write!(
                 f,
-                "a table size does not fit: more than 2147483647 entries (term ids and offsets \
-                 are 32-bit), or a byte size that overflows"
+                "a table size does not fit: the requested entry count or byte size \
+                 exceeds the supported limit"
             ),
             ReserveError::NoRoom => write!(
                 f,

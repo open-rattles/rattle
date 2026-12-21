@@ -34,7 +34,9 @@
 #    originals by `twins/check.py`;
 #  * the calls of the part `net` (`socket` to `poll`, and the 56 socket options) are bound in the twin of
 #    `os/linux.rt`, so that none of the area answers -38;
-#  * the programs of `std_windows/windows/` (which need a Windows machine to run) compile for Windows.
+#  * the programs of `std_windows/windows/` (which need a Windows machine to run) compile for Windows;
+#  * the closed list of Windows functions that a program may import (`compiler/backend/windows`) is what the
+#    `extern "win64"` blocks of `os/windows/` declare, so a new declaration without its row in the list fails here.
 set -euo pipefail
 
 rattle=$(realpath -s "$RATTLE")
@@ -43,6 +45,8 @@ library=$here/../../library
 work=$1
 mkdir -p "$work"
 cd "$work"
+
+python3 -B "$here/../../compiler/backend/windows/check/windows_imports.py" --check "$here/../.."
 
 crates=(core global os access heap alloc std)
 list=$(IFS=,; echo "${crates[*]}")
@@ -258,12 +262,13 @@ for program in calls public positional offsets stream_vectored status control so
     app windows "program-$program" app.rt --target x86_64-windows
 done
 
-# `wide.rt`, `error.rt`, `consts.rt`, `types.rt`, `files/pure.rt`, `files/status.rt`, `paths/pure.rt`, `streams/pure.rt`
-# and `net/names.rt` are plain code that does not need Windows, so they run here, as modules of a program.
+# `wide.rt`, `error.rt`, `consts.rt`, `types.rt`, `files/pure.rt`, `files/status.rt`, `paths/pure.rt`,
+# `streams/pure.rt`, `net/names.rt` and `handle.rt`'s `descriptor_of` are plain code that does not need Windows, so
+# they run here, as modules of a program.
 rm -rf helpers
 cp -r "$here/std_windows/helpers" helpers
 mkdir -p helpers/os/windows/files helpers/os/windows/net helpers/os/windows/paths
-for module in wide error consts; do cp "$library/std/src/os/windows/$module.rt" helpers/os/windows/; done
+for module in wide error consts handle; do cp "$library/std/src/os/windows/$module.rt" helpers/os/windows/; done
 cp "$library/std/src/os/windows/files/pure.rt" "$library/std/src/os/windows/files/status.rt" helpers/os/windows/files/
 cp "$library/std/src/os/windows/paths/pure.rt" helpers/os/windows/paths/
 cp "$library/std/src/os/windows/net/descriptor.rt" "$library/std/src/os/windows/net/names.rt" "$library/std/src/os/windows/net/pure.rt" helpers/os/windows/net/

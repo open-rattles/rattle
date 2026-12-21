@@ -8,7 +8,7 @@ A design note for ML accelerators: Google TPU and AWS Trainium and Inferentia. A
 
 # Motivation
 
-[ROADMAP.md](../ROADMAP.md) already lists StableHLO under Research: it reaches "Google TPU and AWS Trainium and Inferentia, through their compilers", the chips' own instruction sets are not public, and the row tracks #24. The same page fixes the assurance level: an accelerator output is A1, where "the backend or host runtime is trusted", and "All of these are A1 at best: the GPU or accelerator compiler is trusted."
+[ROADMAP.yaml](../ROADMAP.yaml) already lists StableHLO under Research: it reaches "Google TPU and AWS Trainium and Inferentia, through their compilers", the chips' own instruction sets are not public, and the row tracks #24. The same page fixes the assurance level: an accelerator output is A1, where "the backend or host runtime is trusted", and "All of these are A1 at best: the GPU or accelerator compiler is trusted."
 
 None of it is built. Before this note, the only mentions of StableHLO in the tree were those ROADMAP rows, and `tensor` appears only in the Mathlib translation under `antt/mathlib/`. [The RFC process](README.md) says #22, #24 and #26 each start with a design note, so this note is what #24 asks for before any code.
 
@@ -90,7 +90,7 @@ Transcendental functions (`exp`, `log`, `tanh`) get a bound from the vendor's do
 
 ## The StableHLO model: Lean, with an AnTT twin
 
-Step 2 of #24. The shape follows [x86-model/](../x86-model/README.md): a top-level folder with its own Lake build (`lakefile.lean`, `lake-manifest.json`, `lean-toolchain`, `env.sh`, `build_all.sh`), a `lean/` tree that is the source of truth, and an `antt/` tree whose files mirror the Lean ones by name, as [x86-model/x86/antt/README.md](../x86-model/x86/antt/README.md) describes: "To change one, change the Lean file and make the same change here." [ROADMAP.md](../ROADMAP.md) already uses this vocabulary for the A64 model: "Lean model with an AnTT twin."
+Step 2 of #24. The shape follows [x86-model/](../x86-model/README.md): a top-level folder with its own Lake build (`lakefile.lean`, `lake-manifest.json`, `lean-toolchain`, `env.sh`, `build_all.sh`), a `lean/` tree that is the source of truth, and an `antt/` tree whose files mirror the Lean ones by name, as [x86-model/x86/antt/README.md](../x86-model/x86/antt/README.md) describes: "To change one, change the Lean file and make the same change here." [ROADMAP.yaml](../ROADMAP.yaml) already uses this vocabulary for the A64 model: "Lean model with an AnTT twin."
 
 - A tensor is a function from an index in the shape to an element; each op in the subset is defined on it.
 - The semantics of each op over the reals is the contract above. A second, floating-point semantics adds the error bound.
@@ -117,7 +117,7 @@ Step 4 of #24, sketch only, its own RFC: Pallas for TPU, lowered through Mosaic,
 
 ## Testing
 
-- **Free runners.** The model against the reference interpreter, and emitted modules run through XLA's CPU backend, compared to the contract's real-number result within the bound. [ROADMAP.md](../ROADMAP.md) already notes that no free runner has a GPU, and that the StableHLO reference interpreter is one of the two things, besides CPU Vulkan, that can be tested in CI.
+- **Free runners.** The model against the reference interpreter, and emitted modules run through XLA's CPU backend, compared to the contract's real-number result within the bound. [ROADMAP.yaml](../ROADMAP.yaml) already notes that no free runner has a GPU, and that the StableHLO reference interpreter is one of the two things, besides CPU Vulkan, that can be tested in CI.
 - **Chips.** TPU and Trainium time is paid, so real-chip runs come from contributors who have access. A PR that claims a chip run says what it ran: hardware, compiler version, program, and what it measured. #24 asks for exactly this ("say what you ran in the PR"), and the PR template's "How it was checked" section is where it goes.
 
 ## Plan in reviewable steps
@@ -147,7 +147,7 @@ Two traps, so reviewers can check them:
 - A real-number contract with no error bound would be false on any chip. Every value contract must carry the bound, and the model has no exact-equality rule for floats.
 - A bound that assumes a summation order is unsound here. The reduction bound above is for any order, on purpose.
 
-This target is A1 at best, in [ROADMAP.md](../ROADMAP.md)'s terms. The implementation PRs update the threat model in the same PR that adds the backend, per the Soundness rule in [CONTRIBUTING.md](../CONTRIBUTING.md).
+This target is A1 at best, in [ROADMAP.yaml](../ROADMAP.yaml)'s terms. The implementation PRs update the threat model in the same PR that adds the backend, per the Soundness rule in [CONTRIBUTING.yaml](../CONTRIBUTING.yaml).
 
 # Drawbacks
 

@@ -292,11 +292,19 @@ impl Looked {
 
     /// The paths at which something else stands now, each with its module.
     pub(crate) fn changed(&self) -> Vec<(PathBuf, String)> {
+        self.changed_with(what_is_at)
+    }
+
+    /// As in [`Self::changed`], with a lookup shared across a pass over open documents.
+    pub(crate) fn changed_with(
+        &self,
+        mut look: impl FnMut(&Path) -> Option<std::fs::FileType>,
+    ) -> Vec<(PathBuf, String)> {
         let all = (self.0.iter()).map(|it| it.lock().unwrap_or_else(PoisonError::into_inner));
-        let moved = |(path, (module, was)): (&PathBuf, &(String, _))| {
-            (*was != Some(stood(path, what_is_at(path)))).then(|| (path.clone(), module.clone()))
+        let mut moved = |(path, (module, was)): (&PathBuf, &(String, _))| {
+            (*was != Some(stood(path, look(path)))).then(|| (path.clone(), module.clone()))
         };
-        all.flat_map(|all| Vec::from_iter(all.iter().filter_map(moved)))
+        all.flat_map(|all| Vec::from_iter(all.iter().filter_map(&mut moved)))
             .collect()
     }
 }
@@ -1451,6 +1459,38 @@ mod tests {
             name: "D.Y".into(),
         };
         assert_eq!(found, Some(wanted), "{}", shouted.display());
+    }
+
+    /// The same with a real 8.3 short name, `RUNNER~1` for `runneradmin` in a runner's `TEMP`. Where the volume makes no short names, there is nothing to spell, and the test says so.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_spelled_as_a_short_name_holds_the_same_modules() {
+        use std::os::windows::process::CommandExt;
+        let name = format!("antt-project-short-name-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/src/D")).unwrap();
+        std::fs::write(dir.join("a/src/D/Y.antt"), "").unwrap();
+        std::fs::write(dir.join(PROJECT_FILE), r#"{ "name": "a", "src": "a/src" }"#).unwrap();
+        // (`%~sI` is how `cmd` spells a path with short names; it leaves a name alone that has none)
+        let said = std::process::Command::new("cmd")
+            .arg("/c")
+            .raw_arg(format!("for %I in (\"{}\") do @echo %~sI", dir.display()))
+            .output()
+            .unwrap();
+        let short = std::path::PathBuf::from(String::from_utf8_lossy(&said.stdout).trim());
+        let p = Project::read(&dir.join(PROJECT_FILE)).unwrap();
+        let found = p.module_of(&short.join("a/src/D/Y.antt"));
+        let _ = std::fs::remove_dir_all(&dir);
+        if short == dir {
+            eprintln!("no short name for {}: nothing was tested", dir.display());
+            return;
+        }
+        let wanted = ModuleRef {
+            library: 0,
+            name: "D.Y".into(),
+        };
+        assert_eq!(found, Some(wanted), "{}", short.display());
     }
 
     #[test]

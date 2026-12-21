@@ -7,6 +7,7 @@
 
     outside.py COUNT SEED > cases.txt          # ChaCha20-Poly1305
     outside.py x25519 COUNT SEED > x.txt       # X25519
+    outside.py gcm COUNT SEED > g.txt          # AES-128-GCM and AES-256-GCM, made with `cryptography`
     outside.py x25519-wycheproof FILE > x.txt  # Wycheproof's x25519_test.json
     outside.py p256-random N SEED > e.txt      # N ECDSA P-256 cases made with `cryptography`
     outside.py p256-verify FILE                # checks our signatures with `cryptography`
@@ -30,6 +31,12 @@ DER by hand. A line is `secret peer shared` in hex, where `shared` is `-` if
 OpenSSL refuses because the result is all zeros (so does `shared_secret`):
 
     RATTLE_X25519_CASES=x.txt <the crypto test binary> --ignored x25519
+
+The AES-GCM cases need the Python package `cryptography` (its AESGCM, which is OpenSSL's). A line is
+`key nonce aad message sealed valid|invalid` in hex, `-` for nothing, the key 16 or 32 bytes, messages
+from 0 to 70,000 bytes. One line in four is followed by a copy with one flipped bit, which must be refused:
+
+    RATTLE_GCM_CASES=g.txt <the crypto test binary> --ignored gcm::tests::cases
 
 The ECDSA P-256 cases need the Python package `cryptography` (OpenSSL 3.2 or later, for
 its deterministic signing). A line of `p256-random` is `secret message public_key
@@ -275,6 +282,23 @@ def make_p256_wycheproof(path, form):
     print("wycheproof ecdsa: %d cases, %d valid" % (count, valid), file=sys.stderr)
 
 
+def make_gcm(count, seed):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    rng = random.Random(seed)
+    edge = [0, 1, 15, 16, 17, 63, 64, 65, 255, 256, 4095, 4096, 4097, 16384, 70000]
+    for i in range(count):
+        key, nonce = rng.randbytes(rng.choice([16, 32])), rng.randbytes(12)
+        n = edge[i % len(edge)] if i % 3 == 0 else rng.randrange(0, 700)
+        msg = rng.randbytes(n)
+        aad = rng.randbytes(rng.choice([0, 5, 16, rng.randrange(0, 100)]))
+        sealed = AESGCM(key).encrypt(nonce, msg, aad or None)
+        print(hexed(key), hexed(nonce), hexed(aad), hexed(msg), hexed(sealed), "valid")
+        if i % 4 == 0:
+            bad = bytearray(sealed)
+            bad[rng.randrange(len(bad))] ^= 1 << rng.randrange(8)
+            print(hexed(key), hexed(nonce), hexed(aad), "-", hexed(bytes(bad)), "invalid")
+
+
 if sys.argv[1:2] == ["p256-random"]:
     make_p256_random(int(sys.argv[2]), int(sys.argv[3]))
     sys.exit(0)
@@ -286,6 +310,9 @@ if sys.argv[1:2] == ["p256-nonces"]:
     sys.exit(0)
 if sys.argv[1:2] == ["p256-wycheproof"]:
     make_p256_wycheproof(sys.argv[2], sys.argv[3])
+    sys.exit(0)
+if sys.argv[1:2] == ["gcm"]:
+    make_gcm(int(sys.argv[2]), int(sys.argv[3]))
     sys.exit(0)
 if sys.argv[1:2] == ["x25519"]:
     make_x25519(int(sys.argv[2]), int(sys.argv[3]))

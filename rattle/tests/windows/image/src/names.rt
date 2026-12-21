@@ -1,0 +1,18 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// `image_test.dll` exports `GetLastError`, which returns 42, and kernel32's function of that name is in the closed list. A
+// program that declares it with `extern "win64"` (here through `std::os::windows`) gets Windows': the DLL never takes a
+// function of the list over. The program also calls the DLL, so that the DLL is in its import table.
+use std::os::windows::kernel32::{GetLastError, SetLastError};
+
+unsafe extern "C" {
+    safe fn image_add(a: u32, b: u32) -> u32;
+}
+
+fn main() -> u8 {
+    unsafe { SetLastError(7) };
+    println!("last error {}", unsafe { GetLastError() });
+    println!("add {}", image_add(1, 2));
+    0
+}

@@ -1,0 +1,74 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// Thread locals on spawned threads: each thread starts with zeros, keeps its own values while the others change
+// theirs, and a local of 8 bytes that follows one of 1 byte is aligned (a local may be no wider than a number here;
+// the larger alignments that `realign` gives are for `tests/alignment`). A thread's locals sit in the block that
+// `spawn` makes, found by `r14`.
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::thread;
+
+#[thread_local]
+static BYTE: AtomicU8;
+
+#[thread_local]
+static WIDE: AtomicU64;
+
+#[thread_local]
+static LAST: AtomicU32;
+
+/// 0 if all is well, else the number of the check that failed.
+unsafe fn check(id: u32) -> u32 {
+    if (&WIDE as *const AtomicU64 as usize) % 8 != 0 || (&LAST as *const AtomicU32 as usize) % 4 != 0 {
+        return 1;
+    }
+    // Every thread starts with zeros, whatever the threads before it left.
+    let starts = BYTE.swap(id as u8, Ordering::SeqCst) == 0
+        && WIDE.swap(id as u64, Ordering::SeqCst) == 0
+        && LAST.swap(id, Ordering::SeqCst) == 0;
+    if !starts {
+        return 2;
+    }
+    // Give the other threads time to write theirs.
+    for _ in 0..20000 {
+        thread::yield_now();
+    }
+    let keeps = BYTE.load(Ordering::SeqCst) == id as u8
+        && WIDE.load(Ordering::SeqCst) == id as u64
+        && LAST.load(Ordering::SeqCst) == id;
+    if !keeps {
+        return 3;
+    }
+    0
+}
+
+fn main() -> u8 {
+    if unsafe { check(100) } != 0 {
+        return 10;
+    }
+    // Several at once, each with its own values.
+    let mut handles = Vec::new();
+    for id in 1..9u32 {
+        handles.push(thread::spawn(move || unsafe { check(id) }));
+    }
+    for handle in handles {
+        if handle.join() != 0 {
+            return 11;
+        }
+    }
+    // The first thread's values are still its own, after the others have come and gone.
+    let first = unsafe {
+        BYTE.load(Ordering::SeqCst) == 100 && WIDE.load(Ordering::SeqCst) == 100 && LAST.load(Ordering::SeqCst) == 100
+    };
+    if !first {
+        return 12;
+    }
+    // Threads one after another get fresh zeros each time.
+    for id in 20..60u32 {
+        if thread::spawn(move || unsafe { check(id) }).join() != 0 {
+            return 13;
+        }
+    }
+    println!("threadlocals ok");
+    0
+}

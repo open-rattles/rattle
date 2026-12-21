@@ -4,7 +4,7 @@
 
 # Summary
 
-Windows x86-64 as a Rattle target, and the toolchain as a Windows host. On the roadmap's assurance scale this is A2 as a target (ROADMAP.md: "calls into the OS are stated assumptions") and A0 as a host ("the toolchain (`antt`, `rattle`) runs there"). This RFC covers the pieces tracking issue #16 lists: a Windows OS model of the API functions a program uses, since syscall numbers change between builds; a PE/COFF object and executable writer with import tables; the Microsoft x64 calling convention; unwinding tables, at least enough for panics and aborts; and the host build of AnTT and `rattle` on Windows. Windows ARM64 (#17) is folded into #16, and is packaging on top of this work.
+Windows x86-64 as a Rattle target, and the toolchain as a Windows host. On the roadmap's assurance scale this is A2 as a target (ROADMAP.yaml: "calls into the OS are stated assumptions") and A0 as a host ("the toolchain (`antt`, `rattle`) runs there"). This RFC covers the pieces tracking issue #16 lists: a Windows OS model of the API functions a program uses, since syscall numbers change between builds; a PE/COFF object and executable writer with import tables; the Microsoft x64 calling convention; unwinding tables, at least enough for panics and aborts; and the host build of AnTT and `rattle` on Windows. Windows ARM64 (#17) is folded into #16, and is packaging on top of this work.
 
 # Motivation
 
@@ -17,11 +17,11 @@ The roadmap places both halves of this:
 
 And it says why Windows stops at A2: "macOS, Windows, iOS and Android have no stable system-call ABI, so their models describe library calls (`libSystem`, `ntdll`/`kernel32`). That is why they stop at A2."
 
-The work does not wait on #1. The x86-64 processor model exists and is reused as is (issue #16: "The processor model already exists, so this does not wait on #1"; `rattle/logic/semantics/language/src/Target.antt` defines the `x86_64` target record), and ROADMAP.md says "Windows host work (#16) and wasm don't wait on S1 either." What #1 stage S3 gives is sharing: S3 is "Split the Linux model into a neutral core plus arch layers" (issue #1), and issue #16 says "the OS-neutral core should be shared." Host work has already started and partly landed (#83, #84, #139, and the #16 edits FORK-CHANGES.md records); this note says what is done and what is left, so the RFC covers both halves of the issue.
+The work does not wait on #1. The x86-64 processor model exists and is reused as is (issue #16: "The processor model already exists, so this does not wait on #1"; `rattle/logic/semantics/language/src/Target.antt` defines the `x86_64` target record), and ROADMAP.yaml says "Windows host work (#16) and wasm don't wait on S1 either." What #1 stage S3 gives is sharing: S3 is "Split the Linux model into a neutral core plus arch layers" (issue #1), and issue #16 says "the OS-neutral core should be shared." Host work has already started and partly landed (#83, #84, #139, and the #16 edits FORK-CHANGES.yaml records); this note says what is done and what is left, so the RFC covers both halves of the issue.
 
 # Guide-level explanation
 
-A crate would target Windows the way it targets x86-64 Linux today, and the build would produce a PE/COFF executable (`.exe`) instead of an ELF one. The roadmap already lists "PE/COFF" under packaging (ROADMAP.md, "How the platform work fits together").
+A crate would target Windows the way it targets x86-64 Linux today, and the build would produce a PE/COFF executable (`.exe`) instead of an ELF one. The roadmap already lists "PE/COFF" under packaging (ROADMAP.yaml, "How the platform work fits together").
 
 | | Today (x86-64 Linux) | With this target |
 |---|---|---|
@@ -63,7 +63,7 @@ Running the result: the `.exe` runs natively on Windows x86-64. The toolchain ha
 | `backend/abi/` and `codegen/` | The Microsoft x64 convention: register classes, shadow space, stack layout | the ABI tables and generators today |
 | `backend/runtime/` (Windows form) | Startup, threads and memory over the API model | `runtime/` (vDSO, futex, pthreads: Linux) |
 
-Folder names are proposals; the shape is what matters. The model lives in its own folder and can start now, as ROADMAP.md says of the other models.
+Folder names are proposals; the shape is what matters. The model lives in its own folder and can start now, as ROADMAP.yaml says of the other models.
 
 ## The Windows OS model
 
@@ -108,7 +108,7 @@ What is new:
 - An import table for the API imports a program declares (issue #16: "Object and executable writer, and import tables"). The table must carry exactly the declared imports: an undeclared import would be foreign code with an unchecked contract, and `THREAT_MODEL.md` says each foreign contract becomes an axiom that a verified build prints.
 - Base relocations, as the format requires.
 
-The driver is trusted to "write the executable" (`THREAT_MODEL.md`, "What is trusted"); the PE path extends that code. Packaging is "Mach-O, PE/COFF, Android `.so` with JNI, iOS static libraries, wasm modules" (ROADMAP.md), and PE/COFF serves Windows x86-64 here and, for #17, Windows ARM64.
+The driver is trusted to "write the executable" (`THREAT_MODEL.md`, "What is trusted"); the PE path extends that code. Packaging is "Mach-O, PE/COFF, Android `.so` with JNI, iOS static libraries, wasm modules" (ROADMAP.yaml), and PE/COFF serves Windows x86-64 here and, for #17, Windows ARM64.
 
 ## Unwinding
 
@@ -128,20 +128,20 @@ End-to-end runs can start with unproved builds, as on x86 today (`backend/README
 
 Issue #16 lists the host pieces: "Build AnTT and `rattle` on Windows (paths, Bazel, the C toolchain for `mimalloc`)".
 
-What is done, all merged and recorded in FORK-CHANGES.md:
+What is done, all merged and recorded in FORK-CHANGES.yaml:
 
 - The lanes exist: `.github/workflows/platforms.yml` builds `antt` and `antt-core` and checks the standard library on `windows-latest` and `windows-11-arm`, experimental (`continue-on-error`), landed in #30.
 - Checkout works: the four paths Windows could not check out were renamed (#33, closed; "Windows checks the tree out since #33", platforms.yml), and a CI check runs it (`.github/workflows/antt.yml`, "Every tracked path can be checked out on Windows", via `.github/scripts/windows_paths.py`).
-- The memory calls run over `VirtualAlloc`, behind the code that Unix runs (#83, #139; FORK-CHANGES.md records it under #16 for `antt/crates/antt-values/src/raw.rs` and `antt/kernels/judge/src/raw.rs`), with a test in steps of 64 KiB, "the granularity that Windows documents" (issue #16 thread).
-- `antt-process-sys` and `antt-meter` build (#84), and the elaborator builds: positional reads via `seek_read`, and folders that Windows cannot hold open counted instead (`antt/crates/antt-elab/`, FORK-CHANGES.md, #16).
-- The build id no longer reads `/proc/self/exe`, which on Windows "counts as a build of its own" (issue #16 thread): the Windows build asks the linker for a hash of the program (`antt/crates/antt/build.rs`, FORK-CHANGES.md, #16), and the elaborator stamps the source state (`antt/crates/antt-elab/build.rs`), so the cache can tell builds apart.
+- The memory calls run over `VirtualAlloc`, behind the code that Unix runs (#83, #139; FORK-CHANGES.yaml records it under #16 for `antt/crates/antt-values/src/raw.rs` and `antt/kernels/judge/src/raw.rs`), with a test in steps of 64 KiB, "the granularity that Windows documents" (issue #16 thread).
+- `antt-process-sys` and `antt-meter` build (#84), and the elaborator builds: positional reads via `seek_read`, and folders that Windows cannot hold open counted instead (`antt/crates/antt-elab/`, FORK-CHANGES.yaml, #16).
+- The build id no longer reads `/proc/self/exe`, which on Windows "counts as a build of its own" (issue #16 thread): the Windows build asks the linker for a hash of the program (`antt/crates/antt/build.rs`, FORK-CHANGES.yaml, #16), and the elaborator stamps the source state (`antt/crates/antt-elab/build.rs`), so the cache can tell builds apart.
 
 What is left:
 
 - The lanes are red. The newest completed `platforms` run on main (run 75, 2026-12-19, read with `gh run view`; runs 69 to 73 were canceled) has both Windows jobs failing while Linux arm64 passes, and platforms.yml says why it is expected: "until a build passes there (#16, #17) a red lane is known, not a broken main."
 - `antt-core` does not link while the proved kernel declares `mmap`, `munmap` and `madvise` itself (`antt/kernels/proved/store/src/raw.rs`, over miri), and `antt/docs/kernel/proved.md` describes that kernel as the second behind the wire. The issue thread agrees on the first step: "A first Windows lane that builds `antt` alone is fine while the proved kernel stays Linux-only" (noler-projects). Porting the proved kernel's raw calls is the alternative.
 - `rattle` has no native Windows build: the Bazel bootstrap needs Bash and GNU coreutils (`rattle/README.md`), and the C toolchain for `mimalloc` (part of ANTT's trusted base, `antt/README.md`) has to be whatever Windows provides. A native `rattle` binary on Windows is the host's end state, the analog of #1 stage S7's "native `rattle` on ARM64 Linux".
-- A0 means the toolchain runs there, nothing about output (ROADMAP.md). Proofs are checked by AnTT wherever it runs, so a Windows-built `antt` checks the same libraries; what differs is the host artifacts the trusted base names, caches, `mimalloc`, the toolchain, which the implementing PRs must say so in `THREAT_MODEL.md`.
+- A0 means the toolchain runs there, nothing about output (ROADMAP.yaml). Proofs are checked by AnTT wherever it runs, so a Windows-built `antt` checks the same libraries; what differs is the host artifacts the trusted base names, caches, `mimalloc`, the toolchain, which the implementing PRs must say so in `THREAT_MODEL.md`.
 
 Windows ARM64 (#17) is folded into this issue as packaging on top: the same OS model and PE writer with A64 codegen once #1 stage S2 lands, plus "ARM64 PE details and the Windows ARM64 calling convention" and the host build on ARM64 hardware (issue #17's table). "Most of the effort lives in those two" (#17), meaning here and #1.
 
@@ -155,7 +155,7 @@ Windows ARM64 (#17) is folded into this issue as packaging on top: the same OS m
 6. Host: the antt-only Windows lane green; then the proved-kernel decision; then the Bazel bootstrap and a native `rattle` binary.
 7. ARM64 packaging (#17) on top, after #1 stage S2.
 
-Steps 1 to 4 do not wait on #1, since the processor model exists; step 5 integrates; step 6 runs in parallel, as ROADMAP.md says the host work does not wait on S1.
+Steps 1 to 4 do not wait on #1, since the processor model exists; step 5 integrates; step 6 runs in parallel, as ROADMAP.yaml says the host work does not wait on S1.
 
 # Soundness and the trusted base
 
@@ -181,13 +181,13 @@ What the implementation PRs must answer, which this note leaves open on purpose:
 - Which `ntdll`/`kernel32` functions enter the threat model, and the exact statement of each (issue #16: each is "an assumption to state in the threat model").
 - That the PE writer cannot break what `object/` and `link/` guarantee, and that the refinement theorem's Windows form says at least as much as the Linux one.
 - That the SEH tables do not change panic and abort semantics: a panic still ends the process (`abi/ffi/README.md`).
-- That `win-model/` joins the trusted base: CODEOWNERS and the `trusted-base` check in CONTRIBUTING.md must cover it, as they must for any new model folder.
+- That `win-model/` joins the trusted base: CODEOWNERS and the `trusted-base` check in CONTRIBUTING.yaml must cover it, as they must for any new model folder.
 
 The A2 boundary holds: a Windows build's proof says the program does what its MIR says and asks the API only what its contracts allow. It says nothing about what Windows does with correct requests, the roadmap's A2 row, "calls into the OS are stated assumptions".
 
 # Drawbacks
 
-- A2 only: Windows has no stable system-call ABI, so proofs stop at the API edge (ROADMAP.md).
+- A2 only: Windows has no stable system-call ABI, so proofs stop at the API edge (ROADMAP.yaml).
 - The API surface is large, and Microsoft changes internal behavior between releases; the model pins a subset and must track drift, as `x86-model/x86/docs/COVERAGE.md` does for x86.
 - A second calling convention, a second object and executable format, and a second runtime to maintain; the three generators share one ABI today (`backend/README.md`).
 - SEH tables are intricate; a wrong table makes the OS mis-walk a frame.
@@ -199,7 +199,7 @@ The A2 boundary holds: a Windows build's proof says the program does what its MI
 - **Do nothing.** Rattle stays x86-64 Linux only; the Windows lanes stay red; Windows developers cannot run proved code natively, and #17 stays folded into this issue with nothing to build on.
 - **WSL.** The Linux toolchain runs under WSL today, which reaches Windows developers for the host half. But there is no native `.exe`, the proved code runs under Linux semantics, and it depends on WSL being installed. A stopgap for the host, not a target.
 - **Compile through an existing toolchain** (clang-cl, the MSVC linker). It reaches Windows but drops the proofs at the language boundary. Rattle programs are libc-free (README.md: "no glibc"), so a Rattle program imports only what it declares; an external toolchain is a contrast, not a model.
-- **A64 Linux first.** ROADMAP.md leaves the order open: "Which second target comes first, wasm32 or A64, is open for an RFC." The Windows host work proceeds either way (ROADMAP.md: host work and wasm don't wait on S1), and the Windows model can be written in parallel, since it lives in its own folder.
+- **A64 Linux first.** ROADMAP.yaml leaves the order open: "Which second target comes first, wasm32 or A64, is open for an RFC." The Windows host work proceeds either way (ROADMAP.yaml: host work and wasm don't wait on S1), and the Windows model can be written in parallel, since it lives in its own folder.
 
 # Prior art
 

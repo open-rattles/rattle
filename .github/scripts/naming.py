@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Enforce NAMING.md: names follow Rust or plain English, never an invented name.
+"""Enforce NAMING.yaml: names follow Rust or plain English, never an invented name.
 
 1. Each folder in stack/ and each rattle/bazel/*.bzl file is named only with
-   words from NAMING.md's Words table (split on - and _, trailing digits
+   words from NAMING.yaml's `words` list (split on - and _, trailing digits
    ignored, so http2 is http).
-2. A name from the Retired names table appears in no tracked file but
-   NAMING.md and the files its row lists.
+2. A name from the `retired` list appears in no tracked file but
+   NAMING.yaml and the files its entry lists.
 """
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -18,21 +19,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def table(text, heading):
-    """The rows (lists of cells) of the first table under `## heading`."""
-    rows, inside = [], False
+def entries(text, key):
+    """The one-line JSON entries listed under the top-level `key:` of a YAML file."""
+    found, inside = [], False
     for line in text.splitlines():
-        if line.startswith("## "):
-            if inside and rows:
+        if line and not line[0].isspace() and not line.startswith("#"):
+            if inside:
                 break
-            inside = line[3:].strip() == heading
+            inside = line.rstrip() == f"{key}:"
             continue
-        if inside and line.startswith("|"):
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            rows.append(cells)
-    if len(rows) < 2:
-        raise ValueError(f"NAMING.md has no table under ## {heading}")
-    return rows[2:]  # skip the header and the --- line
+        if inside and line.strip().startswith("- {"):
+            found.append(json.loads(line.strip()[2:]))
+    if not found:
+        raise ValueError(f"NAMING.yaml has no entries under {key}:")
+    return found
 
 
 def tracked(root):
@@ -53,39 +53,39 @@ def names_to_check(files):
 
 
 def check(root, files):
-    text = (root / "NAMING.md").read_text(encoding="utf-8")
-    words = {row[0] for row in table(text, "Words")}
+    text = (root / "NAMING.yaml").read_text(encoding="utf-8")
+    words = {entry["word"] for entry in entries(text, "words")}
     errors = []
     for what, name in names_to_check(files):
         for word in re.split(r"[-_]", name):
             if re.sub(r"\d+$", "", word) not in words:
-                errors.append(f"{what}: the word {word!r} is not in NAMING.md's Words table. Use Rust's word or a plain "
-                              f"English one, never an invented name; if it is one, add a row for it there")
-    for row in table(text, "Retired names"):
-        name, instead, kept = row[0], row[1], {p.strip() for p in row[2].split(",") if p.strip()}
+                errors.append(f"{what}: the word {word!r} is not in NAMING.yaml's words list. Use Rust's word or a plain "
+                              f"English one, never an invented name; if it is one, add an entry for it there")
+    for entry in entries(text, "retired"):
+        name, instead, kept = entry["name"], entry["instead"], set(entry["kept_only_in"])
         pattern = re.compile(re.escape(name), re.IGNORECASE)
         for path in files:
-            if path == "NAMING.md" or path in kept:
+            if path == "NAMING.yaml" or path in kept:
                 continue
             try:
                 body = (root / path).read_text(encoding="utf-8")
             except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError):
                 body = ""
             if pattern.search(path) or pattern.search(body):
-                errors.append(f"{path}: uses the retired name {name!r}; use {instead} (NAMING.md)")
+                errors.append(f"{path}: uses the retired name {name!r}; use {instead} (NAMING.yaml)")
     return errors
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--check", action="store_true", help="exit 1 if a name breaks NAMING.md")
+    ap.add_argument("--check", action="store_true", help="exit 1 if a name breaks NAMING.yaml")
     ap.parse_args(argv)
     errors = check(ROOT, tracked(ROOT))
     for e in errors:
         print(e, file=sys.stderr)
     if errors:
         return 1
-    print("naming: every name follows NAMING.md")
+    print("naming: every name follows NAMING.yaml")
     return 0
 
 

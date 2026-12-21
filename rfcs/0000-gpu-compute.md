@@ -10,7 +10,7 @@ A design note for GPU compute from Rattle: how a kernel and its launch are writt
 
 GPUs are where much numeric and machine-learning code runs, and the bugs that matter there are the ones a proof settles: two threads writing one cell, an index one past the end, a barrier that not every thread reaches. Rattle already proves concurrent CPU code. The counter and fork-join test programs carry proofs (rattle/tests/programs/counter, rattle/tests/programs/forks), and the threat model claims a verified program "has no undefined behavior, for any input and any thread schedule" (rattle/docs/THREAT_MODEL.md).
 
-It has nothing for a GPU. The only target is x86_64-linux (rattle/docs/REFERENCE.md), and rattle/library and rattle/compiler hold no kernel, device or launch constructs. The roadmap lists PTX, SPIR-V and AMD HIP/ROCm under Research, all at assurance level A1: "All of these are A1 at best: the GPU or accelerator compiler is trusted" (ROADMAP.md). This note stays at that level. It does not try to prove the vendor's compiler or driver.
+It has nothing for a GPU. The only target is x86_64-linux (rattle/docs/REFERENCE.md), and rattle/library and rattle/compiler hold no kernel, device or launch constructs. The roadmap lists PTX, SPIR-V and AMD HIP/ROCm under Research, all at assurance level A1: "All of these are A1 at best: the GPU or accelerator compiler is trusted" (ROADMAP.yaml). This note stays at that level. It does not try to prove the vendor's compiler or driver.
 
 Who it helps: anyone who wants proved code on a GPU, and the Python and PyTorch row (#26), which needs custom operators that run on CUDA. What cannot be done today: all of it. There is no target, no kernel syntax, and no model of a GPU memory model to prove against.
 
@@ -81,7 +81,7 @@ The issue guesses data-race freedom between threads plus a functional result. De
 1. Bounds. Rattle has no run-time bounds checks; `[i]` and friends are proof goals (skills/rattle/SKILL.md). A kernel's contract must say that every indexed access is inside its buffer, for every thread in the grid. That is a universal statement over thread indices, not a check that runs.
 2. Race freedom. No two threads access one location with at least one write, unless the access is ordered by a barrier or a scoped atomic. This is the property GPUVerify checks (Betts et al., OOPSLA 2012). It is not a Rattle clause today.
 3. Functional result. An `ensures` on the output buffer, as for any function.
-4. Memory model. The proof is against a model of PTX or SPIR-V, not x86-TSO. Rattle's thread results assume x86-TSO; "ARM, RISC-V and GPUs are weaker than x86" (ROADMAP.md), and PTX's scoped model was formalized by Lustig et al. (ASPLOS 2019). So ordering must be stated in the kernel itself, through barriers and scoped atomics, and the model must exist before race freedom can be proved.
+4. Memory model. The proof is against a model of PTX or SPIR-V, not x86-TSO. Rattle's thread results assume x86-TSO; "ARM, RISC-V and GPUs are weaker than x86" (ROADMAP.yaml), and PTX's scoped model was formalized by Lustig et al. (ASPLOS 2019). So ordering must be stated in the kernel itself, through barriers and scoped atomics, and the model must exist before race freedom can be proved.
 
 ## Host and device split
 
@@ -110,7 +110,7 @@ The host side is Rattle code on the CPU: allocate device memory, build launch pa
 The issue's order, with the hardware each step needs. Steps 2 and 3 are sketched here only as the reviewable path after acceptance.
 
 1. This design note. No hardware. This PR.
-2. A PTX model in Lean with an AnTT twin, tested against real GPUs; a SPIR-V model follows it. PTX comes first because its memory model is already formalized and CUDA is where the users are. Writing and checking the model needs no GPU: Lean and AnTT run on a CPU, as the x86 model does (x86-model/; ROADMAP.md's A64 row plans a "Lean model with an AnTT twin"). Testing against real GPUs needs hardware no free CI runner has, since "no free runner has a GPU" (ROADMAP.md). Contributors with a GPU run it; CPU Vulkan (lavapipe) can exercise a SPIR-V path in CI without one.
+2. A PTX model in Lean with an AnTT twin, tested against real GPUs; a SPIR-V model follows it. PTX comes first because its memory model is already formalized and CUDA is where the users are. Writing and checking the model needs no GPU: Lean and AnTT run on a CPU, as the x86 model does (x86-model/; ROADMAP.yaml's A64 row plans a "Lean model with an AnTT twin"). Testing against real GPUs needs hardware no free CI runner has, since "no free runner has a GPU" (ROADMAP.yaml). Contributors with a GPU run it; CPU Vulkan (lavapipe) can exercise a SPIR-V path in CI without one.
 3. One backend end to end, a proved vector add, then the others. Hardware per backend: an NVIDIA GPU for PTX, an AMD GPU for ROCm, any Vulkan device or lavapipe for SPIR-V, Apple silicon for Metal. Who can run it: whoever owns the hardware. CI covers only lavapipe today.
 
 # Soundness and the trusted base
@@ -119,7 +119,7 @@ Nothing here changes AnTT or its kernel. The checker's trusted base is unchanged
 
 Becomes trusted:
 
-- The PTX or SPIR-V emitter. At A1 the backend or host runtime is trusted (ROADMAP.md); the emitter is new backend code, reviewed but not proved.
+- The PTX or SPIR-V emitter. At A1 the backend or host runtime is trusted (ROADMAP.yaml); the emitter is new backend code, reviewed but not proved.
 - The vendor's compiler from PTX or SPIR-V to machine code, the driver, the firmware and the hardware. A GPU that violates its own memory model, or a driver that miscompiles, breaks the claim. This is stated, not fixed.
 - Each FFI contract for driver and library calls. One false axiom voids every guarantee (rattle/docs/THREAT_MODEL.md, "With foreign code").
 - The virtual-ISA model itself. It is a hand-written reading of a vendor document; a mistake in it can make a false statement provable. It must stay small, be reviewed like the other trusted definitions, and be tested against real hardware in step 2.
@@ -137,7 +137,7 @@ Why a false proof cannot pass: AnTT still checks every proof term against the sa
 # Alternatives
 
 - Do nothing. Kernels stay in CUDA C++, HIP or SYCL and are called from proved Rattle by FFI. This works today and is the honest baseline. The kernel itself stays unproved, so races and bounds bugs stay with the user.
-- SPIR-V first instead of PTX. It is vendor-neutral and testable in CI through lavapipe (ROADMAP.md). But CUDA is where most users and tools are, and PTX has a published, formalized memory model (Lustig et al., ASPLOS 2019), which the issue's table calls a good base for proofs. A reasonable second backend, and perhaps the first one CI can exercise.
+- SPIR-V first instead of PTX. It is vendor-neutral and testable in CI through lavapipe (ROADMAP.yaml). But CUDA is where most users and tools are, and PTX has a published, formalized memory model (Lustig et al., ASPLOS 2019), which the issue's table calls a good base for proofs. A reasonable second backend, and perhaps the first one CI can exercise.
 - Emit LLVM IR and trust LLVM's NVPTX and AMDGPU backends, the way rustc does. Cheap, and it reuses a mature compiler, but it puts all of LLVM in the trusted base where a small direct emitter adds less. Not ruled out.
 - Reimplement the CUDA runtime or libraries. Rejected by the stance above: it is large, always behind, and not the point.
 - Prove the vendor's compiler. Closed source; not possible.

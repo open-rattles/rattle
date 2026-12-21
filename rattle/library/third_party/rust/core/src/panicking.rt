@@ -84,6 +84,34 @@ pub const fn abort_at(text: &str, location: &[u8]) -> !
     ensures { ⊥ }
     panics_only_if { ⊤ }
 {
+    abort_bytes_at(text.as_bytes(), location)
+}
+
+/// A failed bounds check, in Rust's words with both numbers: `before`, `first`, `between`,
+/// `second`, then `after`, like `index out of bounds: the len is 3 but the index is 5`.
+#[inline(never)]
+#[track_caller]
+pub const fn abort_bounds(before: &str, first: usize, between: &str, second: usize, after: &str) -> !
+    ensures { ⊥ }
+    panics_only_if { ⊤ }
+{
+    let mut text = [0; 256];
+    let mut end = append(&mut text, 0, before.as_bytes());
+    end = append_decimal(&mut text, end, first as u64);
+    end = append(&mut text, end, between.as_bytes());
+    end = append_decimal(&mut text, end, second as u64);
+    end = append(&mut text, end, after.as_bytes());
+    let whole: &[u8] = &text;
+    let shown = if end <= whole.len() { whole.split_at(end).0 } else { whole };
+    abort_bytes_at(shown, aborting_caller().text().as_bytes())
+}
+
+/// What `abort_at` does, for a text that is bytes.
+#[inline(never)]
+const fn abort_bytes_at(text: &[u8], location: &[u8]) -> !
+    ensures { ⊥ }
+    panics_only_if { ⊤ }
+{
     let mut buffer = [0; 1024];
     let mut end = append(&mut buffer, 0, "panicked".as_bytes());
     if location.len() == 0 {
@@ -93,7 +121,7 @@ pub const fn abort_at(text: &str, location: &[u8]) -> !
         end = append(&mut buffer, end, location);
         end = append(&mut buffer, end, ":\n".as_bytes());
     }
-    end = append(&mut buffer, end, text.as_bytes());
+    end = append(&mut buffer, end, text);
     end = append(&mut buffer, end, "\n".as_bytes());
 
     let whole: &[u8] = &buffer;
@@ -157,6 +185,23 @@ const fn append_number(buffer: &mut [u8], end: usize, mut number: u64) -> usize 
 
     let all: &[u8] = &digits;
     append(buffer, end, all.split_at(start - 1).1)
+}
+
+/// Appends a number in decimal, every digit of it.
+const fn append_decimal(buffer: &mut [u8], end: usize, mut number: u64) -> usize {
+    let (mut digits, mut start) = ([b'0'; 20], 20);
+    while start > 0 && (number > 0 || start == 20) {
+        start -= 1;
+        digits[start] = b'0' + (number % 10) as u8;
+        number /= 10;
+    }
+
+    let all: &[u8] = &digits;
+    if start <= all.len() {
+        append(buffer, end, all.split_at(start).1)
+    } else {
+        end
+    }
 }
 
 /// Copies as much as fits, and gives the new end.

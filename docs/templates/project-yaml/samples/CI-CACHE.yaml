@@ -1,0 +1,14 @@
+# What CI caches, the key of each cache, and when the key changes.
+# Enforced by: check_project_yaml.py (shape); a workflow lint that fails on a
+# cache step not listed here
+schema: ci-cache-v1
+document: CI-CACHE
+purpose: "What CI caches, the key of each cache, and when the key changes."
+enforced_by: "check_project_yaml.py (shape); a workflow lint that fails on a cache step not listed here"
+row_shapes:
+  caches: [id, paths, key, workflow]
+caches:
+  - id: build
+    paths: [target]
+    key: the lock file and the toolchain version
+    workflow: .github/workflows/ci.yml

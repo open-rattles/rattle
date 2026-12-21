@@ -48,7 +48,7 @@
 <text x="9" y="160" font-weight="700">Rattle compiler runs on it</text>
 <rect x="231" y="139" width="126" height="84" fill="#d3efd6"/>
 <text x="239" y="160" font-weight="700">Works today</text>
-<text x="239" y="177" font-weight="400">17 of 42</text>
+<text x="239" y="177" font-weight="400">18 of 42</text>
 <text x="239" y="194" font-weight="400">features</text>
 <rect x="359" y="139" width="126" height="84" fill="#fbefc0"/>
 <text x="367" y="160" font-weight="700">In development</text>
@@ -89,7 +89,7 @@
 <text x="9" y="246" font-weight="700">Compiles programs for it</text>
 <rect x="231" y="225" width="126" height="101" fill="#d3efd6"/>
 <text x="239" y="246" font-weight="700">Works today</text>
-<text x="239" y="263" font-weight="400">111 of 138</text>
+<text x="239" y="263" font-weight="400">112 of 138</text>
 <text x="239" y="280" font-weight="400">features</text>
 <rect x="359" y="225" width="126" height="101" fill="#fbefc0"/>
 <text x="367" y="246" font-weight="700">In development</text>

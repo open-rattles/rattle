@@ -7,7 +7,7 @@ body:
   upstream: github.com/anthropics/rattle, synced through reviewed pull requests (OPERATIONS.yaml upstream-sync-is-reviewed).
   start_here:
     README.md: What Rattle is and how to build it.
-    CONTRIBUTING.md: How a change lands.
+    CONTRIBUTING.yaml: How a change lands.
     AGENTS.md: How an AI agent works in the repo.
     DOCUMENTATION.yaml: Every root document and what it owns.
   rules: SECURITY, PRIVACY, ARCHITECTURE, CICD, LINT-RULES, OPERATIONS, UPSTREAM, OWNERSHIP and UI-DESIGN hold the rules; .github/scripts/floor_docs.py fails a rule with no check.

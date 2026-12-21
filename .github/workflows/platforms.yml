@@ -1,7 +1,7 @@
 # AnTT on more platforms, on free GitHub-hosted runners (public repo: no cost).
 # Each lane builds the release binary and checks the standard library, as the
 # macOS lane in antt.yml does. These are not required checks while the ports
-# are new: a red lane is a to-do on ROADMAP.md, not a broken main.
+# are new: a red lane is a to-do on ROADMAP.yaml, not a broken main.
 #   Linux ARM64: #21   Windows x86-64: #16   Windows ARM64: #17
 name: platforms
 

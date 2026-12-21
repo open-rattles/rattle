@@ -1,0 +1,28 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// A result of 16 bytes (a pointer and a length): Microsoft's convention returns it through a hidden pointer, and System V's in
+// `rax` and `rdx`. The DLL's `image_tail` gives back its input without the first byte.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Tail {
+    start: *const u8,
+    length: usize,
+}
+
+unsafe extern "C" {
+    fn image_tail(start: *const u8, length: usize) -> Tail;
+}
+
+fn main() -> u8 {
+    let text = b"xhello";
+    let tail = unsafe { image_tail(text.as_ptr(), text.len()) };
+    println!("length {}", tail.length);
+    println!("same place {}", tail.start == unsafe { text.as_ptr().add(1) });
+    let mut sum = 0u32;
+    for index in 0..tail.length {
+        sum += unsafe { *tail.start.add(index) } as u32;
+    }
+    println!("sum {}", sum);
+    0
+}

@@ -33,6 +33,9 @@ pub struct Configuration {
     /// Each value for which `feature = ".."` holds.
     pub features: Vec<String>,
     pub has_debug_assertions: bool,
+    /// Whether `as` keeps a number's low bits in every file, as it does in a `.rs` file, when the number doesn't
+    /// fit. Only a build that proves nothing says so.
+    pub has_lossy_casts: bool,
     /// The year of the edition that its `.rs` files are written for.
     pub edition: u16,
     /// What `env!` finds: each name, with its value.
@@ -48,6 +51,7 @@ impl Configuration {
             tests,
             features: Vec::new(),
             has_debug_assertions: true,
+            has_lossy_casts: false,
             edition: Configuration::NEWEST_EDITION,
             variables: Vec::new(),
             tests_below: Vec::new(),

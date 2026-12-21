@@ -1,0 +1,13 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// A function that the program declares and never calls need not be in the DLL: only what the code reaches is imported.
+unsafe extern "C" {
+    safe fn image_add(a: u32, b: u32) -> u32;
+    safe fn image_not_in_the_dll(a: u32) -> u32;
+}
+
+fn main() -> u8 {
+    println!("add {}", image_add(20, 22));
+    0
+}

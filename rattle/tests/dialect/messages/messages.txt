@@ -5,13 +5,13 @@ RefCell already borrowed
 panicked at tests/dialect/messages/src/main.rs:18:21:
 attempt to divide by zero
 panicked at tests/dialect/messages/src/main.rs:19:20:
-index out of bounds
+index out of bounds: the len is 2 but the index is 2
 panicked: no entry found for key
 panicked: the radix is out of range
 panicked at tests/dialect/messages/src/main.rs:22:20:
 range out of bounds, or not on a char boundary
 panicked at tests/dialect/messages/src/main.rs:23:27:
-index out of bounds
+removal index (is 2) should be < len (is 2)
 panicked: attempt to add with overflow
 panicked at tests/dialect/messages/src/main.rs:25:33:
 called `Result::unwrap()` on an `Err` value: ParseIntError { kind: InvalidDigit }

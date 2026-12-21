@@ -1,0 +1,41 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// One call into each DLL of the interface (kernel32, bcryptprimitives, ws2_32 and iphlpapi). The results tell the
+// functions apart: a call that reached another function's slot would print something else.
+use std::os::windows::bcryptprimitives::ProcessPrng;
+use std::os::windows::iphlpapi::GetNetworkParams;
+use std::os::windows::kernel32::{GetCurrentProcess, GetCurrentProcessId, GetLastError, GetStdHandle, SetLastError};
+use std::os::windows::types::WsaData;
+use std::os::windows::ws2_32::{WSACleanup, WSAStartup};
+
+fn main() -> u8 {
+    SetLastError(1234);
+    println!("last error {}", GetLastError());
+    println!("current process {}", GetCurrentProcess() as isize);
+    println!("process id is set {}", GetCurrentProcessId() != 0);
+    // STD_OUTPUT_HANDLE, a function that the runtime imports too: its slot is the runtime's.
+    println!("standard output is set {}", GetStdHandle(0xFFFF_FFF5) != 0);
+    let mut first = [0u8; 32];
+    let mut second = [0u8; 32];
+    let done = unsafe { ProcessPrng(first.as_mut_ptr(), 32) + ProcessPrng(second.as_mut_ptr(), 32) };
+    println!("random {} {}", done, first != second && first != [0u8; 32]);
+    // ws2_32.dll: Winsock 2.2 starts, says that it is 2.2, and stops.
+    let mut data = WsaData {
+        version: 0,
+        high_version: 0,
+        max_sockets: 0,
+        max_udp_datagram: 0,
+        vendor_info: core::ptr::null_mut(),
+        description: [0; 257],
+        system_status: [0; 129],
+    };
+    let started = unsafe { WSAStartup(0x0202, &mut data) };
+    println!("winsock {} {}", started, data.version);
+    println!("winsock stopped {}", unsafe { WSACleanup() });
+    // iphlpapi.dll: no buffer at all is ERROR_BUFFER_OVERFLOW (111), and the size that is needed.
+    let mut size = 0u32;
+    let answer = unsafe { GetNetworkParams(core::ptr::null_mut(), &mut size) };
+    println!("network parameters {} {}", answer, size > 0);
+    0
+}

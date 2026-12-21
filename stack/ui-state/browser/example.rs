@@ -5,6 +5,8 @@ use std::cell::RefCell;
 use ui::element::Element;
 use ui_state::router::{Location, ParamError, Params, Route, href};
 
+// The route definitions are the ones the tests of `router` use.
+#[path = "../src/tests/router/pages.rs"]
 mod pages;
 use pages::Page;
 

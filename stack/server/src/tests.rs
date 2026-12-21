@@ -771,9 +771,9 @@ mod shutdown {
         let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let Server { listener, shared } = Server::new(listener).unwrap();
+        let Server { listener, shared, transport } = Server::new(listener).unwrap();
         let shared = Arc::into_inner(shared).unwrap();
-        let server = Server { listener, shared: Arc::new(Shared { wake: vec![closed], ..shared }) };
+        let server = Server { listener, shared: Arc::new(Shared { wake: vec![closed], ..shared }), transport };
         let stopper = server.stopper();
         (address, stopper, std::thread::spawn(move || server.serve(router(Arc::new(AtomicUsize::new(0))))))
     }
@@ -961,7 +961,7 @@ mod shortage {
             })
         };
         let routes = Arc::new(router(Arc::new(AtomicUsize::new(0))));
-        let end = accept_connections(&mut accept, &real_spawn, patience(5), &routes, &server.shared);
+        let end = accept_connections(&mut accept, &real_spawn, patience(5), &routes, &server.shared, &server.transport);
         assert!(end.is_ok(), "{end:?}");
         let out = read_answer(&mut client);
         assert_eq!(status(&out), "200", "{out}");
@@ -976,7 +976,7 @@ mod shortage {
             Err(no_descriptors())
         };
         let routes = Arc::new(router(Arc::new(AtomicUsize::new(0))));
-        let end = accept_connections(&mut accept, &real_spawn, patience(3), &routes, &server.shared);
+        let end = accept_connections(&mut accept, &real_spawn, patience(3), &routes, &server.shared, &server.transport);
         assert_eq!(end.unwrap_err().to_string(), "too many open files");
         // three may fail, the fourth ends it
         assert_eq!(tries.load(Ordering::SeqCst), 4);
@@ -1002,7 +1002,7 @@ mod shortage {
             refused.fetch_add(1, Ordering::SeqCst);
             Err(io::Error::from(ErrorKind::WouldBlock))
         };
-        accept_connections(&mut accept, &none, patience(5), &routes, &server.shared).unwrap();
+        accept_connections(&mut accept, &none, patience(5), &routes, &server.shared, &server.transport).unwrap();
         assert_eq!(refused.load(Ordering::SeqCst), 2);
         for client in [&mut first, &mut second] {
             let mut out = String::new();
@@ -1091,7 +1091,7 @@ impl Write for Slow {
 /// What `run` makes of `client` when one request may take `timeout`.
 fn serve_slow(client: &mut Slow, router: &Router<Handler>, timeout: Duration) -> std::io::Result<()> {
     let never = AtomicBool::new(false);
-    run(client, router, &Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout, peer: None, can_switch: false, reserve: None }).map(drop)
+    run(client, router, &Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout, peer: None, can_switch: false, prior_knowledge: true, reserve: None }).map(drop)
 }
 
 fn big() -> Router<Handler> {
@@ -1207,4 +1207,6 @@ fn a_handler_sees_the_client_address_over_a_socket_and_none_on_a_pipe() {
     assert!(out.ends_with("none"), "{out}");
 }
 
+mod h2;
 mod switch;
+mod transport;

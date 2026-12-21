@@ -56,7 +56,7 @@ MOST_PAGES = 5  # pages of 100 that are read when counting the last 24 hours
 GIT_TIMEOUT = 300
 VALIDATOR_TIMEOUT = 300
 STATUS_OF_EXIT = {0: "ok", 1: "refuse", 2: "hold"}
-RULES = {"V1", "V2", "V3", "bot"}
+RULES = {"V1", "V2", "V3", "V4", "bot"}
 MOST_PART = 255  # bytes of one name in a path: what a file system takes
 MOST_PATH = 1000  # bytes of a whole path, with a margin below the 4096 of Linux
 # errors of the file system that a pull request causes by what it contains, not a fault of the runner
@@ -166,9 +166,17 @@ def parse_time(text):
     return datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
 
 
-def recent_new_names(repo, user_id, now):
+def new_names_of(repo, number):
+    """How many new package files the pull request `number` adds."""
+    return sum(1 for file in pages("repos/%s/pulls/%d/files" % (repo, number), limit=3)
+               if file.get("status") == "added" and _NEW_FILE.fullmatch(file.get("filename", "")))
+
+
+def recent_new_names(repo, user_id, now, number=None, open_prs=()):
     """How many new names this account added in the 24 hours before `now`: the files that its merged pull requests
-    added under packages/. Maintainers merge by hand, so the pull request is the record of who added a name."""
+    added under packages/. Maintainers merge by hand, so the pull request is the record of who added a name. The account's
+    open pull requests with a lower number than `number` count too (RFC, V2): else a hundred of them could be opened
+    in one window, each seen against the merged ones only. The oldest of them is judged first and the others after it."""
     cutoff = now - NEW_NAMES_WINDOW
     count = 0
     for pr in pages("repos/%s/pulls" % repo, state="closed", sort="updated", direction="desc"):
@@ -176,19 +184,22 @@ def recent_new_names(repo, user_id, now):
             break  # newest first: every later one is older
         merged = pr.get("merged_at")
         if merged and parse_time(merged) >= cutoff and pr["user"]["id"] == user_id:
-            for file in pages("repos/%s/pulls/%d/files" % (repo, pr["number"]), limit=3):
-                if file.get("status") == "added" and _NEW_FILE.fullmatch(file.get("filename", "")):
-                    count += 1
+            count += new_names_of(repo, pr["number"])
+    if number is not None:
+        for pr in open_prs:  # the open pull requests that the run listed
+            if pr["user"]["id"] == user_id and pr["number"] < number:
+                count += new_names_of(repo, pr["number"])
     return count
 
 
 def approvals(repo, number, head):
-    """Ids of the accounts whose latest review of this exact commit is an approval."""
+    """(id, login) of the accounts whose latest review of this exact commit is an approval. The login is the one that
+    GitHub gives the account in the review: the validator holds the `login` of an added owner to it."""
     latest = {}
     for review in pages("repos/%s/pulls/%d/reviews" % (repo, number)):
         if review.get("commit_id") == head and review.get("user"):
-            latest[review["user"]["id"]] = review.get("state")
-    return sorted(ident for ident, state in latest.items() if state == "APPROVED")
+            latest[review["user"]["id"]] = (review.get("state"), review["user"].get("login", ""))
+    return sorted((ident, login) for ident, (state, login) in latest.items() if state == "APPROVED")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -431,7 +442,7 @@ def run_validator(validator, args, timeout=VALIDATOR_TIMEOUT):
     return answer
 
 
-def check_pull(repo_dir, repo, pr, main_oid, main_tree, main_dir, blobs, validator, now, work):
+def check_pull(repo_dir, repo, pr, main_oid, main_tree, main_dir, blobs, validator, now, work, open_prs=()):
     """The verdict (a dictionary) of one pull request, or a BotError."""
     number, head = pr["number"], pr["head"]["sha"]
     ref = "refs/crates/pr-%d" % number
@@ -470,10 +481,12 @@ def check_pull(repo_dir, repo, pr, main_oid, main_tree, main_dir, blobs, validat
         args.append("--author-login=" + login)
     try:
         if any(_PACKAGE_FILE.fullmatch(path) for _, _, _, _, path in changes):
-            for ident in approvals(repo, number, head):
+            for ident, who in approvals(repo, number, head):
                 args += ["--approved", str(ident)]
+                if _LOGIN.fullmatch(who):
+                    args.append("--approved-login=%d=%s" % (ident, who))
         if any(status == "A" and _NEW_FILE.fullmatch(path) for status, _, _, _, path in changes):
-            args += ["--recent-new-names", str(recent_new_names(repo, pr["user"]["id"], now))]
+            args += ["--recent-new-names", str(recent_new_names(repo, pr["user"]["id"], now, number, open_prs))]
     except TooMany as error:  # too many reviews, or too many merged pull requests in a day: a person decides
         return verdict(number, head, "hold", "too-many-records", "bot", str(error))
     answer = run_validator(validator, args)
@@ -539,7 +552,7 @@ def cmd_validate(args):
                     str(left["number"]) for left in todo[index:]))
                 break
             try:
-                found = check_pull(repo_dir, args.repo, pr, main_oid, main_tree, main_dir, blobs, validator, now, work)
+                found = check_pull(repo_dir, args.repo, pr, main_oid, main_tree, main_dir, blobs, validator, now, work, listed)
                 verdicts.append(found)
                 log("pull request %d (%s): %s %s" % (found["pr"], found["head"][:7], found["status"], found["code"]))
             except Moved as error:
@@ -616,7 +629,7 @@ def parse_verdicts(raw):
     return items
 
 
-HEADLINE = {"ok": "passes", "refuse": "is refused", "hold": "waits for a maintainer"}
+HEADLINE = {"ok": "passes V1 to V3, and the archive is not checked", "refuse": "is refused", "hold": "waits for a maintainer"}
 NEXT = {
     "ok": "The format, name and owner rules (V1 to V3) pass. The bot does not check %s yet, so a maintainer still "
           "does that by hand before merging; the README says how.",

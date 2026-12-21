@@ -1,0 +1,11 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// `ExitProcess` is in the list, but `extern "C"` means System V's convention, which Windows does not follow.
+unsafe extern "C" {
+    fn ExitProcess(code: u32) -> !;
+}
+
+fn main() -> u8 {
+    unsafe { ExitProcess(3) }
+}

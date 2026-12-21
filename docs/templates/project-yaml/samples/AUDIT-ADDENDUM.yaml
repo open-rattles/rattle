@@ -1,0 +1,14 @@
+# Project rules a reviewer applies on top of the general audit: what is
+# special about this repository.
+# Enforced by: check_project_yaml.py (shape); each assertion names the test
+# that checks it
+schema: audit-addendum-v1
+document: AUDIT-ADDENDUM
+purpose: "Project rules a reviewer applies on top of the general audit: what is special about this repository."
+enforced_by: "check_project_yaml.py (shape); each assertion names the test that checks it"
+row_shapes:
+  assertions: [id, rule, checked_by]
+assertions:
+  - id: notes-never-lost
+    rule: A note saved before a crash is there after restart
+    checked_by: "src/store/tests.rt::a_saved_note_survives_a_crash"

@@ -1,0 +1,14 @@
+# The reference this project is measured against, and how features map to it.
+# Enforced by: check_project_yaml.py (shape); FUNCTIONALITY-CHECKLIST.yaml
+# compares with this reference
+schema: reference-v1
+document: REFERENCE
+purpose: "The reference this project is measured against, and how features map to it."
+enforced_by: "check_project_yaml.py (shape); FUNCTIONALITY-CHECKLIST.yaml compares with this reference"
+row_shapes:
+  sources: [id, where, version]
+reference: The note-taking features of a plain text editor
+sources:
+  - id: spec
+    where: docs/spec.md
+    version: "1"

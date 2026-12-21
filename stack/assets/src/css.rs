@@ -382,3 +382,203 @@ pub fn quoted(text: &str) -> String {
     out.push('"');
     out
 }
+
+/// Whether the token at `token` is one byte among `bytes`.
+fn one_of(sheet: &[u8], token: Option<&Token>, bytes: &[u8]) -> bool {
+    token.is_some_and(|t| t.end == t.start + 1 && bytes.contains(&sheet[t.start]))
+}
+
+/// Whether `before` and `after`, written with nothing between them, are
+/// still read as those two tokens.
+fn stay_apart(sheet: &[u8], before: &Token, after: &Token) -> bool {
+    let mut joined = sheet[before.start..before.end].to_vec();
+    joined.extend_from_slice(&sheet[after.start..after.end]);
+    let again = tokens(&joined);
+    again.len() == 2
+        && again[0].kind == before.kind
+        && again[0].end == before.end - before.start
+        && again[1].kind == after.kind
+}
+
+/// Whether `kept[i]` starts a custom property's declaration (`--x:`), its
+/// name decoded, so that `\2d\2d x` is the custom property `--x` too.
+fn custom_property(sheet: &[u8], kept: &[&Token], i: usize) -> bool {
+    matches!(kept[i].kind, Kind::Ident) && name(sheet, kept[i].start).0.starts_with(b"--") && one_of(sheet, kept.get(i + 1).copied(), b":")
+}
+
+/// Where the parts of a sheet that a browser keeps as written lie, as
+/// `[first, after)` ranges of indexes into `kept` (the tokens that are
+/// neither whitespace nor comments):
+/// - a custom property's declaration (`--x: a   b`), whose value scripts
+///   read as written;
+/// - a declaration with `var(`, `env(` or `attr(`, kept as written until
+///   it is used;
+/// - the condition of `@supports`, which `conditionText` gives as written.
+fn as_written(sheet: &[u8], kept: &[&Token]) -> Vec<(usize, usize)> {
+    let byte = |i: usize, b: u8| one_of(sheet, kept.get(i).copied(), &[b]);
+    let raw_function = |t: &Token| matches!(&t.kind, Kind::Function(name) if matches!(name.as_slice(), b"var" | b"env" | b"attr"));
+    let custom = |i: usize| custom_property(sheet, kept, i);
+    let declaration = |from: usize| matches!(kept[from].kind, Kind::Ident) && byte(from + 1, b':');
+    let mut found = Vec::new();
+    // The first token of the statement being read, and how deep in
+    // brackets the reading is inside it.
+    let (mut start, mut depth) = (0, 0usize);
+    let mut i = 0;
+    while i < kept.len() {
+        let t = kept[i];
+        let at_end = |found: &mut Vec<(usize, usize)>, end: usize| {
+            if start < end && declaration(start) && (custom(start) || kept[start..end].iter().any(|t| raw_function(t))) {
+                found.push((start, end));
+            }
+        };
+        if matches!(t.kind, Kind::Function(_)) || (depth > 0 && one_of(sheet, Some(t), b"([{")) || one_of(sheet, Some(t), b"([") {
+            depth += 1;
+        } else if depth > 0 && one_of(sheet, Some(t), b")]}") {
+            depth -= 1;
+        } else if byte(i, b'{') {
+            if start < i && custom(start) {
+                // A block in a custom property's value.
+                depth += 1;
+            } else {
+                if matches!(&kept[start].kind, Kind::AtKeyword(name) if name == b"supports") && start + 1 < i {
+                    found.push((start + 1, i));
+                }
+                start = i + 1;
+            }
+        } else if byte(i, b';') || byte(i, b'}') {
+            at_end(&mut found, i);
+            start = i + 1;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Which tokens of `kept` are a `:` whose following whitespace must stay:
+/// a colon in the prelude of a rule (the selector before its `{`), where
+/// `a: first-child` is no selector and `a:first-child` is one. In the
+/// parentheses of an at-rule's prelude (`(min-width: 1px)`) and in a
+/// declaration the space after a colon means nothing.
+fn spaced_colons(sheet: &[u8], kept: &[&Token]) -> Vec<bool> {
+    let byte = |i: usize, b: u8| one_of(sheet, kept.get(i).copied(), &[b]);
+    let custom = |i: usize| custom_property(sheet, kept, i);
+    let mut keep = vec![false; kept.len()];
+    // The first token of the statement, how deep in brackets the reading is
+    // inside it, and its colons with their depth.
+    let (mut start, mut depth) = (0, 0usize);
+    let mut colons: Vec<(usize, usize)> = Vec::new();
+    for (i, t) in kept.iter().enumerate() {
+        if matches!(t.kind, Kind::Function(_)) || (depth > 0 && one_of(sheet, Some(t), b"([{")) || one_of(sheet, Some(t), b"([") {
+            depth += 1;
+        } else if depth > 0 && one_of(sheet, Some(t), b")]}") {
+            depth -= 1;
+        } else if byte(i, b':') {
+            colons.push((i, depth));
+        } else if byte(i, b'{') {
+            if start < i && custom(start) {
+                depth += 1;
+            } else {
+                let at_rule = start < i && matches!(kept[start].kind, Kind::AtKeyword(_));
+                for &(colon, at) in &colons {
+                    keep[colon] = !(at_rule && at > 0);
+                }
+                colons.clear();
+                start = i + 1;
+            }
+        } else if byte(i, b';') || byte(i, b'}') {
+            colons.clear();
+            start = i + 1;
+        }
+    }
+    keep
+}
+
+/// `sheet` with what a browser does not need taken out: comments (but those
+/// that start with `/*!`, which by custom hold a license), the whitespace
+/// beside `{ } ; , ( ) [ ]`, after a `:` outside a selector
+/// (`spaced_colons`) and after a function's `(`, the rest of each run of
+/// whitespace but one space, and a `;` just before `}`. Every other byte,
+/// and every token, stays as it was, so the sheet means what it meant: a
+/// space that can be a combinator (`a :hover`, `a b`) or that keeps tokens
+/// apart (`and (`, `1px -2px`, `calc(1px + 2px)`) is kept, and so is what
+/// a browser keeps as written (`as_written`).
+///
+/// `None` for a sheet with a string cut by a newline, a broken `url(` or a
+/// `\` that escapes nothing, whose error recovery this does not try to
+/// keep: it is left as it is.
+pub fn minify(sheet: &[u8]) -> Option<Vec<u8>> {
+    const BOM: &[u8] = b"\xef\xbb\xbf";
+    let mut out = Vec::with_capacity(sheet.len());
+    let mut sheet = sheet;
+    while let Some(rest) = sheet.strip_prefix(BOM) {
+        out.extend_from_slice(BOM);
+        sheet = rest;
+    }
+    let all = tokens(sheet);
+    // A `\` that escapes nothing (one before a newline) would escape what
+    // follows it once the newline is gone: `c\<newline>}` must not become `c\}`.
+    if all.iter().any(|t| matches!(t.kind, Kind::BadStr | Kind::BadUrl) || (t.kind == Kind::Other && sheet[t.start] == b'\\')) {
+        return None;
+    }
+    // The tokens that stay, each with the gap of whitespace and comments
+    // before it.
+    let mut kept: Vec<(&Token, bool, Vec<&Token>)> = Vec::new();
+    let (mut spaced, mut comments) = (false, Vec::new());
+    for token in &all {
+        match token.kind {
+            Kind::Whitespace => spaced = true,
+            Kind::Comment => comments.push(token),
+            _ => kept.push((token, std::mem::take(&mut spaced), std::mem::take(&mut comments))),
+        }
+    }
+    let licenses = |comments: &[&Token]| -> Vec<u8> {
+        comments.iter().filter(|c| sheet[c.start..].starts_with(b"/*!")).flat_map(|c| sheet[c.start..c.end].to_vec()).collect()
+    };
+    let tokens: Vec<&Token> = kept.iter().map(|(token, _, _)| *token).collect();
+    let regions = as_written(sheet, &tokens);
+    let colons = spaced_colons(sheet, &tokens);
+    // The regions are in order, so one cursor finds the next one.
+    let mut region = 0;
+    let mut i = 0;
+    while i < kept.len() {
+        let (token, spaced, comments) = &kept[i];
+        let before = i.checked_sub(1).map(|j| kept[j].0);
+        let freed = before.is_none()
+            || one_of(sheet, before, b"{};,([")
+            || (one_of(sheet, before, b":") && !colons[i - 1])
+            || before.is_some_and(|b| matches!(b.kind, Kind::Function(_)))
+            || one_of(sheet, Some(token), b"{};,)]");
+        out.extend(licenses(comments));
+        if i == 0 && (*spaced || !comments.is_empty()) && licenses(comments).is_empty() && matches!(&token.kind, Kind::AtKeyword(name) if name == b"charset") {
+            // Whitespace or a comment before `@charset` makes it no
+            // charset rule.
+            out.push(b' ');
+        } else if !freed && *spaced {
+            out.push(b' ');
+        } else if !freed && !comments.is_empty() && licenses(comments).is_empty() {
+            if let Some(before) = before
+                && !stay_apart(sheet, before, token)
+            {
+                out.extend_from_slice(b"/**/");
+            }
+        }
+        while regions.get(region).is_some_and(|&(first, _)| first < i) {
+            region += 1;
+        }
+        if let Some(&(first, end)) = regions.get(region)
+            && first == i
+        {
+            out.extend_from_slice(&sheet[token.start..kept[end - 1].0.end]);
+            region += 1;
+            i = end;
+            continue;
+        }
+        let closing = kept.get(i + 1).is_some_and(|(next, _, _)| one_of(sheet, Some(next), b"}"));
+        if !(closing && one_of(sheet, Some(token), b";")) {
+            out.extend_from_slice(&sheet[token.start..token.end]);
+        }
+        i += 1;
+    }
+    out.extend(licenses(&comments));
+    Some(out)
+}

@@ -12,4 +12,4 @@ Open Rattle
 This is a modified version of Rattle, maintained by the Open Rattle contributors
 (https://github.com/openrattleorg/rattle). It is not affiliated with or endorsed
 by Anthropic PBC. The original files it changes are listed, with the reasons, in
-FORK-CHANGES.md; the details are in this repository's Git history.
+FORK-CHANGES.yaml; the details are in this repository's Git history.

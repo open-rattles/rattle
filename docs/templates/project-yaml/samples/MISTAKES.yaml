@@ -1,0 +1,15 @@
+# Lessons from real mistakes, each bound to a check that fails if it returns.
+# A fix commit names its lesson with a "Mistake: KEY" trailer.
+schema: mistakes
+document: MISTAKES
+enforced_by: "a mistakes.py check in CI fails on a lesson with no guard, or a guard that is gone"
+# key -> the checks that fail if the mistake returns
+enforcement:
+  torn-note-write:
+    - test:src/store/tests.rt::a_saved_note_survives_a_crash
+# key -> cause, prevention, guards
+lessons:
+  torn-note-write:
+    cause: A note was written in place, so a crash mid-write left half a file
+    prevention: Write a temporary file, fsync it, then rename it over the note
+    guards: [src/store/tests.rt::a_saved_note_survives_a_crash]

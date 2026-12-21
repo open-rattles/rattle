@@ -3,7 +3,7 @@ document: DECISIONS
 # Settled project decisions. Reverse one only by a pull request that names the new evidence.
 decisions:
   - decision: Names follow Rust, or a plain English word; no invented names.
-    where: NAMING.md, naming.py
+    where: NAMING.yaml, naming.py
   - decision: Old names and addresses are removed, not kept beside the new ones.
     where: naming.py retired-name rows
   - decision: The site is static and free to run; no Worker, R2 or KV.
@@ -11,10 +11,10 @@ decisions:
   - decision: CI runs on GitHub's free runners only.
     where: CICD.yaml
   - decision: Contributions are Apache-2.0 with no CLA.
-    where: CONTRIBUTING.md, UPSTREAM.yaml
+    where: CONTRIBUTING.yaml, UPSTREAM.yaml
   - decision: No third-party bot gets administrator rights on the project's chat; verification and spam traps run on the project's own bot.
     where: the chat's server settings
   - decision: A contributor's pull request is never closed because the project renamed something; the maintainers fix the name.
-    where: CONTRIBUTING.md
+    where: CONTRIBUTING.yaml
   - decision: Outside pull requests that pass the gate merge without waiting on the lead.
     where: AGENTS.md, automerge.yml

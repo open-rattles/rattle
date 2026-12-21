@@ -1,7 +1,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: A false proof passes or I found a security problem
-    url: https://github.com/openrattleorg/rattle/blob/main/SECURITY.md#how-to-report
+    url: https://github.com/openrattleorg/rattle/security/advisories/new
     about: Do not open a public issue. Follow the private reporting instructions instead.
   - name: Chat on Discord
     url: https://discord.gg/gbQxNXMdR2

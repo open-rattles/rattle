@@ -1,6 +1,9 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
+// Linux only: it expects `.so` and `lib` as the suffix and prefix of a shared library (`env::consts`).
+#![targets("x86_64-linux")]
+
 use std::env::{self, consts};
 use std::ffi::{OsStr, OsString};
 

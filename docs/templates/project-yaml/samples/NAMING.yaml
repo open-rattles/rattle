@@ -1,0 +1,14 @@
+# How the project names things: words it uses, and names it retired.
+# Enforced by: check_project_yaml.py (shape); a check that every folder name
+# uses only listed words
+schema: naming-v1
+document: NAMING
+purpose: "How the project names things: words it uses, and names it retired."
+enforced_by: "check_project_yaml.py (shape); a check that every folder name uses only listed words"
+row_shapes:
+  words: [word, meaning]
+  retired: [name, instead]
+words:
+  - word: store
+    meaning: Where notes are kept
+retired: []

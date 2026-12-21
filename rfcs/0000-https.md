@@ -120,7 +120,7 @@ Process risk: `/stack/` has no owner in `.github/CODEOWNERS`, so the merge bot m
 # Drawbacks
 
 - **Homemade crypto.** The standing advice is not to write it. Our defenses are a specification, public vectors, outside tools (OpenSSL, curl, tlsfuzzer) and a tiny set of algorithms. They are no guarantee, and the first release will have had far less scrutiny than rustls or OpenSSL.
-- **Side channels.** A timing leak in ECDSA signing can reveal the private key. Mitigations: complete formulas, no table lookups on secrets, a timing test, a note in `SECURITY.md`. The risk stays.
+- **Side channels.** A timing leak in ECDSA signing can reveal the private key. Mitigations: complete formulas, no table lookups on secrets, a timing test, a note in `SECURITY.yaml`. The risk stays.
 - **Size.** Steps 4, 5, 7, 9 and 10 are large, and the proofs of steps 4 and 5 are the hardest part.
 - **No HTTPS client** after this RFC, so no calls from a Rattle service to other HTTPS services. The profile will also have to widen (P-384 leaves, post-quantum groups).
 

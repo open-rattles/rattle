@@ -1,6 +1,6 @@
 # rattle-crypto
 
-SHA-2 (256, 384, 512), HMAC with each of the three, HKDF, PBKDF2, ChaCha20-Poly1305, X25519, ECDSA P-256,
+SHA-2 (256, 384, 512), HMAC with each of the three, RSA and P-384 signature verification, HKDF, PBKDF2, ChaCha20-Poly1305, AES-128-GCM, AES-256-GCM, X25519, ECDSA P-256,
 random bytes from the operating system and constant-time compare for Rattle.
 
 ## Read this first
@@ -25,9 +25,14 @@ wipe keys from memory. Do not rely on it to guard anything on the internet.
 | `chacha20` | `block`, `apply` | RFC 8439 sections 2.1 to 2.4; the counter never wraps |
 | `poly1305` | `mac`, `Poly1305` | RFC 8439 section 2.5; limbs mod 2^130 - 5 |
 | `aead` | `seal`, `open`, `seal_in_place`, `open_in_place` | RFC 8439 section 2.8; the tag is checked before anything is decrypted |
-| `random` | `fill(buf)`, `array::<N>()` | Bytes from the kernel's generator, all of them or an error: never a short fill, never a fallback. Unix only for now |
+| `aes` | `Aes::new_128`, `Aes::new_256`, `encrypt_block`, `encrypt_blocks` | FIPS 197, encryption only. Bitsliced, so no table is read at a secret index; works on 4 blocks at a time |
+| `ghash` | `GHash`: `new`, `update_block`, `update_padded`, `finish` | SP 800-38D section 6.4. A carry-less multiply made of integer multiplications, no table |
+| `gcm` | `Aes128Gcm`, `Aes256Gcm`: `new`, `seal`, `open`, `seal_in_place`, `open_in_place` | SP 800-38D with a 12-byte nonce and a 16-byte tag; the same errors as `aead`; the tag is checked before anything is decrypted |
+| `random` | `fill(buf)`, `array::<N>()` | Bytes from the kernel's generator, all of them or an error: never a short fill, never a fallback. Unix and Windows |
 | `x25519` | `public_key(secret)`, `shared_secret(secret, peer) -> Result` | RFC 7748; limbs mod 2^255 - 19; an error if the result is all zeros (RFC 9846 section 7.4.2). The raw `x25519(k, u)` is private on purpose |
 | `p256` | `SigningKey::from_bytes -> Result`, `public_key()`, `sign(message) -> Signature`; `Signature::to_bytes`, `to_der`, `from_bytes`, `from_der`; `VerifyingKey::from_bytes`, `verify` | ECDSA on P-256 with SHA-256 (FIPS 186-5), nonce by RFC 6979; strict DER and point checks when reading |
+| `rsa` | `PublicKey::from_components(modulus, exponent) -> Result`; `verify_pkcs1_v15(key, hash, message, signature)`, `verify_pss(key, hash, salt_len, message, signature)` | RSA **verification only** (RFC 8017), 2048 to 4096 bits, SHA-256/384/512. Public data: plain code, not constant time (see its module doc). PKCS#1 v1.5 builds the whole encoded message and compares bytes; it never parses the padding. No function panics on any input |
+| `p384` | `VerifyingKey::from_bytes(04 \|\| x \|\| y) -> Result`, `verify(hash, message, der_signature)` | ECDSA on P-384 with SHA-256, SHA-384 or SHA-512, **verification only**. Public data: plain code, not constant time. Strict DER, on-curve check, `r` and `s` in `1..n`. No function panics on any input |
 | `ecdh_p256` | `SecretKey::generate`, `from_bytes`, `public_key() -> [u8;65]`, `shared_secret(peer) -> Result<[u8;32]>` | ECDH on P-256 for the `secp256r1` key share of TLS 1.3 (RFC 9846 sections 4.3.8.2 and 7.4.2): the peer's point is checked (form, range, curve), and a zero secret is refused |
 | `mont` | (private) | Montgomery arithmetic mod a 256-bit prime, four 64-bit limbs; used by `p256` for the field and the scalars |
 
@@ -53,6 +58,50 @@ limit) and checks that the tests catch it.
 Outside the committed tests, the same code was compared with Python's `hmac` and
 `hashlib` on random cases and run on Wycheproof's `hmac_sha256_test.json` and
 `hkdf_sha256_test.json`. Those files are not in this repository.
+
+## RSA verification (RFC 8017)
+
+For certificate checking in a TLS client (`rfcs/0000-https.md`), where the keys of the
+certificates are public and so are the signatures. **Verification only**: no private-key
+operation, no key generation, no encryption.
+
+- **Timing: not a goal.** Everything it reads is public, so the code is the plain reading of the
+  RFC (Montgomery products with a loop on the bits of the public exponent). Do not use it with a
+  secret key; it has none.
+- **Keys:** an odd modulus of 2048 to 4096 bits and an odd exponent from 3 to 2^32 - 1. A modulus
+  that is not a whole number of bytes long works (the PSS encoding depends on that).
+- **PKCS#1 v1.5** builds the encoded message that the message should give and compares all of it.
+  The padding is never parsed, so the loose-parser forgeries (a short run of `FF`, bytes after the
+  `DigestInfo`, a BER length, a missing NULL) can not pass. Wycheproof's one `acceptable` case,
+  the `DigestInfo` without its NULL, is refused on purpose.
+- **PSS** with MGF1 over the same hash, the trailer `BC` and the salt length the caller names.
+- **SHA-1 and MD5 are not offered** (`Hash` has no variant for them).
+- **Tests.** `testdata/wycheproof/` holds a small part of Wycheproof (`rsa_signature_{2048_sha256,
+  3072_sha384,4096_sha512}`, `rsa_pss_{2048_sha256_mgf1_32,2048_sha384_mgf1_48,4096_sha512_mgf1_64}`):
+  every acceptable case and the first three cases of each result and set of flags, with the commit,
+  the license (Apache-2.0) and what was changed in the header of each file. `wycheproof.py` makes
+  them from the JSON, and with `--all OUT` writes every case of all RSA files for the ignored test
+  `the_whole_wycheproof_files_pass` (2,330 PKCS#1 and 785 PSS cases, all pass).
+  `testdata/rsa_made.txt` (made by `make_rsa_vectors.py` with a fixed seed and Python's `hashlib`)
+  has keys that Wycheproof lacks: 2049, 2055 and 4093 bits, the exponents 3, 17 and 2^32 - 1, signatures
+  under each hash with several salts, a Bleichenbacher forgery for the exponent 3, and PSS
+  encodings with one bit too many. The private keys it used are thrown away.
+
+## ECDSA P-384 verification (FIPS 186-5)
+
+Verification only, for the certificates of public CAs (26 of the 59 CA keys in the chains we
+measured are P-384) and for `ecdsa_secp384r1_sha384` in TLS 1.3. Public data: the module doc says
+that the code is not constant time and must not hold a secret. `p256` is the module with that care.
+
+- Six 64-bit limbs, Montgomery products (CIOS) written for reading; Jacobian points; one pass over
+  both scalars (Shamir's trick); every special case of the addition has a branch.
+- The key must be `04 || x || y` of a point on the curve. The signature must be strict DER, with
+  `r` and `s` in `1..n`. `(r, s)` and `(r, n - s)` both verify (ECDSA is malleable).
+- **Tests.** `testdata/wycheproof/ecdsa_p384.txt`: the first three cases of each result and set of
+  flags of `ecdsa_secp384r1_{sha256,sha384,sha512}` (commit and license in its header, 473 cases).
+  With `wycheproof.py --all` all 1,518 cases of the three files were run (ignored test
+  `the_whole_wycheproof_p384_files_pass`) and pass. `testdata/p384_made.txt` (`make_p384_vectors.py`,
+  Python's own arithmetic) has four keys, signatures under three hashes and the `n - s` forms.
 
 ## ChaCha20-Poly1305 (RFC 8439)
 
@@ -112,6 +161,69 @@ Wycheproof's `chacha20_poly1305_test.json` was not run.
 AMD EPYC 9B45: about 630 MiB/s, 25 microseconds a record. ChaCha20 alone about
 800 MiB/s and Poly1305 alone about 2250 MiB/s. It is plain scalar code, no
 SIMD; that is enough for now and can be improved later.
+
+## AES-GCM (SP 800-38D)
+
+`Aes128Gcm` and `Aes256Gcm` are the ciphers of `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384`
+(RFC 9846 appendix B.4). Plain Rust, `std` only, no `unsafe`, no `core::arch`, no assembly: the same
+code builds with rustc and with the Rattle compiler. The API has the shape of `aead` (`seal`, `open`
+and the `_in_place` variants, the same `Error`), except that the key is expanded once, in `new`. Only
+the 12-byte nonce and the 16-byte tag exist: other sizes are a source of mistakes and TLS needs
+neither. AES-192 is not offered.
+
+- **The cipher.** `aes` is bitsliced in the way of BearSSL's `aes_ct64`: the state of 4 blocks is 8
+  words of 64 bits, and every step is AND, XOR and shifts on whole words. SubBytes is the inverse in
+  GF(2^8) as `x^254` plus the affine map, straight from FIPS 197, not the shortest circuit known.
+  The key schedule uses the same code.
+- **The hash.** `ghash` has the carry-less multiply of BearSSL's `ghash_ctmul64`: a 64-bit integer
+  product of values that keep every 4th bit cannot carry into a bit that is used. Karatsuba makes a
+  128-bit product of 3 of those, and the high half of each comes from the product of the bit-reversed
+  values.
+- **Written from the standards.** FIPS 197, SP 800-38D and the two designs above, not copied from
+  any code. The module docs give the argument for each step.
+- **Lengths.** A message is at most 2^36 - 32 bytes, so the counter never wraps (`MAX_PLAINTEXT`); the
+  additional data is below 2^61 bytes. More is `Error::TooLong`.
+- **Nonce.** It must be different for every message under one key; nothing here can check it. A repeat
+  gives away the hash key. TLS 1.3 builds it from the record counter.
+- **Timing.** Constant-time **by construction, not measured**: no table is read at an index that
+  depends on a key or data, and no branch depends on them (the only branches are on lengths and
+  public round counts). **Nothing checks this by machine**: the compiler could turn a mask into a
+  branch, and constant-time 64-bit multiplication is a property of today's processors. **No outside
+  review yet.** The keys are not wiped from memory.
+
+### Tests
+
+`stack/test.sh crypto` runs the block cipher against FIPS 197 appendix B and C.1 and C.3 and its key
+schedule against appendix A; every one of the 256 S-box values; four blocks at once against a plain
+byte-wise AES written in the test, on random keys of both sizes; the carry-less product against
+shift and XOR (with the edge values that are worst for the carry argument); the field product against
+algorithm 1 of SP 800-38D on 2000 random pairs and for every single bit of the high half; the GCM
+spec's test cases 1 to 4 and 13 to 16 (the ones with a 12-byte IV); Wycheproof's `aes_gcm_test.json`
+(`src/wycheproof_aes_gcm.txt`: 133 cases, 79 valid and 54 invalid, all agree); every length from 0 to
+300 in both sizes; 70,000 bytes against counter mode written out one block at a time; every single
+flipped bit of the tag, ciphertext, additional data, nonce and key refused, with the buffer left
+alone; and tags that are cut, zeroed or wrong in one byte. Each guard has a planted bug in
+`stack/controls.py`.
+
+The Wycheproof file keeps the cases with a 12-byte IV and a 128- or 256-bit key. It leaves out the
+other 183: IV sizes of 0, 8, 16, 32, 48, 64, 80, 120, 128, 160, 256, 512, 1024 and 2056 bits (the API
+takes a 12-byte nonce, as TLS 1.3 needs) and the 192-bit key (not offered). The header of the file names
+the source, the commit and the license.
+
+Another implementation, on request, with the Python package `cryptography` (OpenSSL's AES-GCM):
+
+    python3 stack/crypto/outside.py gcm 600 3 > g.txt
+    RATTLE_GCM_CASES=g.txt $STACK_OUT/crypto-tests --ignored gcm::tests::cases
+
+What was run for this change: 600 valid cases (0 to 70,000 bytes, additional data of 0 to 100 bytes, both
+key sizes) and 150 copies with one flipped bit; all agree.
+
+### Speed
+
+`seal_in_place` of a 16 KiB record, built with `rustc -O` (opt-level 3), on one core of an AMD EPYC
+9B45: AES-128-GCM about 63 MiB/s, AES-256-GCM about 48 MiB/s, and ChaCha20-Poly1305 about 641 MiB/s in
+the same run. That is a tenth: the S-box is the plain definition, not a minimal circuit, and
+there is no SIMD. A shorter S-box circuit is the first thing to try when this is too slow.
 
 ## X25519 (RFC 7748)
 
@@ -375,13 +487,16 @@ crate is "tested".
 
 Step 2 of [the HTTPS plan](../../rfcs/0000-https.md) (issue 242): `random::fill(&mut buf)` fills the buffer from
 the operating system or returns an `Error`. `random::array::<N>()` is the same for a new array. Plain Rust, `std`
-only, no `unsafe`, no dependency. The module doc has the reasoning; in short:
+only, no `unsafe`, and no dependency but [`foreign`](../foreign/README.md) (a crate of this stack, used on Windows). The module doc has the reasoning; in short:
 
 - **Source.** On every Unix (Linux and macOS) the character device `/dev/urandom`, opened and closed in each call
   (no descriptor kept). Stable `std` has no call for the kernel's generator, and the crate has no `unsafe` and no
-  dependency to make one. On any other system `fill` returns `Error::Unsupported` and nothing else: no clock, no
-  counter, no `RandomState`. The Rattle compiler's `std` has what a later port needs: `os::linux::getrandom` and,
-  for the Windows target, `ProcessPrng` in `os/windows/bcryptprimitives.rt`.
+  outside dependency to make one. On Windows (8 or later, by the page) `ProcessPrng` of `bcryptprimitives.dll`, one call that fills
+  the whole buffer, an empty buffer being `Ok` with no call and a result of 0 being `Error::Read(Other)`; the
+  declaration and its one `unsafe` block are in `foreign`, so this crate stays free of `unsafe`. On any other system
+  `fill` returns `Error::Unsupported` and nothing else: no clock, no counter, no `RandomState`. The Rattle compiler's
+  `std` has what a later port needs: `os::linux::getrandom` and, for the Windows target, `ProcessPrng` in
+  `os/windows/bcryptprimitives.rt`.
 - **A read can be short or interrupted.** `random(4)`: a read of more than 256 bytes "may return less than the
   requested number of bytes or fail with the error EINTR", and one read gives at most 32 MB. So the loop reads
   until the buffer is full, tries again after `Interrupted`, and treats a read of zero bytes as `Error::EndOfFile`.
@@ -398,7 +513,9 @@ a lie and the end of the file, and the device code with `/dev/zero` (a device th
 (ends at once), a regular file, a directory and a missing path. Against the real device it checks 13 sizes from 0
 to 70,000 bytes (every 4 KiB must hold a nonzero byte), two fills that differ, and one fill of 33 MiB, which takes
 at least two reads of the kernel, with about half of the bits set. That last check finds a broken source (zeros, a
-pattern), nothing finer. The test of the case without a source only runs where there is none (not on Unix).
+pattern), nothing finer. The same real-source test runs on Windows (`stack\test.ps1 crypto foreign`). The Windows
+rule (one call, none for an empty buffer, zeros after a no) is tested on every system with a stand-in for the call, and
+the test of the case without a source only runs where there is none (neither Unix nor Windows).
 
 ## Next
 

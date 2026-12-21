@@ -601,6 +601,8 @@ fn directories_and_missing_files_are_404_and_a_path_ending_in_a_slash_is_its_ind
     assert_eq!(files.respond(&request("POST", "/missing", &[])).status, 405);
 }
 
+// Unix only: a file is made unreadable with `chmod 000`. Windows has no such mode (it takes an access
+// list, set through `icacls` or the security API), and a read-only file is still readable there.
 #[test]
 #[cfg(unix)]
 fn a_file_that_may_not_be_read_is_403() {
@@ -614,18 +616,47 @@ fn a_file_that_may_not_be_read_is_403() {
     assert_eq!(get(&dir.site(), "/secret.txt").status, 403);
 }
 
+/// Makes a symbolic link at `link` that points to `target` (a relative target is read from the
+/// folder of the link). `false` when the system says no: on Windows a link needs the privilege
+/// `SeCreateSymbolicLinkPrivilege` (or developer mode), which a test can't count on.
+fn symlink(target: &str, link: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).unwrap();
+        true
+    }
+    #[cfg(windows)]
+    {
+        // A relative target must use backslashes there, and the call must know a folder from a file.
+        let target = target.replace('/', "\\");
+        let is_dir = link.parent().unwrap().join(&target).is_dir() || std::path::Path::new(&target).is_dir();
+        let made = if is_dir { std::os::windows::fs::symlink_dir(&target, link) } else { std::os::windows::fs::symlink_file(&target, link) };
+        match made {
+            Ok(()) => true,
+            // ERROR_PRIVILEGE_NOT_HELD
+            Err(e) if e.raw_os_error() == Some(1314) => false,
+            Err(e) => panic!("cannot make a link: {e}"),
+        }
+    }
+}
+
 #[test]
-#[cfg(unix)]
 fn a_link_that_leads_out_of_the_folder_is_not_followed_and_one_that_stays_in_is() {
-    use std::os::unix::fs::symlink;
     let dir = Dir::new();
     dir.write("outside/secret.txt", b"secret");
     dir.write("site/inside/real.txt", b"real");
-    symlink(dir.0.join("outside"), dir.0.join("site/out")).unwrap();
-    symlink("../outside/secret.txt", dir.0.join("site/relative.txt")).unwrap();
-    symlink(dir.0.join("outside/secret.txt"), dir.0.join("site/absolute.txt")).unwrap();
-    symlink("inside/real.txt", dir.0.join("site/in.txt")).unwrap();
-    symlink("inside", dir.0.join("site/folder")).unwrap();
+    let links = [
+        (dir.0.join("outside").to_str().unwrap().to_string(), "site/out"),
+        ("../outside/secret.txt".to_string(), "site/relative.txt"),
+        (dir.0.join("outside/secret.txt").to_str().unwrap().to_string(), "site/absolute.txt"),
+        ("inside/real.txt".to_string(), "site/in.txt"),
+        ("inside".to_string(), "site/folder"),
+    ];
+    for (target, name) in &links {
+        if !symlink(target, &dir.0.join(name)) {
+            return; // Windows without the privilege: the Unix run of this test covers the rule
+        }
+    }
     let files = dir.site();
     for path in ["/out/secret.txt", "/relative.txt", "/absolute.txt", "/out/", "/out"] {
         assert_eq!(get(&files, path).status, 404, "{path}");
@@ -635,20 +666,40 @@ fn a_link_that_leads_out_of_the_folder_is_not_followed_and_one_that_stays_in_is(
 }
 
 #[test]
-#[cfg(unix)]
 fn a_link_inside_the_folder_cannot_reach_a_hidden_file() {
-    use std::os::unix::fs::symlink;
     let dir = Dir::new();
     dir.write("site/.git/config", b"token");
     dir.write("site/.well-known/ok.txt", b"ok");
-    symlink(".git/config", dir.0.join("site/config.txt")).unwrap();
-    symlink(".git", dir.0.join("site/repo")).unwrap();
+    if !symlink(".git/config", &dir.0.join("site/config.txt")) || !symlink(".git", &dir.0.join("site/repo")) {
+        return; // Windows without the privilege to make links
+    }
     let files = dir.site();
     assert_eq!(get(&files, "/config.txt").status, 404);
     assert_eq!(get(&files, "/repo/config").status, 404);
     // Where dotfiles are served, they are served through links too.
     assert_eq!(body(&dir.site().serve_dotfiles(true).respond(&request("GET", "/config.txt", &[]))), b"token");
     assert_eq!(body(&get(&files, "/.well-known/ok.txt")), b"ok");
+}
+
+/// A junction is the Windows link that needs no privilege (`mklink /J`, a folder only), so this one
+/// runs on every Windows machine: a junction that leads out of the folder is not followed.
+#[cfg(windows)]
+#[test]
+fn a_junction_that_leads_out_of_the_folder_is_not_followed_and_one_that_stays_in_is() {
+    let dir = Dir::new();
+    dir.write("outside/secret.txt", b"secret");
+    dir.write("site/inside/real.txt", b"real");
+    dir.write("site/.git/config", b"token");
+    for (target, name) in [("outside", "site/out"), ("site/inside", "site/folder"), ("site/.git", "site/repo")] {
+        let made = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(dir.0.join(name.replace('/', "\\"))).arg(dir.0.join(target.replace('/', "\\"))).output().unwrap();
+        // `mklink` reads a `/` as a switch, so the names get backslashes.
+        assert!(made.status.success(), "mklink /J failed: {}{}", String::from_utf8_lossy(&made.stdout), String::from_utf8_lossy(&made.stderr));
+    }
+    let files = dir.site();
+    for path in ["/out/secret.txt", "/out/", "/out", "/repo/config"] {
+        assert_eq!(get(&files, path).status, 404, "{path}");
+    }
+    assert_eq!(body(&get(&files, "/folder/real.txt")), b"real");
 }
 
 #[test]

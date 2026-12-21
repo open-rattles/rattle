@@ -7,10 +7,18 @@ check_mapped.py EXE [--imports DLL!NAME,...] [--entry HEX]: reads a PE written b
 `struct` only, and checks what Windows needs of it: the headers, the sections (page aligned, one after the other, not both writable
 and executable, entry in the code), the import directory (names in the lookup table, an address table that starts as its copy, and
 the address table first in the last section, where the runtime looks for it) and the relocation directory. With `--imports`, the
-imports are exactly that list, in that order (the runtime calls them by number). With `--entry`, the code at the entry point starts
-with those bytes. The runtime calls an import as `lea rax, [rip + table]; mov rax, [rax + 8 * number]; call rax`, and every such call in
-the code has to point at the address table. Exits 1 on the first rule that fails."""
-import re, struct, sys
+imports are exactly that list, in that order (the runtime calls them by number). With `--uses`, the imports are the runtime's 13
+and exactly the functions of that list, once each, in the order of the closed list (see below). With `--entry`, the code at
+the entry point starts with those bytes.
+
+The table is the runtime's 13 functions first (the three of `api-ms-win-core-synch-l1-2-0.dll`, then ten of `kernel32.dll`), and then the program's, each DLL once, in the order of
+the closed list (`compiler/backend/windows/src/known_imports.rt`): its DLLs in the order of their first function there, and
+the functions of a DLL in the order there. A call of an import is `lea rax, [rip + table]; mov rax, [rax + 8 * number]`
+and then `call rax` (the runtime) or `jmp rax` (the routine that the link adds for each function of the program, which an
+adapter calls). Every such site has to point at the address table and at the slot of a function (not at a zero that ends
+a DLL's list, not beyond the table). The runtime's sites use only its 13 slots, and the routines use each slot after
+those 13, and no other except those 13, once. Exits 1 on the first rule that fails."""
+import os, re, struct, sys
 
 PAGE = 4096
 if sys.argv[1] == '--size':
@@ -80,34 +88,79 @@ need(imp and iat, 'no import or IAT directory')
 need(iat == secs[-1][2], 'the address table is not the start of the last section')
 p = at(imp, impsize)
 names = []
+slots = []  # for each slot of the address table: DLL!NAME, or None at the zero that ends a DLL's list
+dlls = []
 while True:
     lookup, _, _, name, first = struct.unpack_from('<IIIII', d, p)
     if not (lookup or name or first): break
     dllname = d[at(name):].split(b'\0')[0].decode()
+    need(dllname not in dlls, f'{dllname} has two lists')
+    dlls.append(dllname)
+    need(first == iat + 8 * len(slots), f'the address table of {dllname} is not where the one before it ends')
     q, a = at(lookup), at(first, 8)
     while True:
         (entry_l,) = struct.unpack_from('<Q', d, q); (entry_a,) = struct.unpack_from('<Q', d, a)
         need(entry_l == entry_a, 'the address table does not start as a copy of the lookup table')
-        if entry_l == 0: break
+        if entry_l == 0:
+            slots.append(None); break
         need(not entry_l >> 63, 'import by ordinal')
         names.append(dllname + '!' + d[at(entry_l) + 2:].split(b'\0')[0].decode())
+        slots.append(names[-1])
         q += 8; a += 8
     p += 20
 need(names, 'imports nothing')
+need(len(set(names)) == len(names), 'a function is imported twice')
+SYNCH = 'api-ms-win-core-synch-l1-2-0.dll'
+RUNTIME = [SYNCH + '!' + n for n in ('WaitOnAddress', 'WakeByAddressSingle', 'WakeByAddressAll')] + ['kernel32.dll!' + n for n in (
+    'TerminateProcess', 'GetStdHandle', 'WriteFile', 'VirtualAlloc', 'VirtualFree', 'SetErrorMode', 'CreateThread', 'CloseHandle', 'SwitchToThread', 'GetLastError')]
+need(names[:len(RUNTIME)] == RUNTIME and dlls[:2] == [SYNCH, 'kernel32.dll'], "the table does not start with the runtime's 13 functions")
+# The rest follows the closed list: the order of its DLLs and of its functions.
+known = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'compiler', 'backend', 'windows', 'src', 'known_imports.rt')
+if os.path.exists(known):
+    listed = [dll + '!' + fn for dll, fn in re.findall(r'\("([^"]+)", "([^"]+)"\)', open(known, encoding='utf-8').read())]
+    for n in names[len(RUNTIME):]:
+        need(n in listed, f'{n} is not in the closed list')
+    rest = names[len(RUNTIME):]
+    order = lambda dll: min(listed.index(n) for n in listed if n.startswith(dll + '!'))
+    need(rest == sorted(rest, key=lambda n: (n.split('!')[0] != 'kernel32.dll', order(n.split('!')[0]), listed.index(n))),
+         'the functions of the program are not in the order of the closed list, by DLL')
 if '--imports' in sys.argv:
     want = sys.argv[sys.argv.index('--imports') + 1].split(',')
     need(names == want, f'imports {names}, wanted {want}')
-# The runtime finds the address table by a place that the linker names, so the table has to be there: every call of that form
-# in the code points at it, and no slot is beyond the table.
+if '--uses' in sys.argv:
+    # The functions that the program's code reaches (the runtime's 13 are there anyway): the table is those, once, in
+    # the closed list's order.
+    need(os.path.exists(known), 'the closed list is not there')
+    used = {u for u in sys.argv[sys.argv.index('--uses') + 1].split(',') if u and u not in RUNTIME}
+    for u in used:
+        need(u in listed, f'--uses names {u}, which is not in the closed list')
+    first = lambda dll: min(listed.index(m) for m in listed if m.startswith(dll + '!'))
+    want = RUNTIME + sorted(used, key=lambda n: (n.split('!')[0] != 'kernel32.dll', first(n.split('!')[0]), listed.index(n)))
+    need(names == want, f'imports {names}, wanted {want}')
+# The code finds the address table by a place that the linker names, so the table has to be there: every site of that
+# form in the code points at it and at a function's slot.
 text = [s for s in secs if s[5] & 0x20000000][0]
 code_bytes = d[text[4]:text[4] + text[3]]
-calls = 0
-for m in re.finditer(rb'\x48\x8d\x05(....)(?:\x48\x8b\x40(.)|\x48\x8b\x00)\xff\xd0', code_bytes, re.S):
-    target = text[2] + m.start() + 7 + struct.unpack('<i', m.group(1))[0]
-    need(target == iat, f'a call through the import table at {text[2] + m.start():#x} looks at {target:#x}, not at the table {iat:#x}')
-    need(m.group(2) is None or m.group(2)[0] < iatsize, 'a call through the import table uses a slot beyond the table')
-    calls += 1
-need(calls > 0, 'no call goes through the import table')
+sites = {'call': [], 'jmp': []}
+pattern = rb'\x48\x8d\x05(....)(?:\x48\x8b\x00|\x48\x8b\x40(.)|\x48\x8b\x80(....))(?:(\xff\xd0)|\xff\xe0)'
+for m in re.finditer(pattern, code_bytes, re.S):
+    where = text[2] + m.start()
+    target = where + 7 + struct.unpack('<i', m.group(1))[0]
+    need(target == iat, f'a call through the import table at {where:#x} looks at {target:#x}, not at the table {iat:#x}')
+    offset = 0 if m.group(2) is None and m.group(3) is None else struct.unpack('<b', m.group(2))[0] if m.group(2) is not None else struct.unpack('<i', m.group(3))[0]
+    need(offset >= 0 and offset % 8 == 0 and offset // 8 < len(slots), f'a call through the import table at {where:#x} uses offset {offset}, beyond the table')
+    need(slots[offset // 8] is not None, f'a call through the import table at {where:#x} uses the zero that ends a DLL list (slot {offset // 8})')
+    sites['call' if m.group(4) else 'jmp'].append(offset // 8)
+need(sites['call'] or sites['jmp'], 'no call goes through the import table')
+# The runtime calls its 13 by number, and the link adds one routine for each other function, which jumps through its
+# slot.
+own = [i for i, n in enumerate(slots) if n in RUNTIME]
+need(set(sites['call']) <= set(own), f"the runtime's calls use the slots {sorted(set(sites['call']))}, which are not all its 13, {own}")
+others = [i for i, n in enumerate(slots) if n is not None and n not in RUNTIME]
+jumps = sorted(sites['jmp'])
+need(len(set(jumps)) == len(jumps), f'two routines jump through one slot: {jumps}')
+need(set(others) <= set(jumps) and set(jumps) - set(others) <= set(own),
+     f'the routines for the imports jump through the slots {jumps}, and the table has {others} besides the runtime\'s {own}')
 rel, relsize = dirs[5]
 if rel:
     r = at(rel, relsize)

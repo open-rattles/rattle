@@ -101,6 +101,11 @@ fn a_new_app_bundles_cleanly_with_its_pages_on_the_hashed_assets() {
         }
         assert!(!html.contains(&format!("\"assets/{name}\"")), "{name} is still named as it was");
     }
+    // The style sheet is minified, and reads the same.
+    let source = fs::read_to_string(app.join("assets/style.css")).unwrap();
+    let sheet = fs::read_to_string(bundled.out.join("assets").join(bundled.manifest.get("style.css").unwrap())).unwrap();
+    assert!(sheet.len() < source.len() && !sheet.contains('\n'), "not minified:\n{sheet}");
+    assert_eq!(assets::css::minify(source.as_bytes()).as_deref(), Some(sheet.as_bytes()));
     // label.js is only imported by app.js: the import map sends it on.
     let map = html.find("<script type=\"importmap\">").expect("no import map");
     assert!(html[map..].contains(&format!("\"/assets/label.js\":\"/assets/{}\"", bundled.manifest.get("label.js").unwrap())));

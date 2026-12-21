@@ -1,5 +1,6 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,14 +12,13 @@ ROOT = naming.ROOT
 
 def tree(files, words=("http", "ui", "web", "crates"), retired=(("buzztail", "`cargo rattle`", "rfcs/old.md"),)):
     d = Path(tempfile.mkdtemp())
-    rows = "\n".join(f"| {w} | x |" for w in words)
-    gone = "\n".join(f"| {n} | {u} | {k} |" for n, u, k in retired)
-    (d / "NAMING.md").write_text(f"# Naming\n\n## Words\n\n| Word | Meaning |\n|---|---|\n{rows}\n\n"
-                                 f"## Retired names\n\n| Name | Use instead | Kept only in |\n|---|---|---|\n{gone}\n")
+    rows = "".join("  - " + json.dumps({"word": w, "meaning": "x"}) + "\n" for w in words)
+    gone = "".join("  - " + json.dumps({"name": n, "instead": u, "kept_only_in": [k]}) + "\n" for n, u, k in retired)
+    (d / "NAMING.yaml").write_text(f"schema: naming-v1\nwords:\n{rows}retired:\n{gone}")
     for path, body in files.items():
         (d / path).parent.mkdir(parents=True, exist_ok=True)
         (d / path).write_text(body)
-    return d, ["NAMING.md", *files]
+    return d, ["NAMING.yaml", *files]
 
 
 class Naming(unittest.TestCase):

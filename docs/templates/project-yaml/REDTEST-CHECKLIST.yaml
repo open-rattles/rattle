@@ -2,6 +2,11 @@
 # Generate this file with a script committed in your repository, and fail CI
 # when the committed file differs from what the script produces.
 schema: redtest-checklist-v1
+document: REDTEST-CHECKLIST
+enforced_by: "the generator named under generator runs with --check in CI"
+row_shapes:
+  modules: [id, production_files, check_ids]
+  checks: [id, labels, production_refs, automatic_entry, status]
 project:
   name: owner/repo
   scope: what this checklist covers

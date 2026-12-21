@@ -1,3 +1,4 @@
+import re
 import unittest
 
 import fork_table as ft
@@ -17,10 +18,28 @@ class ForkTable(unittest.TestCase):
         rows = ft.rank([row(ft.OURS, 70, 5, 9), row("o/x", 23)])
         md = ft.render_md(rows, rows[0], 41, datetime(2026, 12, 21, tzinfo=timezone.utc))
         self.assertTrue(md.startswith(ft.START) and md.endswith(ft.END))
-        self.assertIn(f"| 1 | **[{ft.OURS}](https://github.com/{ft.OURS})** | 70 | 5 | 9 |", md)
-        self.assertIn("| 2 | [o/x](https://github.com/o/x) | 23 | 1 | 0 |", md)
+        self.assertIn(f"| <sub>1. **[{ft.OURS.split('/')[0]}](https://github.com/{ft.OURS})**</sub> "
+                      "| <sub>70</sub> | <sub>5</sub> | <sub>9</sub> |", md)
+        self.assertIn("| <sub>2. [o/x](https://github.com/o/x)</sub> | <sub>23</sub> | <sub>1</sub> | <sub>0</sub> |", md)
         self.assertIn("| Pull requests merged | 41 |", md)
         self.assertIn("as of 21 December 2026", md)
+
+    def test_readme_ranked_table_stays_narrow_enough_for_a_phone(self):
+        # GitHub gives a README no style sheet: a wide table scrolls sideways on a phone.
+        from datetime import datetime, timezone
+        rows = ft.rank([row(ft.OURS, 1436, 27, 40), row("orbitalronin94/rattle", 24)])
+        md = ft.render_md(rows, rows[0], 609, datetime(2026, 12, 21, tzinfo=timezone.utc))
+        ranked = [l for l in md.splitlines() if l.startswith("| <sub>")]
+        self.assertTrue(ranked)
+        for line in ranked:
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            self.assertTrue(all(c.startswith("<sub>") and c.endswith("</sub>") for c in cells), line)
+            shown = re.sub(r"<[^>]+>|\*\*|\]\([^)]*\)|\[", "", "".join(cells))
+            self.assertLessEqual(len(shown), 40, line)
+
+    def test_a_fork_that_kept_the_name_is_shown_by_its_owner(self):
+        self.assertEqual(ft.short("wcygan/rattle"), "wcygan")
+        self.assertEqual(ft.short("BppAur/rattle-macosx"), "BppAur/rattle-macosx")
 
     def test_claim_holds_only_when_we_lead(self):
         self.assertEqual(ft.problems([row(ft.OURS, 70), row("o/x", 23)]), [])
@@ -28,37 +47,56 @@ class ForkTable(unittest.TestCase):
         self.assertTrue(ft.problems([]))
 
     def test_contributors_count_every_page_and_leave_out_bots(self):
-        def c(login, email="x@y", kind="User"):
-            return {"author": {"login": login, "type": kind} if login else None,
+        def c(sha, login, email="x@y", kind="User"):
+            return {"sha": sha, "author": {"login": login, "type": kind} if login else None,
                     "commit": {"author": {"email": email}}}
-        pages = [{"ahead_by": 4, "commits": [c("a"), c("a")]},
-                 {"ahead_by": 4, "commits": [c("b"), c(None, "Z@q"), c(None, "z@q"),
-                                             c("github-actions[bot]", kind="Bot")]}]
+        pages = [{"ahead_by": 6, "commits": [c("1", "a"), c("2", "a")]},
+                 {"ahead_by": 6, "commits": [c("3", "b"), c("4", None, "Z@q"), c("5", None, "z@q"),
+                                             c("6", "github-actions[bot]", kind="Bot")]}]
         fork = {"pushed_at": "2", "owner": {"login": "o"}, "name": "r", "default_branch": "main",
                 "full_name": "o/r", "stargazers_count": 1}
         real = ft.gh_pages
         ft.gh_pages = lambda path: pages
         try:
-            got = ft.measure(fork, "1")
+            got = ft.measure(fork, "1", set())
         finally:
             ft.gh_pages = real
         self.assertEqual(got["contributors"], 3)  # a, b and z@q; not the bot
-        self.assertEqual(got["ahead"], 4)
+        self.assertEqual(got["ahead"], 6)
 
-    def test_another_fork_is_measured_against_our_main_and_ours_against_upstream(self):
-        # A fork that merged our main must not be credited with our commits.
+    def test_another_fork_is_not_credited_with_our_commits(self):
+        # A fork that merged our main: only its own commit counts, and only upstream is compared with it.
         asked = []
+        commit = lambda sha, login: {"sha": sha, "author": {"login": login, "type": "User"}, "commit": {"author": {"email": "e"}}}
         real = ft.gh_pages
-        ft.gh_pages = lambda path: asked.append(path) or [{"ahead_by": 1, "commits": []}]
+        ft.gh_pages = lambda path: asked.append(path) or [{"commits": [commit("o1", "us"), commit("o2", "us"), commit("z1", "zed")]}]
         try:
-            for name in ("Zdgsd/rattle", ft.OURS):
-                owner, repo = name.split("/")
-                ft.measure({"pushed_at": "2", "owner": {"login": owner}, "name": repo, "default_branch": "main",
-                            "full_name": name, "stargazers_count": 0}, "1")
+            got = ft.measure({"pushed_at": "2", "owner": {"login": "Zdgsd"}, "name": "rattle", "default_branch": "main",
+                              "full_name": "Zdgsd/rattle", "stargazers_count": 0}, "1", {"o1", "o2"})
+            none = ft.measure({"pushed_at": "2", "owner": {"login": "Y"}, "name": "rattle", "default_branch": "main",
+                               "full_name": "Y/rattle", "stargazers_count": 0}, "1", {"o1", "o2", "z1"})
         finally:
             ft.gh_pages = real
-        self.assertTrue(asked[0].startswith(f"repos/{ft.OURS}/compare/main...Zdgsd:"), asked)
-        self.assertTrue(asked[1].startswith(f"repos/{ft.UPSTREAM}/compare/main...openrattleorg:"), asked)
+        self.assertEqual((got["ahead"], got["contributors"]), (1, 1))
+        self.assertIsNone(none)
+        self.assertTrue(all(p.startswith(f"repos/{ft.UPSTREAM}/compare/main...") for p in asked), asked)
+
+    def test_ours_are_our_commits_less_upstreams_with_no_compare_across_networks(self):
+        # Works the same once our repository is no longer a fork: no compare between the two is asked.
+        asked = []
+        commit = lambda sha, login: {"sha": sha, "author": {"login": login, "type": "User"}, "commit": {"author": {"email": "e"}}}
+        answers = {f"repos/{ft.OURS}/": [[commit("u1", "up"), commit("m1", "me")], [commit("m2", "you")]],
+                   f"repos/{ft.UPSTREAM}/": [[commit("u1", "up")]]}
+        real = ft.gh_pages
+        ft.gh_pages = lambda path: asked.append(path) or next(v for k, v in answers.items() if path.startswith(k))
+        try:
+            repo = {"created_at": "2026-01-01T00:00:00Z", "default_branch": "main", "stargazers_count": 41}
+            got = ft.measure_ours(repo, ft.own_commits(repo))
+        finally:
+            ft.gh_pages = real
+        self.assertEqual(got, {"name": ft.OURS, "ahead": 2, "contributors": 2, "stars": 41})
+        self.assertFalse([p for p in asked if "/compare/" in p], asked)
+        self.assertTrue(all("since=2026-01-01T00:00:00Z" in p for p in asked), asked)
 
     def test_a_rate_limited_read_waits_and_tries_again(self):
         class Run:
