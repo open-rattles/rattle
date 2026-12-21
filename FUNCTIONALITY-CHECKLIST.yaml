@@ -51,8 +51,8 @@ meta:
   checker: python3 -B .github/scripts/functionality_checklist.py --check
   row_count: 346
   openrattle_state_counts:
-    "Yes": 234
-    "No": 103
+    "Yes": 236
+    "No": 101
     "Owner don't need it": 7
     "Owner added function": 1
     "Owner override": 0
@@ -136,9 +136,14 @@ rows:
     area: language
     feature: "static mut"
     rust: "static mut"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 227
-    reason: "REFERENCE.md lists static mut as missing; a static with a lock covers most uses."
+    origin: fork
+    achieved_at: 2026-12-21
+    evidence: [rattle/compiler/resolve/src/headers.rt, rattle/third_party/rust/compiler/typeck/src/checker/calls.rt]
+    test_file: rattle/tests/language/mutable_statics/src/main.rt
+    test_name: "fn raw_borrows"
+    reason: "A static mut X: T is a static of type UnsafeCell<T>; naming it needs unsafe, except under &raw const or &raw mut, and a constant can't name it. A #[thread_local] static mut is still refused."
   - id: lang-union
     area: language
     feature: "union types"
@@ -206,7 +211,7 @@ rows:
     rust: "cargo new; cargo run"
     openrattle: "No"
     issue: 10
-    reason: "rattle/tests/programs/hello exists upstream; the timing against Rust is not done."
+    reason: "Built, run and timed against Rust on x86-64 Linux with the fork's own unverified bootstrapped compiler; the programs, script, raw numbers and caveats are in rattle/docs/hello-world-timing.md. It stays No: no test fails when a number moves, the machine was loaded, the compiler is unverified, and the issue's comment and tutorial PR are not done."
   - id: compiler-reproducible-bootstrap
     area: compiler
     feature: "Bootstrap the compiler from source and get the same bytes"
@@ -425,7 +430,7 @@ rows:
     test_file: stack/crypto/src/hmac.rs
     test_name: hmac_known_answers
     issue: 243
-    reason: "stack/crypto has SHA-256/512 (FIPS 180-4 vectors), HMAC-SHA-256 (RFC 4231), HKDF, PBKDF2 and ct::eq; tested, not proved (PR #385 by Zdgsd)."
+    reason: "stack/crypto has SHA-256/512 (FIPS 180-4 vectors), HMAC-SHA-256 (RFC 4231), HKDF, PBKDF2 and ct::eq, tested (PR #385 by Zdgsd); its SHA-256 and HMAC-SHA-256 are proved equal to FIPS 180-4 and FIPS 198-1, the rest is not proved (#1037)."
     achieved_at: 2026-12-20
 
   # ------------------------------------------------------------------
@@ -947,7 +952,7 @@ rows:
     rust: "Rust UI libraries: compile-time asset pipelines"
     openrattle: "No"
     issue: 323
-    reason: "stack/assets names files by their content hash at build time, rewrites style sheet references to match, minifies style sheets and gives an import map for modules (stack/assets/test.py loads a built site in Chrome and checks minified sheets read the same); the compile-time check waits for build scripts (#232), and minifying JavaScript and images are not built yet."
+    reason: "stack/assets names files by their content hash at build time, rewrites style sheet references to match, minifies style sheets and scripts, and gives an import map for modules (stack/assets/test.py loads a built site in Chrome, checks minified sheets read the same there and minified scripts parse to the same syntax trees in Node); the compile-time check waits for build scripts (#232), and images are not built yet."
   - id: ui-css-modules
     area: frontend
     feature: "Scoped CSS modules with typed class names"
@@ -1471,13 +1476,14 @@ rows:
     rust: "h2"
     openrattle: "No"
     issue: 272
-    reason: "stack/http2 encodes and decodes HPACK header blocks (RFC 7541, checked against Appendix C.3 to C.5) and reads and writes all ten frame types (RFC 9113, section 6 rules checked) and keeps the server's stream states and flow-control windows (sections 5.1 and 6.9), and runs one server connection from bytes to request events and back. Still missing: hooking it to the server's sockets and TLS (ALPN h2)."
+    reason: "stack/http2 encodes and decodes HPACK header blocks (RFC 7541, checked against Appendix C.3 to C.5) and reads and writes all ten frame types (RFC 9113, section 6 rules checked) and keeps the server's stream states and flow-control windows (sections 5.1 and 6.9), and runs one server connection from bytes to request events and back. The server accepts cleartext HTTP/2 with prior knowledge on the same socket as HTTP/1.1. Still missing: TLS (ALPN h2)."
   - id: server-http3
     area: backend
     feature: "HTTP/3 over QUIC"
     rust: "quinn, h3"
     openrattle: "No"
     issue: 273
+    reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), and reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114). Still missing: the connection (TLS handshake, streams, loss recovery, congestion control) and the server's UDP socket."
   - id: server-websocket
     area: backend
     feature: "WebSockets"
@@ -1873,6 +1879,7 @@ rows:
     rust: "tch-rs"
     openrattle: "No"
     issue: 303
+    reason: "CPU example in rattle/examples/pytorch needs test_ops.py run against the joined Rattle library on x86-64 Linux."
   - id: lang-modules-visibility
     area: language
     feature: "Modules, use paths, glob imports and pub(crate) visibility"
@@ -2501,7 +2508,7 @@ rows:
     rust: "Rust UI libraries: i18n helpers"
     openrattle: "No"
     issue: 882
-    reason: "Nothing in stack/ui picks text by locale."
+    reason: "Catalog lookup, key fallback and reactive locale changes are implemented and tested; browser locale negotiation, pluralization and interpolation remain."
   - id: lang-inline-format-args
     area: language
     feature: "Variables named inside format strings"
@@ -2772,23 +2779,27 @@ rows:
     area: frontend
     feature: "Signals shared across threads"
     rust: "Rust UI libraries: sync signals"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 885
-    reason: "stack/ui-state signals are single-threaded."
+    origin: fork
+    evidence: [stack/ui-state/src/signals.rs]
+    test_file: stack/ui-state/src/tests.rs
+    test_name: signals_can_be_shared_between_threads
+    achieved_at: 2026-12-21
   - id: ui-terminal-renderer
     area: frontend
     feature: "Render the same components in a terminal"
     rust: "Rust UI libraries: terminal renderers"
     openrattle: "No"
     issue: 885
-    reason: "stack/ui renders to HTML and the browser only."
+    reason: "A minimal text terminal renderer exists; layout and interactive drawing remain absent."
   - id: ui-async-handlers
     area: frontend
     feature: "Async closures as event handlers"
     rust: "Rust UI libraries: async event handlers"
     openrattle: "No"
     issue: 887
-    reason: "Handlers are plain closures; async work goes through coroutines."
+    reason: "The async App/Runtime API is partial: no renderer polls Runtime::event_at_async; ui-web and ui-live still call event_at, and there is no end-to-end async renderer test."
   - id: ui-server-only-code
     area: frontend
     feature: "Code marked to run only on the server"

@@ -11,8 +11,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
 use std::sync::Arc;
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -89,18 +89,48 @@ fn line(server: &Server, wanted: &str) {
     panic!("the server did not print {wanted:?}");
 }
 
+/// The port `s_server` bound, from the `ACCEPT 127.0.0.1:PORT` line it prints once it listens.
+fn listening_port(server: &Server) -> u16 {
+    let started = Instant::now();
+    while started.elapsed() < LIMIT {
+        match server.lines.recv_timeout(Duration::from_millis(200)) {
+            Ok(heard) => {
+                if let Some(port) = heard.trim_end().strip_prefix("ACCEPT ").and_then(|at| at.rsplit_once(':')) {
+                    return port.1.parse().expect("ACCEPT names a port");
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    panic!("s_server never said which port it listens on");
+}
+
 #[test]
 fn the_client_finishes_with_openssl_s_server_and_sends_lines_across_key_updates() {
-    live(false);
+    live(false, None);
+}
+
+/// A server that has only P-256 (`-groups P-256`, as PostgreSQL before 18 has one group): the first hello has a
+/// share for it, so there is no HelloRetryRequest.
+#[test]
+fn the_client_finishes_with_an_openssl_s_server_that_has_only_p256_without_a_retry() {
+    live(false, Some("P-256"));
+}
+
+/// The same server and a hello with no share: it asks for P-256, and the client answers with a P-256 share.
+#[test]
+fn the_client_that_sends_no_share_answers_the_retry_request_of_a_p256_only_openssl() {
+    live(true, Some("P-256"));
 }
 
 /// The hello has no share: `s_server` has to send a HelloRetryRequest (section 4.2.8), and the client answers it.
 #[test]
 fn the_client_that_sends_no_share_answers_the_hello_retry_request_of_openssl() {
-    live(true);
+    live(true, None);
 }
 
-fn live(ask_for_retry: bool) {
+fn live(ask_for_retry: bool, groups: Option<&str>) {
     let found = openssl(&["version"]).map(|v| String::from_utf8_lossy(&v).trim().to_string());
     match found.as_deref() {
         None => {
@@ -113,7 +143,7 @@ fn live(ask_for_retry: bool) {
         }
         Some(_) => {}
     }
-    let name = format!("rattle-tls-client-{}-{}", std::process::id(), ask_for_retry);
+    let name = format!("rattle-tls-client-{}-{}-{}", std::process::id(), ask_for_retry, groups.unwrap_or("any"));
     let folder = Folder(std::env::temp_dir().join(name));
     std::fs::create_dir_all(&folder.0).unwrap();
     let (key_path, cert_path) = (folder.0.join("key.der"), folder.0.join("cert.der"));
@@ -124,8 +154,21 @@ fn live(ask_for_retry: bool) {
     };
     std::fs::write(&key_path, &key).unwrap();
     let made = openssl(&[
-        "req", "-new", "-x509", "-key", key_arg, "-keyform", "DER", "-subj", "/CN=localhost", "-days", "1",
-        "-outform", "DER", "-out", cert_arg,
+        "req",
+        "-new",
+        "-x509",
+        "-key",
+        key_arg,
+        "-keyform",
+        "DER",
+        "-subj",
+        "/CN=localhost",
+        "-days",
+        "1",
+        "-outform",
+        "DER",
+        "-out",
+        cert_arg,
     ]);
     assert!(made.is_some(), "openssl made no certificate");
     let spki = openssl(&["pkey", "-in", key_arg, "-inform", "DER", "-pubout", "-outform", "DER"]);
@@ -134,11 +177,15 @@ fn live(ask_for_retry: bool) {
     assert_eq!(spki.len(), 91);
     let public = crypto::p256::VerifyingKey::from_bytes(&spki[26..]).expect("a P-256 point");
 
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    // `s_server` binds port 0 itself and prints `ACCEPT 127.0.0.1:PORT` once it listens. Picking a free port here
+    // and handing it over raced: the two tests run at once, and between our probe closing the port and `s_server`
+    // binding it the other test could take it, so one server took both clients and reset one (MISTAKES.yaml
+    // test-port-picked-then-dropped). Without `-quiet` the server also prints its session details; `line` skips them.
     let mut child = Command::new("openssl")
-        .args(["s_server", "-accept", &format!("127.0.0.1:{port}"), "-tls1_3", "-quiet"])
+        .args(["s_server", "-accept", "127.0.0.1:0", "-tls1_3"])
         .args(["-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256", "-alpn", "h2,http/1.1"])
         .args(["-cert", cert_arg, "-certform", "DER", "-key", key_arg, "-keyform", "DER"])
+        .args(groups.map(|g| ["-groups", g]).iter().flatten())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -155,6 +202,7 @@ fn live(ask_for_retry: bool) {
         }
     });
     let server = Server { child, lines };
+    let port = listening_port(&server);
 
     let started = Instant::now();
     let mut stream = loop {

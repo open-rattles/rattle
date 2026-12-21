@@ -2,15 +2,20 @@
 //! real `server::handle`, over a real database file.
 
 use crate::store::Store;
-use crate::{app, Config, MAX_NOTE, MAX_NOTES, MAX_USERS, SESSION_SECONDS};
+use crate::guard::{self, Gate, Throttle};
+use crate::{app, assemble, Config, Ctx, MAX_HASHING, MAX_NOTE, MAX_NOTES, MAX_USERS, SESSION_SECONDS};
 use db::value::Value;
-use http::router::Router;
-use server::Handler;
+use http::request::{parse, Parsed};
+use http::router::{Found, Router};
+use server::{Call, Handler};
 use session::signed::{self, Keys};
 use std::cell::Cell;
 use std::io::{Cursor, Read, Write};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 struct Pipe(Cursor<Vec<u8>>, Vec<u8>);
 
@@ -74,6 +79,7 @@ impl Reply {
 /// An app over a database file of its own.
 struct Site {
     router: Router<Handler>,
+    ctx: Arc<Ctx>,
     path: PathBuf,
     secure: bool,
 }
@@ -88,13 +94,30 @@ impl Site {
         Site::open(path, false, MAX_USERS, MAX_NOTES)
     }
 
+    /// A site whose settings `tune` changes.
+    fn tuned(tune: impl FnOnce(&mut Config)) -> Site {
+        let path = std::env::temp_dir().join(format!("notes-test-{}-{}.db", std::process::id(), FILES.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_file(&path);
+        NOW.with(|now| now.set(1_800_000_000));
+        Site::open_with(path, false, MAX_USERS, MAX_NOTES, tune)
+    }
+
     fn open(path: PathBuf, secure: bool, max_users: usize, max_notes: usize) -> Site {
+        Site::open_with(path, secure, max_users, max_notes, |_| {})
+    }
+
+    fn open_with(path: PathBuf, secure: bool, max_users: usize, max_notes: usize, tune: impl FnOnce(&mut Config)) -> Site {
         let mut config = Config::new(keys(&KEY), secure);
         // The least `auth` takes, so that the tests do not spend their time hashing.
         config.iterations = auth::password::MIN_ITERATIONS;
         config.clock = clock;
+        // So many tries that the tests that are not about the limit never meet it. Requests made with
+        // `ask` have no peer address, so they all count for one client.
+        config.attempts = 1_000_000;
+        tune(&mut config);
         let store = Store::open(&path, max_users, max_notes).unwrap();
-        Site { router: app(config, store).unwrap(), path, secure }
+        let (router, ctx) = assemble(config, store).unwrap();
+        Site { router, ctx, path, secure }
     }
 
     /// Stops the program and starts it again on the same file.
@@ -116,6 +139,17 @@ impl Site {
         let status = lines.next().unwrap()[9..12].parse().unwrap();
         let headers = lines.filter_map(|l| l.split_once(": ")).map(|(n, v)| (n.to_string(), v.to_string())).collect();
         Reply { status, headers, body: body.to_string() }
+    }
+
+    /// A request from `peer`, which `ask` cannot give: the handler is called as `server` calls it.
+    fn from(&self, peer: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
+        let extra: String = headers.iter().map(|(n, v)| format!("{n}: {v}\r\n")).collect();
+        let raw = format!("{method} {path} HTTP/1.1\r\nHost: a\r\n{extra}Content-Length: {}\r\n\r\n", body.len());
+        let Ok(Parsed::Done(request, _)) = parse(raw.as_bytes()) else { panic!("not a request: {raw:?}") };
+        let Found::Route(handler, params) = self.router.find(method, path) else { panic!("no route {method} {path}") };
+        let peer: SocketAddr = peer.parse().unwrap();
+        let response = handler(&Call { request: &request, params, body: body.as_bytes(), peer: Some(peer) });
+        Reply { status: response.status, headers: response.headers().to_vec(), body: String::from_utf8(response.body.clone()).unwrap() }
     }
 
     fn get(&self, path: &str, cookie: &str) -> Reply {
@@ -591,7 +625,7 @@ fn a_database_that_fails_is_a_500_and_changes_nothing() {
 /// own sources for what can panic on request data.
 #[test]
 fn the_apps_code_has_nothing_that_can_panic() {
-    for (file, source) in [("lib.rs", include_str!("lib.rs")), ("store.rs", include_str!("store.rs")), ("view.rs", include_str!("view.rs")), ("main.rs", include_str!("main.rs"))] {
+    for (file, source) in [("lib.rs", include_str!("lib.rs")), ("guard.rs", include_str!("guard.rs")), ("store.rs", include_str!("store.rs")), ("view.rs", include_str!("view.rs")), ("main.rs", include_str!("main.rs"))] {
         for (n, line) in source.lines().enumerate() {
             let code = line.trim_start();
             if code.starts_with("//") {
@@ -610,4 +644,497 @@ fn the_apps_code_has_nothing_that_can_panic() {
             }
         }
     }
+}
+
+// ---- attempts, hashing and slowing down -----------------------------------------------------------
+
+fn login(name: &str, password: &str) -> String {
+    format!(r#"{{"name": "{name}", "password": "{password}"}}"#)
+}
+
+#[test]
+fn sign_in_and_sign_up_share_a_rate_limit_for_each_address() {
+    // 3 in a minute: one back every 20 seconds.
+    let site = Site::tuned(|config| {
+        config.attempts = 3;
+        config.attempts_per = Duration::from_secs(60);
+    });
+    assert_eq!(site.from("10.0.0.2:1", "POST", "/api/signup", &[], &login("ana", "correct horse")).status, 201);
+    let (a, other) = ("10.0.0.1:1000", "10.0.0.3:1000");
+    assert_eq!(site.from(a, "POST", "/api/login", &[], &login("ana", "wrong horse")).status, 401);
+    assert_eq!(site.from(a, "POST", "/login", &[], "name=ana&password=wrong+horse").status, 401);
+    // The form and the API sign up count in the same bucket.
+    assert_eq!(site.from(a, "POST", "/signup", &[], "name=ana&password=another+one").status, 409);
+    let over = site.from(a, "POST", "/api/login", &[], &login("ana", "correct horse"));
+    assert_eq!((over.status, over.header("Retry-After"), over.header("Set-Cookie")), (429, Some("20"), None), "{}", over.body);
+    // Refused before its body is read: a body that the app would answer 400 gets the same 429.
+    for (path, body) in [("/api/login", "garbage"), ("/api/signup", "{"), ("/api/signup", "")] {
+        let refused = site.from(a, "POST", path, &[], body);
+        assert_eq!((refused.status, refused.header("Retry-After")), (429, Some("20")), "{path}");
+    }
+    // A form shows the page again with the reason, and keeps `Retry-After`.
+    for path in ["/login", "/signup"] {
+        let form = site.from(a, "POST", path, &[], "name=ana&password=correct+horse");
+        assert_eq!((form.status, form.header("Retry-After")), (429, Some("20")), "{path}");
+        assert!(form.body.starts_with("<!DOCTYPE html>") && form.body.contains("role=\"alert\"") && form.body.contains("too many tries"), "{}", form.body);
+        assert_eq!(form.header("Cache-Control"), Some("no-store"));
+        assert_eq!(form.header("Set-Cookie"), None);
+    }
+    // No other route is counted, and the port makes no difference.
+    assert_eq!(site.from(a, "GET", "/", &[], "").status, 200);
+    assert_eq!(site.from(a, "GET", "/api/notes", &[], "").status, 401);
+    assert_eq!(site.from(a, "POST", "/api/logout", &[], "").status, 204);
+    assert_eq!(site.from(a, "POST", "/logout", &[], "").status, 303);
+    assert_eq!(site.from("10.0.0.1:2000", "POST", "/api/login", &[], &login("ana", "correct horse")).status, 429);
+    // Another address has a bucket of its own.
+    assert_eq!(site.from(other, "POST", "/api/login", &[], &login("ana", "correct horse")).status, 200);
+    // One try comes back every 20 seconds, and a refused request cost nothing.
+    pass_time(19);
+    assert_eq!(site.from(a, "POST", "/api/login", &[], &login("ana", "correct horse")).header("Retry-After"), Some("1"));
+    pass_time(1);
+    assert_eq!(site.from(a, "POST", "/api/login", &[], &login("ana", "correct horse")).status, 200);
+    assert_eq!(site.from(a, "POST", "/api/login", &[], &login("ana", "correct horse")).status, 429);
+}
+
+#[test]
+fn a_request_from_another_site_is_refused_before_it_is_counted() {
+    let site = Site::tuned(|config| {
+        config.attempts = 2;
+        config.attempts_per = Duration::from_secs(60);
+    });
+    let a = "10.0.0.1:1000";
+    for path in ["/login", "/signup", "/api/login", "/api/signup"] {
+        for _ in 0..3 {
+            let reply = site.from(a, "POST", path, &[("Origin", "http://evil.example")], "name=ana&password=x");
+            assert_eq!(reply.status, 403, "{path}");
+        }
+    }
+    assert_eq!(site.from(a, "POST", "/api/login", &[], &login("ana", "wrong horse")).status, 401);
+    assert_eq!(site.from(a, "POST", "/api/login", &[], &login("ana", "wrong horse")).status, 401);
+    assert_eq!(site.from(a, "POST", "/api/login", &[], &login("ana", "wrong horse")).status, 429);
+}
+
+#[test]
+fn no_header_names_the_client_unless_the_app_is_told_which() {
+    let tight = |config: &mut Config| {
+        config.attempts = 2;
+        config.attempts_per = Duration::from_secs(60);
+    };
+    // By default the peer's address is the client, whatever the client writes.
+    let site = Site::tuned(tight);
+    let proxy = "10.0.0.1:1000";
+    let status = |n: usize, name: &str| site.from(proxy, "POST", "/api/login", &[(name, &format!("203.0.113.{n}"))], &login("ana", "wrong horse")).status;
+    assert_eq!((status(1, "X-Forwarded-For"), status(2, "X-Real-IP"), status(3, "X-Forwarded-For")), (401, 401, 429));
+
+    // Told a header, the app counts by it: each value has its bucket.
+    let site = Site::tuned(|config| {
+        tight(config);
+        config.client_header = Some("X-Real-IP".to_string());
+    });
+    let status = |peer_header: &[(&str, &str)]| site.from(proxy, "POST", "/api/login", peer_header, &login("ana", "wrong horse")).status;
+    let (one, two) = ([("X-Real-IP", "198.51.100.1")], [("X-Real-IP", "198.51.100.2")]);
+    assert_eq!((status(&one), status(&one), status(&one)), (401, 401, 429));
+    assert_eq!(status(&two), 401);
+    // `X-Forwarded-For` is still not believed, and a value with spaces around it is the same client.
+    assert_eq!(status(&[("X-Real-IP", "198.51.100.1"), ("X-Forwarded-For", "9.9.9.9")]), 429);
+    assert_eq!(status(&[("X-Real-IP", "  198.51.100.1 ")]), 429);
+    // A request with no value, an empty one or a very long one goes to one shared bucket.
+    let long = "x".repeat(65);
+    assert_eq!((status(&[]), status(&[("X-Real-IP", "")]), status(&[("X-Real-IP", long.as_str())])), (401, 401, 429));
+}
+
+#[test]
+fn a_proxy_on_the_same_machine_is_not_counted_unless_the_app_is_told_which_header_names_the_client() {
+    let tight = |config: &mut Config| {
+        config.attempts = 2;
+        config.attempts_per = Duration::from_secs(60);
+    };
+    let site = Site::tuned(tight);
+    // A new name each time, so that the delay for a name never gets in the way.
+    let n = std::cell::Cell::new(0);
+    let fresh = || {
+        n.set(n.get() + 1);
+        login(&format!("user{}", n.get()), "wrong horse")
+    };
+    let sign_in = |peer: &str| site.from(peer, "POST", "/api/login", &[], &fresh()).status;
+    // Loopback, IPv4 and IPv6 (and IPv4 written as IPv6): never refused by the limit, far past `attempts`.
+    for peer in ["127.0.0.1:5000", "[::1]:5000", "[::ffff:127.0.0.1]:5000"] {
+        for _ in 0..6 {
+            assert_eq!(sign_in(peer), 401, "{peer}");
+        }
+    }
+    // Another address is still limited, and so is a request with no peer.
+    assert_eq!((sign_in("10.0.0.1:1"), sign_in("10.0.0.1:1"), sign_in("10.0.0.1:1")), (401, 401, 429));
+    let no_peer = || site.ask("POST", "/api/login", &[], &fresh()).status;
+    assert_eq!((no_peer(), no_peer(), no_peer()), (401, 401, 429));
+    // The site check still runs first, for a loopback peer too.
+    assert_eq!(site.from("127.0.0.1:5000", "POST", "/api/login", &[("Origin", "http://evil.example")], &login("a", "b")).status, 403);
+    // The delay for a name and the cap on hashing still apply to it.
+    let site = Site::tuned(tight);
+    for _ in 0..6 {
+        site.from("127.0.0.1:1", "POST", "/api/login", &[], &login("ana", "wrong horse"));
+    }
+    assert_eq!(site.from("127.0.0.1:1", "POST", "/api/login", &[], &login("ana", "wrong horse")).header("Retry-After"), Some("1"));
+    let places = (site.ctx.gate.enter(), site.ctx.gate.enter(), site.ctx.gate.enter(), site.ctx.gate.enter());
+    assert_eq!(site.from("127.0.0.1:1", "POST", "/api/login", &[], &login("bob", "wrong horse")).status, 503);
+    drop(places);
+    // Told a header, the app counts a loopback peer by it.
+    let site = Site::tuned(|config| {
+        tight(config);
+        config.client_header = Some("X-Real-IP".to_string());
+    });
+    let by_header = |value: &str| site.from("127.0.0.1:5000", "POST", "/api/login", &[("X-Real-IP", value)], &fresh()).status;
+    assert_eq!((by_header("198.51.100.1"), by_header("198.51.100.1"), by_header("198.51.100.1")), (401, 401, 429));
+    assert_eq!(by_header("198.51.100.2"), 401);
+}
+
+#[test]
+fn an_app_that_could_never_sign_anyone_in_is_not_started() {
+    let make = |tune: fn(&mut Config)| {
+        let mut config = Config::new(keys(&KEY), false);
+        tune(&mut config);
+        let path = std::env::temp_dir().join(format!("notes-test-{}-{}.db", std::process::id(), FILES.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_file(&path);
+        let result = app(config, Store::open(&path, 10, 10).unwrap()).map(drop);
+        let _ = std::fs::remove_file(&path);
+        result
+    };
+    assert!(make(|_| {}).is_ok());
+    assert!(make(|config| config.max_hashing = 0).is_err());
+    assert!(make(|config| config.attempts = 0).is_err());
+    assert!(make(|config| config.attempts_per = Duration::ZERO).is_err());
+}
+
+#[test]
+fn the_gate_gives_out_its_places_and_takes_them_back() {
+    let gate = Gate::new(2);
+    let (first, second) = (gate.enter(), gate.enter());
+    assert!(first.is_some() && second.is_some());
+    assert_eq!(gate.busy(), 2);
+    assert!(gate.enter().is_none());
+    assert_eq!(gate.busy(), 2, "a refused request holds no place");
+    drop(first);
+    assert_eq!(gate.busy(), 1);
+    let third = gate.enter();
+    assert!(third.is_some() && gate.enter().is_none());
+    drop((second, third));
+    assert_eq!(gate.busy(), 0);
+    assert!(Gate::new(0).enter().is_none());
+    // From many threads at once, never more than the limit are in.
+    let gate = Gate::new(3);
+    let most = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for _ in 0..2000 {
+                    if let Some(place) = gate.enter() {
+                        most.fetch_max(gate.busy(), Ordering::SeqCst);
+                        drop(place);
+                    }
+                }
+            });
+        }
+    });
+    assert!(most.load(Ordering::SeqCst) <= 3);
+    assert_eq!(gate.busy(), 0);
+    assert_eq!(Config::new(keys(&KEY), false).max_hashing, MAX_HASHING);
+}
+
+#[test]
+fn a_request_that_finds_every_hashing_place_taken_gets_503_at_once() {
+    let site = Site::tuned(|config| config.max_hashing = 2);
+    site.sign_up("ana");
+    let places = (site.ctx.gate.enter(), site.ctx.gate.enter());
+    assert!(places.0.is_some() && places.1.is_some());
+    fn busy(reply: &Reply) -> (u16, Option<&str>, Option<&str>) {
+        (reply.status, reply.header("Retry-After"), reply.header("Set-Cookie"))
+    }
+    // The right password, for a name that exists: not signed in, because it was not even hashed.
+    let reply = site.ask("POST", "/api/login", &[], &login("ana", "correct horse"));
+    assert_eq!(busy(&reply), (503, Some("1"), None), "{}", reply.body);
+    // The same for an unknown name, a name no account can have, and a new account.
+    assert_eq!(busy(&site.ask("POST", "/api/login", &[], &login("nobody", "correct horse"))), (503, Some("1"), None));
+    assert_eq!(busy(&site.ask("POST", "/api/login", &[], &login("No Body!", "correct horse"))), (503, Some("1"), None));
+    assert_eq!(busy(&site.ask("POST", "/api/signup", &[], &login("bob", "correct horse"))), (503, Some("1"), None));
+    // A form shows the page again with the reason and keeps `Retry-After`.
+    for (path, body) in [("/login", "name=ana&password=correct+horse"), ("/signup", "name=bob&password=correct+horse")] {
+        let form = site.ask("POST", path, &[], body);
+        assert_eq!((form.status, form.header("Retry-After"), form.header("Set-Cookie")), (503, Some("1"), None), "{path}");
+        assert!(form.body.starts_with("<!DOCTYPE html>") && form.body.contains("role=\"alert\"") && form.body.contains("busy hashing"), "{}", form.body);
+    }
+    // A request that its checks turn down before any hashing needs no place.
+    assert_eq!(site.ask("POST", "/api/signup", &[], &login("bob", "short")).status, 400);
+    assert_eq!(site.ask("POST", "/api/signup", &[], &login("b", "correct horse")).status, 400);
+    assert_eq!(site.ask("POST", "/api/signup", &[], "{").status, 400);
+    assert_eq!(site.ask("GET", "/", &[], "").status, 200);
+    // A turned-away try is not a wrong password, and the account that was not made is not there.
+    assert_eq!(site.ctx.throttle.tracked(), 0);
+    drop(places);
+    assert_eq!(site.ctx.gate.busy(), 0);
+    assert_eq!(site.ask("POST", "/api/signup", &[], &login("bob", "correct horse")).status, 201);
+    // A place is given back whatever the answer: signed in, wrong, taken, unknown.
+    for (path, body, status) in [
+        ("/api/login", login("ana", "correct horse"), 200),
+        ("/api/login", login("ana", "wrong horse"), 401),
+        ("/api/login", login("nobody", "wrong horse"), 401),
+        ("/api/signup", login("ana", "another one"), 409),
+        ("/api/signup", login("cyd", "correct horse"), 201),
+    ] {
+        assert_eq!(site.ask("POST", path, &[], &body).status, status, "{path} {body}");
+        assert_eq!(site.ctx.gate.busy(), 0, "{path} {body}");
+    }
+}
+
+#[test]
+fn the_delay_after_wrong_passwords_starts_late_doubles_and_stops_at_a_minute() {
+    let delays: Vec<u64> = (0..16).map(guard::delay).collect();
+    assert_eq!(delays, vec![0, 0, 0, 0, 0, 0, 1, 2, 4, 8, 16, 32, 60, 60, 60, 60]);
+    assert_eq!(guard::delay(u32::MAX), guard::MAX_DELAY);
+    assert_eq!(guard::FREE_FAILURES, 5);
+}
+
+#[test]
+fn a_name_that_keeps_getting_its_password_wrong_is_slowed_down_and_never_locked() {
+    let site = Site::new();
+    site.sign_up("ana");
+    site.sign_up("bob");
+    let wrong = |name: &str| site.ask("POST", "/api/login", &[], &login(name, "wrong horse"));
+    let right = |name: &str| site.ask("POST", "/api/login", &[], &login(name, "correct horse"));
+    // The first 5 wrong passwords, and the sixth, are answered like any other.
+    for n in 1..=6 {
+        assert_eq!(wrong("ana").status, 401, "{n}");
+    }
+    // Now ana waits 1 second, also with the right password: the answer says so and nothing was hashed.
+    for reply in [wrong("ana"), right("ana")] {
+        assert_eq!((reply.status, reply.header("Retry-After"), reply.header("Set-Cookie")), (429, Some("1"), None), "{}", reply.body);
+        assert!(reply.body.contains("too many wrong passwords"), "{}", reply.body);
+    }
+    // The form shows the page again with the reason.
+    let form = site.ask("POST", "/login", &[], "name=ana&password=correct+horse");
+    assert_eq!((form.status, form.header("Retry-After")), (429, Some("1")));
+    assert!(form.body.contains("role=\"alert\"") && form.body.contains("too many wrong passwords"), "{}", form.body);
+    // Another name is not slowed down.
+    assert_eq!(right("bob").status, 200);
+    // After the delay one more try is let in. A wrong one makes the delay 2 seconds, and the tries
+    // that were refused in the meantime did not push it back.
+    pass_time(1);
+    assert_eq!(wrong("ana").status, 401);
+    assert_eq!(wrong("ana").header("Retry-After"), Some("2"));
+    pass_time(1);
+    assert_eq!(wrong("ana").header("Retry-After"), Some("1"));
+    pass_time(1);
+    // The delay doubles and stops at a minute.
+    for expected in ["4", "8", "16", "32", "60", "60", "60"] {
+        assert_eq!(wrong("ana").status, 401);
+        assert_eq!(wrong("ana").header("Retry-After"), Some(expected));
+        pass_time(60);
+    }
+    // It ends by itself: the right password gets in, and the count starts again.
+    assert_eq!(right("ana").status, 200);
+    for n in 1..=6 {
+        assert_eq!(wrong("ana").status, 401, "{n}");
+    }
+    assert_eq!(wrong("ana").status, 429);
+    // A name that is left alone is forgotten, and starts from nothing.
+    pass_time(guard::FORGET_AFTER + 1);
+    for n in 1..=6 {
+        assert_eq!(wrong("ana").status, 401, "{n}");
+    }
+}
+
+#[test]
+fn an_unknown_name_is_slowed_down_like_a_known_one_and_a_bad_name_is_not_tracked() {
+    let site = Site::new();
+    site.sign_up("ana");
+    let run = |name: &str| -> Vec<(u16, Option<String>, String)> {
+        (0..9)
+            .map(|_| {
+                let reply = site.ask("POST", "/api/login", &[], &login(name, "wrong horse"));
+                pass_time(1);
+                (reply.status, reply.header("Retry-After").map(str::to_string), reply.body)
+            })
+            .collect()
+    };
+    let known = run("ana");
+    let unknown = run("nobody");
+    assert_eq!(known, unknown);
+    // Six wrong passwords, a seventh after the delay of 1 second (now 2), one refused, and one let in again.
+    let statuses: Vec<u16> = known.iter().map(|(status, _, _)| *status).collect();
+    assert_eq!(statuses, [401, 401, 401, 401, 401, 401, 401, 429, 401], "{known:?}");
+    // A name that no account can have is answered 401 each time and costs the table nothing.
+    let before = site.ctx.throttle.tracked();
+    for _ in 0..20 {
+        let reply = site.ask("POST", "/api/login", &[], &login("No Body!", "wrong horse"));
+        assert_eq!((reply.status, reply.body.as_str()), (401, "wrong name or password"));
+    }
+    assert_eq!(site.ctx.throttle.tracked(), before);
+}
+
+#[test]
+fn the_table_of_slowed_names_is_bounded_and_a_flood_of_names_resets_none() {
+    let throttle = Throttle::new();
+    for _ in 0..8 {
+        throttle.failed("ana", 1000);
+    }
+    assert_eq!(throttle.wait("ana", 1000), Some(4));
+    for n in 0..guard::MAX_TRACKED {
+        throttle.failed(&format!("name-{n}"), 1000);
+    }
+    assert_eq!(throttle.tracked(), guard::MAX_TRACKED);
+    // Full of names that are not forgotten: a new one is not tracked, and ana keeps her delay.
+    throttle.failed("late", 1001);
+    assert_eq!(throttle.tracked(), guard::MAX_TRACKED);
+    assert_eq!(throttle.wait("ana", 1002), Some(2));
+    // Names that were left alone make room.
+    throttle.failed("later", 1000 + guard::FORGET_AFTER + 1);
+    assert_eq!(throttle.tracked(), 1);
+    // A right password clears the count and the delay.
+    for _ in 0..8 {
+        throttle.failed("ana", 5000);
+    }
+    throttle.succeeded("ana");
+    assert_eq!(throttle.wait("ana", 5000), None);
+    throttle.succeeded("nobody");
+    assert_eq!(throttle.wait("nobody", 5000), None);
+}
+
+fn args(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn the_command_line_is_an_address_and_optionally_tls_with_two_files() {
+    let plain = |address: &str| crate::Options { address: address.into(), tls: None };
+    assert_eq!(crate::parse_args(&args(&[]), None), Ok(plain("0.0.0.0:8080")));
+    assert_eq!(crate::parse_args(&args(&[]), Some("9000")), Ok(plain("0.0.0.0:9000")));
+    assert_eq!(crate::parse_args(&args(&["127.0.0.1:1"]), Some("9000")), Ok(plain("127.0.0.1:1")));
+    let tls = Some(("c.pem".into(), "k.pem".into()));
+    let with = |address: &str| crate::Options { address: address.into(), tls: tls.clone() };
+    assert_eq!(crate::parse_args(&args(&["--tls", "c.pem", "k.pem"]), None), Ok(with("0.0.0.0:8080")));
+    assert_eq!(crate::parse_args(&args(&["--tls", "c.pem", "k.pem", "[::1]:8443"]), None), Ok(with("[::1]:8443")));
+    assert_eq!(crate::parse_args(&args(&["[::1]:8443", "--tls", "c.pem", "k.pem"]), Some("1")), Ok(with("[::1]:8443")));
+    assert!(crate::parse_args(&args(&["--tsl", "a", "b"]), None).unwrap_err().starts_with("unknown option --tsl"));
+    for bad in [&["--tls"][..], &["--tls", "c.pem"], &["--tls", "a", "b", "--tls", "c", "d"], &["--tsl", "a", "b"], &["a:1", "b:2"]] {
+        let message = crate::parse_args(&args(bad), None).unwrap_err();
+        assert!(message.ends_with(crate::USAGE), "{bad:?}: {message}");
+    }
+}
+
+/// A self-signed certificate for `localhost` and its key, made with `openssl` in `dir` (`chain.pem`, `key.pem`).
+fn certificate(dir: &std::path::Path) -> https::Tls {
+    std::fs::create_dir_all(dir).unwrap();
+    let made = std::process::Command::new("openssl")
+        .args(["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "key.pem", "-out", "chain.pem"])
+        .args(["-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    https::Tls::from_pem_files(&dir.join("chain.pem"), &dir.join("key.pem")).unwrap()
+}
+
+#[test]
+fn with_tls_the_same_routes_are_served_over_https_and_without_it_over_http() {
+    let present = |tool: &str, flag: &str| std::process::Command::new(tool).arg(flag).output().is_ok();
+    if !present("openssl", "version") || !present("curl", "--version") {
+        eprintln!("skipped: openssl or curl is not installed");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("notes-tls-test-{}", std::process::id()));
+    let tls = certificate(&dir);
+    // Two apps with a database file each: one over TLS, one plain. The clock is the system's, since the
+    // servers run on threads of their own.
+    let start = |name: &str, tls: Option<https::Tls>| {
+        let mut config = Config::new(keys(&KEY), false);
+        config.iterations = auth::password::MIN_ITERATIONS;
+        let store = Store::open(&dir.join(name), MAX_USERS, MAX_NOTES).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let _ = crate::serve(listener, tls, config, store).is_ok();
+        });
+        port
+    };
+    let (secure_port, plain_port) = (start("secure.db", Some(tls)), start("plain.db", None));
+    let curl = |jar: &str, args: &[&str]| {
+        let out = std::process::Command::new("curl")
+            .args(["-sS", "--max-time", "30", "--cacert"])
+            .arg(dir.join("chain.pem"))
+            .arg("--resolve")
+            .arg(format!("localhost:{secure_port}:127.0.0.1"))
+            .arg("-c")
+            .arg(dir.join(jar))
+            .arg("-b")
+            .arg(dir.join(jar))
+            .args(args)
+            .output()
+            .unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let https = |path: &str| format!("https://localhost:{secure_port}{path}");
+    let http = |path: &str| format!("http://127.0.0.1:{plain_port}{path}");
+    let person = r#"{"name": "ana", "password": "correct horse"}"#;
+    // over TLS: the whole flow, with the `Secure` cookie of the `__Host-` kind that only TLS allows
+    assert_eq!(curl("a", &[&https("/health")]), (true, "ok".to_string()));
+    let (ok, reply) = curl("a", &["-i", "-X", "POST", "-d", person, &https("/api/signup")]);
+    assert!(ok && reply.starts_with("HTTP/1.1 201"), "{reply}");
+    assert!(reply.contains("__Host-sid=") && reply.contains("Secure"), "{reply}");
+    assert_eq!(curl("a", &["-X", "POST", "-d", r#"{"text": "over tls"}"#, &https("/api/notes")]), (true, r#"{"id":1,"text":"over tls"}"#.to_string()));
+    assert_eq!(curl("a", &[&https("/api/notes")]), (true, r#"{"notes":[{"id":1,"text":"over tls"}]}"#.to_string()));
+    assert_eq!(curl("none", &[&https("/api/notes")]), (true, "sign in first".to_string()));
+    // without it: plain HTTP, the cookie as `sid` and not `Secure`
+    let (ok, reply) = curl("b", &["-i", "-X", "POST", "-d", person, &http("/api/signup")]);
+    assert!(ok && reply.starts_with("HTTP/1.1 201"), "{reply}");
+    assert!(reply.contains("sid=") && !reply.contains("__Host-") && !reply.contains("Secure"), "{reply}");
+    assert_eq!(curl("b", &[&http("/api/notes")]), (true, r#"{"notes":[]}"#.to_string()));
+    // and plain HTTP to the TLS port, and TLS to the plain one, get nothing of the app
+    assert!(!curl("c", &[&format!("http://127.0.0.1:{secure_port}/health")]).1.contains("ok"));
+    assert!(!curl("c", &[&format!("https://localhost:{plain_port}/health"), "--resolve", &format!("localhost:{plain_port}:127.0.0.1"), "--max-time", "2"]).0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn over_tls_the_limits_on_sign_in_attempts_hold_as_they_do_over_http() {
+    let present = |tool: &str, flag: &str| std::process::Command::new(tool).arg(flag).output().is_ok();
+    if !present("openssl", "version") || !present("curl", "--version") {
+        eprintln!("skipped: openssl or curl is not installed");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("notes-tls-limit-test-{}", std::process::id()));
+    let tls = certificate(&dir);
+    // Two tries for each client, named by a header (a loopback peer without one is not counted), and the
+    // same app on both transports. The system clock: the servers run on threads of their own.
+    let start = |name: &str, tls: Option<https::Tls>| {
+        let mut config = Config::new(keys(&KEY), false);
+        config.iterations = auth::password::MIN_ITERATIONS;
+        config.attempts = 2;
+        config.client_header = Some("X-Real-IP".to_string());
+        let store = Store::open(&dir.join(name), MAX_USERS, MAX_NOTES).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let _ = crate::serve(listener, tls, config, store).is_ok();
+        });
+        port
+    };
+    let (secure_port, plain_port) = (start("secure.db", Some(tls)), start("plain.db", None));
+    let post = |url: &str, client: &str, body: &str| {
+        let out = std::process::Command::new("curl")
+            .args(["-sS", "--max-time", "30", "-o", "/dev/null", "-w", "%{http_code}", "--cacert"])
+            .arg(dir.join("chain.pem"))
+            .arg("--resolve")
+            .arg(format!("localhost:{secure_port}:127.0.0.1"))
+            .args(["-H", &format!("X-Real-IP: {client}"), "-X", "POST", "-d", body, url])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let wrong = r#"{"name": "ana", "password": "wrong password"}"#;
+    for url in [format!("https://localhost:{secure_port}/api/login"), format!("http://127.0.0.1:{plain_port}/api/login")] {
+        // the third try of one client is turned away before any hashing, another client is not
+        let first = [post(&url, "198.51.100.1", wrong), post(&url, "198.51.100.1", wrong), post(&url, "198.51.100.1", wrong)];
+        assert_eq!(first, ["401", "401", "429"], "{url}");
+        assert_eq!(post(&url, "198.51.100.2", wrong), "401", "{url}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

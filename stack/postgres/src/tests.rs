@@ -332,6 +332,22 @@ fn each_message_is_decoded_to_what_the_docs_say() {
 }
 
 #[test]
+fn a_backend_key_is_exactly_two_int32s() {
+    // Int32 pid || Int32 secret: an eight-byte body, and nothing else.
+    let mut body = 4242i32.to_be_bytes().to_vec();
+    body.extend_from_slice(&[1, 2, 3, 4]);
+    assert_eq!(decode_body(b'K', &body), Ok(Backend::BackendKeyData { pid: 4242, key: vec![1, 2, 3, 4] }));
+    // A ninth byte trails the key and is refused.
+    let mut trailing = body.clone();
+    trailing.push(5);
+    assert!(matches!(decode_body(b'K', &trailing), Err(Error::Protocol(_))));
+    // A body shorter than eight bytes: no pid, or a key of zero to three bytes.
+    for n in 0..8 {
+        assert!(matches!(decode_body(b'K', &body[..n]), Err(Error::Protocol(_))), "{n} bytes");
+    }
+}
+
+#[test]
 fn a_message_is_given_only_when_all_of_it_is_there() {
     let bytes = frame(b'C', &cstr("SELECT 1"));
     for cut in 0..bytes.len() {
@@ -1214,7 +1230,8 @@ fn connecting_has_a_deadline_too() {
     assert!(matches!(result, Err(Error::Timeout)), "{:?}", result.err());
     assert!(start.elapsed() < Duration::from_millis(1100));
     fake.finish();
-    // Nothing listens: refused, which is not a timeout.
+    // Nothing listens: refused, which is not a timeout. The probe is dropped on purpose, so the port is closed.
+    // free-port-probe: nothing listens here
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     assert!(matches!(Connection::connect(&Config::new("127.0.0.1", port, "u"), &options()), Err(Error::Connect(_))));
 }
@@ -1412,7 +1429,7 @@ fn looking_up_a_host_has_the_connect_deadline_too() {
     assert_eq!(refused, Err(Error::Connect(std::io::ErrorKind::NotFound)));
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn the_default_nonce_comes_from_the_system_and_is_fresh() {
     let (mut a, mut b) = ([0u8; 24], [0u8; 24]);
@@ -1422,7 +1439,7 @@ fn the_default_nonce_comes_from_the_system_and_is_fresh() {
     assert_ne!(a, b, "two nonces were equal (chance 2^-192)");
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 #[test]
 fn without_a_system_source_the_default_nonce_fails_with_a_clear_error() {
     let mut buf = [0xAAu8; 24];
