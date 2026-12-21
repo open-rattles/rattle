@@ -62,8 +62,9 @@ def main():
                 shutil.copy2(f, dest / f.name)
     shutil.copy2(root / ".github/release/antt-README.md", stage / "README.md")
 
-    # first line of `antt --version` only: running it is the workflow's job, and it writes it here
-    version = os.environ.get("ANTT_VERSION", "(not recorded)")
+    # the first line of `antt --version`; running it is the workflow's job, and it passes it here
+    lines = os.environ.get("ANTT_VERSION", "").strip().splitlines()
+    version = lines[0].strip() if lines else "(not recorded)"
     files = sorted(p for p in stage.rglob("*") if p.is_file())
     rows = "\n".join(f"{sha256(p)} *{p.relative_to(stage).as_posix()}" for p in files)
     info = f"""# Build information

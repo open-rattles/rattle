@@ -4,6 +4,9 @@
 # with `contents: write`, which makes a DRAFT release with the archives and
 # SHA256SUMS. A maintainer reads the draft and publishes it by hand. Nothing is
 # signed, and no secret but GITHUB_TOKEN is used.
+# The Windows build is allowed to fail without stopping the others: the other three
+# archives are required, the Windows one is added when it was built. A failed
+# Windows job still makes the run red, and the draft names the missing archive.
 # The Rattle compiler is not built here: its bootstrap needs hours and 32 GiB
 # (antt.yml). rattle/bootstrap/release.sh makes its archives on a build machine.
 name: release
@@ -28,7 +31,7 @@ jobs:
     name: AnTT (${{ matrix.target }})
     if: github.ref == 'refs/heads/main'
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - { target: x86_64-windows, os: windows-latest, exe: ".exe", kind: zip }
@@ -106,7 +109,9 @@ jobs:
   publish:
     name: Draft release
     needs: build
-    if: github.ref == 'refs/heads/main'
+    # also when a build job failed: the archives that exist are still drafted
+    # (the step below stops at once if one of the required ones is missing)
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -123,14 +128,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REQUIRED: x86_64-linux aarch64-linux aarch64-macos
+          OPTIONAL: x86_64-windows
         run: |
           case "$TAG" in
             ''|*[!A-Za-z0-9._-]*|-*) echo "bad tag: use letters, digits, dot, dash, underscore" >&2; exit 1 ;;
           esac
           cd dist
           ls -l
-          set -- ./*.sha256
-          [ "$#" = 4 ] || { echo "expected four archives" >&2; exit 1; }
+          # shellcheck disable=SC2086 # REQUIRED and OPTIONAL are lists of words on purpose
+          for t in $REQUIRED; do
+            set -- "antt-$t".*.sha256
+            [ -e "$1" ] || { echo "::error::the required archive antt-$t is missing: its build job failed, see $RUN_URL" >&2; exit 1; }
+          done
+          missing=""
+          # shellcheck disable=SC2086
+          for t in $OPTIONAL; do
+            set -- "antt-$t".*.sha256
+            [ -e "$1" ] || missing="$missing $t"
+          done
           cat ./*.sha256 | sort -k2 > SHA256SUMS
           rm ./*.sha256
           sha256sum -c SHA256SUMS
@@ -142,6 +159,12 @@ jobs:
             echo '```'
             cat SHA256SUMS
             echo '```'
+            # shellcheck disable=SC2086
+            for t in $missing; do
+              echo
+              echo "**Not built: \`antt-$t\`.** Its build job failed in [this run]($RUN_URL), so this draft has no archive for it. Say so in the final notes, or build again."
+              echo "::warning::antt-$t was not built; the draft has no archive for it. See $RUN_URL" >&2
+            done
           } > ../notes.md
           cd ..
           gh release create "$TAG" --repo "$REPO" --draft --target "$GITHUB_SHA" --title "AnTT $TAG" --notes-file notes.md dist/*

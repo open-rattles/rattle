@@ -29,6 +29,7 @@ Nothing is installed, no administrator rights are needed, and the network is not
 ## Limits
 
 - Windows is checked on a GitHub-hosted Windows Server runner only; the Linux and macOS builds on GitHub's runners too. The files are not signed, so Windows or macOS may warn you.
+- On macOS, a browser marks a downloaded file as quarantined, and macOS then refuses to open the unsigned `antt`. Clear the mark once, in the unpacked folder: `xattr -d com.apple.quarantine antt`.
 - On Windows `antt.exe` needs the Microsoft Visual C++ runtime (`VCRUNTIME140.dll`), which most PCs have; if Windows says it is missing, install Microsoft's "Visual C++ Redistributable" for x64.
 - The Rattle compiler is a separate download. The proof libraries `mathlib` and the cubical port are not in this folder.
 
