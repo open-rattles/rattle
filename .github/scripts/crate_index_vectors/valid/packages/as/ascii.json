@@ -1,0 +1,2 @@
+{"t":"owners","github":[{"id":1000001,"login":"someone"}]}
+{"t":"version","vers":"0.2.0","url":"https://github.com/someone/ascii/releases/download/v0.2.0/ascii-0.2.0.zip","sha256":"7a1f4a36887973c1b60d45013062733e5ecc44c3695ed37e1a500fb7b6dede26","size":9120,"crates":["ascii"],"requires":{},"description":"ASCII text helpers","license":"Apache-2.0"}

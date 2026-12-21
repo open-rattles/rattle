@@ -1,6 +1,8 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
+// Linux only: its expected output prints a directory entry with `/` as the separator.
+#![targets("x86_64-linux")]
 #![dialect(Rust)]
 
 use std::{env, fs, io};

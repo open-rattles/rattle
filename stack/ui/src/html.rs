@@ -238,7 +238,12 @@ impl Reader {
             let escapable = ESCAPABLE_RAW.contains(&tag.name.as_str());
             let end = format!("</{}", tag.name);
             let mut text = String::new();
-            while self.peek(0).is_some() && !self.starts(&end) {
+            while self.peek(0).is_some() {
+                if self.starts(&end)
+                    && self.peek(end.len()).is_some_and(|c| c.is_ascii_whitespace() || c == '/' || c == '>')
+                {
+                    break;
+                }
                 if escapable && self.peek(0) == Some('&') {
                     self.entity(&mut text);
                 } else {

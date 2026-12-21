@@ -1,0 +1,13 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// `image_forward` is a forwarder in the DLL's export table (to `KERNEL32.GetCurrentProcessId`): its address lies inside the export
+// directory, and Windows follows it when the program starts. It counts as an export.
+unsafe extern "C" {
+    safe fn image_forward() -> u32;
+}
+
+fn main() -> u8 {
+    println!("forwarded {}", image_forward() != 0);
+    0
+}

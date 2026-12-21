@@ -1,0 +1,28 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// Calls a function of ws2_32.dll (extern "win64", in the closed list) and one of the DLL given by `--image`. The table lists the
+// runtime's kernel32.dll first, then ws2_32.dll, and the image's DLL last, whatever the order of the objects.
+use std::os::windows::types::WsaData;
+use std::os::windows::ws2_32::{WSACleanup, WSAStartup};
+
+unsafe extern "C" {
+    safe fn image_add(a: u32, b: u32) -> u32;
+}
+
+fn main() -> u8 {
+    let mut data = WsaData {
+        version: 0,
+        high_version: 0,
+        max_sockets: 0,
+        max_udp_datagram: 0,
+        vendor_info: core::ptr::null_mut(),
+        description: [0; 257],
+        system_status: [0; 129],
+    };
+    let started = unsafe { WSAStartup(0x0202, &mut data) };
+    println!("winsock {} {}", started, data.version);
+    println!("add {}", image_add(20, 22));
+    println!("winsock stopped {}", unsafe { WSACleanup() });
+    0
+}

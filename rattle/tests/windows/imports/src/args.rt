@@ -1,0 +1,38 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// Microsoft's convention for calls with more than four arguments: the fifth and later go on the stack above the 32
+// bytes of shadow space, and the first four go in rcx, rdx, r8 and r9. CreateFileW takes seven, WriteFile and
+// ReadFile five. A call that put an argument in the wrong place would fail, write other bytes, or read other bytes.
+// The file goes away when its handle is closed (FILE_FLAG_DELETE_ON_CLOSE).
+use std::os::windows::kernel32::{CloseHandle, CreateFileW, ReadFile, SetFilePointerEx, WriteFile};
+use std::os::windows::types::Handle;
+
+const GENERIC_READ_WRITE: u32 = 0xC000_0000;
+const CREATE_ALWAYS: u32 = 2;
+const DELETE_ON_CLOSE: u32 = 0x0400_0000 | 0x80;
+
+fn main() -> u8 {
+    // "rattle-args.tmp" as UTF-16, zero-ended.
+    let name: [u16; 16] = [114, 97, 116, 116, 108, 101, 45, 97, 114, 103, 115, 46, 116, 109, 112, 0];
+    let file: Handle = unsafe {
+        CreateFileW(name.as_ptr(), GENERIC_READ_WRITE, 0, core::ptr::null_mut(), CREATE_ALWAYS, DELETE_ON_CLOSE, 0)
+    };
+    println!("file is open {}", file != usize::MAX);
+    let text = b"seven arguments, five arguments";
+    if text.len() != 31 {
+        return 1;
+    }
+    let mut written = 0u32;
+    let ok = unsafe { WriteFile(file, text.as_ptr(), 31, &mut written, core::ptr::null_mut()) };
+    println!("written {} {}", ok, written);
+    let mut position = 0i64;
+    let moved = unsafe { SetFilePointerEx(file, 6, &mut position, 0) };
+    println!("moved {} to {}", moved, position);
+    let mut back = [0u8; 9];
+    let mut read = 0u32;
+    let ok = unsafe { ReadFile(file, back.as_mut_ptr(), 9, &mut read, core::ptr::null_mut()) };
+    println!("read {} {} {}", ok, read, back == *b"arguments");
+    println!("closed {}", unsafe { CloseHandle(file) });
+    0
+}

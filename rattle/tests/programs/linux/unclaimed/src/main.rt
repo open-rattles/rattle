@@ -1,5 +1,8 @@
 //! Makes a raw call with each kind of parameter, and claims nothing about them.
 
+// Linux only: it makes raw Linux system calls with every kind of parameter.
+#![targets("x86_64-linux")]
+
 use std::os::linux;
 
 const WORKING_DIRECTORY: u32 = 0xffff_ff9c;

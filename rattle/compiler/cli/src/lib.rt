@@ -25,6 +25,7 @@ pub mod render;
 mod source_hash;
 pub mod steps;
 pub mod stored;
+mod windows_link;
 
 use arguments::{Arguments, Level, Step};
 use pool::Pool;

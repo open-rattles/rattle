@@ -1,0 +1,8 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// Linked with an `--image` and calls nothing in it: the import table has no DLL, so the program starts without the file.
+fn main() -> u8 {
+    println!("no foreign code");
+    0
+}

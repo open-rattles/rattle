@@ -18,8 +18,8 @@ option-impl-Option-T-unwrap x = record {
 pub slice-checked_index : (x : needs.slice-checked_index-subject.contract.Generics)
     → needs.slice-checked_index-needs x
 slice-checked_index x = record {
-  abort-ends = λ _ _. grind;
-  abort-allowed = λ it cause. grind;
+  out_of_bounds-ends = λ _ _. grind;
+  out_of_bounds-allowed = λ it cause. grind;
   in_bounds-slice = λ it. grind;
   returns = λ it. it.element-slice.is;
 }
@@ -27,8 +27,8 @@ slice-checked_index x = record {
 pub slice-checked_index_mut : (x : needs.slice-checked_index_mut-subject.contract.Generics)
     → needs.slice-checked_index_mut-needs x
 slice-checked_index_mut x = record {
-  abort-ends = λ _ _. grind;
-  abort-allowed = λ it cause. grind;
+  out_of_bounds-ends = λ _ _. grind;
+  out_of_bounds-allowed = λ it cause. grind;
   index_mut-requires = λ it. grind;
   returns = λ it. it.index_mut.ensures.value;
   returns-clause-writes_back = λ it. grind;

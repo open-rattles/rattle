@@ -1,0 +1,17 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// Pointers to Windows functions that lie in static data, not in code. They are a use too.
+unsafe extern "win64" {
+    safe fn GetLastError() -> u32;
+    safe fn SetLastError(code: u32);
+}
+
+static SET: extern "win64" fn(u32) = SetLastError;
+static GET: extern "win64" fn() -> u32 = GetLastError;
+
+fn main() -> u8 {
+    SET(55);
+    println!("last error {}", GET());
+    0
+}

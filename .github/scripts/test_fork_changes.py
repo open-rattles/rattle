@@ -69,7 +69,7 @@ class Problems(unittest.TestCase):
 
     def test_empty_reason(self):
         listed = dict(self.good, a=("edited", ""))
-        self.assertEqual(F.problems(self.changed, listed), ["a has no reason in its Why cell"])
+        self.assertEqual(F.problems(self.changed, listed), ["a has no reason in its why"])
 
     def test_change_cell_must_match_the_diff(self):
         self.assertEqual(len(F.problems(self.changed, dict(self.good, gone=("edited", "w")))), 1)

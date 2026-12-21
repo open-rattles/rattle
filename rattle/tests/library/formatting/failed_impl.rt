@@ -3,6 +3,8 @@
 
 //! The panic's text goes to the output.
 
+// Linux only: it uses `linux::dup2` to send standard error to standard output.
+#![targets("x86_64-linux")]
 #![dialect(Rust)]
 
 use std::fmt::{self, Display, Formatter};

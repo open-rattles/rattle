@@ -66,8 +66,11 @@ fn spread_attributes_reach_the_root_but_never_replace_its_own() {
     assert_eq!(card(&bad), Err(BuildError::BadAttribute("on click".into())));
 }
 
+// A build with Rattle leaves this test and what only it uses out: its std has no `std::process::Command`, and there is no rustc to run.
+// `panic` is "abort" there and "unwind" under rustc, so the attribute keeps it under rustc only (stack/rattle.sh).
 /// Compiles `source` as a crate that uses this one, and returns rustc's
 /// short-form errors. The test binary sits beside `libui.rlib` (test.sh).
+#[cfg(panic = "unwind")]
 fn compile(source_text: &str) -> (bool, String) {
     let dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
     let rlib = dir.join("libui.rlib");
@@ -90,6 +93,7 @@ fn compile(source_text: &str) -> (bool, String) {
     (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
 }
 
+#[cfg(panic = "unwind")]
 const DECLARED: &str = "ui::props! {
     pub struct Props<T: Clone> {
         pub title: String,
@@ -101,6 +105,7 @@ const DECLARED: &str = "ui::props! {
 ";
 
 #[test]
+#[cfg(panic = "unwind")]
 fn a_missing_required_prop_is_a_compile_error_and_a_missing_optional_one_is_not() {
     // Optional and default props left out, over two item types: compiles.
     let calls = "pub fn calls() {\n    let _ = Props::new(\"a\".into(), vec![1u8]);\n    let _ = Props::new(\"b\".into(), vec![\"x\"]).dense(true);\n}\n";

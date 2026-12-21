@@ -102,7 +102,7 @@ impl Input {
 type Loaded = (Vec<Batch>, Vec<Declaration>);
 
 #[unconfined]
-pub(crate) fn load_whole(inputs: Vec<Input>, pool: &Pool) -> Result<Vec<Object>, String> {
+pub fn load_whole(inputs: Vec<Input>, pool: &Pool) -> Result<Vec<Object>, String> {
     let mut objects = Vec::new();
     for input in inputs {
         objects.push(input.into_whole(pool)?);

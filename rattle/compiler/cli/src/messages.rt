@@ -79,6 +79,17 @@ pub fn undefined(name: &str) -> String {
     format!("no object defines `{name}`{}", allocator_advice(name))
 }
 
+/// `link_error` for a Windows executable. Only `TooLarge` reads differently: the limit is the loader's, not the Linux
+/// one that `link_error` names.
+pub fn windows_link_error(error: &link::Error, main: &str) -> String {
+    match error {
+        link::Error::TooLarge => String::from(
+            "the program, with its `--table-space`, takes 2 GiB or more of memory, which is more than Windows loads an executable of (its statics are the usual cause)",
+        ),
+        _ => link_error(error, main),
+    }
+}
+
 pub fn link_error(error: &link::Error, main: &str) -> String {
     use link::Error;
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `link --target x86_64-windows` writes a Windows executable, through the program `link_windows`. These tests read
-//! the command line only: that the target is taken by `link` with no `--image`, and what is refused. That the
+//! the command line only: that the target is taken by `link`, with or without an `--image`, and what is refused. That the
 //! programs refuse, link and run is checked by `tests/windows/build.sh` and `run.cmd`.
 
 use cli::arguments::Arguments;
@@ -39,12 +39,10 @@ fn link_takes_the_windows_target() {
 }
 
 #[test]
-fn link_for_windows_takes_no_image() {
-    let all = link_with(&["--target", "x86_64-windows", "--image", "app.image"]);
-    assert_eq!(
-        is_windows(&all),
-        Err(String::from("error: `link` with an `--image` takes no `--target x86_64-windows`")),
-    );
+fn link_for_windows_takes_an_image() {
+    // The image of a Windows program is a DLL, which `link_windows` reads.
+    let all = link_with(&["--target", "x86_64-windows", "--image", "app.dll"]);
+    assert_eq!(is_windows(&all), Ok(true));
     // With the Linux target an image is what it was.
     assert_eq!(is_windows(&link_with(&["--target", "x86_64-linux", "--image", "app.image"])), Ok(false));
     assert_eq!(is_windows(&link_with(&["--image", "app.image"])), Ok(false));

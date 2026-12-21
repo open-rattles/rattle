@@ -1,0 +1,47 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// 100 threads spawned and joined one after the other, then 100 at once, then 10 rounds of 50: each adds its number to
+// a sum that every thread shares. The sum must be exact.
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::thread;
+
+fn main() {
+    let sum = Arc::new(AtomicUsize::new(0));
+    for i in 0..100usize {
+        let sum = sum.clone();
+        thread::spawn(move || {
+            sum.fetch_add(i, Ordering::SeqCst);
+        })
+        .join();
+    }
+    let mut handles = Vec::new();
+    for i in 0..100usize {
+        let sum = sum.clone();
+        handles.push(thread::spawn(move || {
+            sum.fetch_add(i, Ordering::SeqCst);
+        }));
+    }
+    for handle in handles {
+        handle.join();
+    }
+    for _ in 0..10 {
+        let mut handles = Vec::new();
+        for i in 0..50usize {
+            let sum = sum.clone();
+            handles.push(thread::spawn(move || {
+                sum.fetch_add(i, Ordering::SeqCst);
+            }));
+        }
+        for handle in handles {
+            handle.join();
+        }
+    }
+    let expected = 2 * (99 * 100 / 2) + 10 * (49 * 50 / 2);
+    if sum.load(Ordering::SeqCst) != expected {
+        println!("threads WRONG {} {}", sum.load(Ordering::SeqCst), expected);
+        std::process::exit(1);
+    }
+    println!("threads ok");
+}

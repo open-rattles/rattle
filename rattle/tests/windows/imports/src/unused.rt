@@ -1,0 +1,15 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// Declares three Windows functions and calls one. Only that one is imported, beside the runtime's 13: the other two,
+// one of them in another DLL, are not in the table.
+unsafe extern "win64" {
+    safe fn GetCurrentProcessId() -> u32;
+    safe fn Sleep(milliseconds: u32);
+    fn ProcessPrng(data: *mut u8, size: usize) -> i32;
+}
+
+fn main() -> u8 {
+    println!("process id is set {}", GetCurrentProcessId() != 0);
+    0
+}

@@ -1,0 +1,13 @@
+# Every test harness and how many tests each holds, with its run command.
+# Enforced by: check_project_yaml.py (shape); a script counts the tests and CI
+# fails when this differs
+schema: test-inventory-v1
+document: TEST-INVENTORY
+purpose: "Every test harness and how many tests each holds, with its run command."
+enforced_by: "check_project_yaml.py (shape); a script counts the tests and CI fails when this differs"
+row_shapes:
+  harnesses: [id, command, tests]
+harnesses:
+  - id: unit
+    command: cargo rattle test
+    tests: 48

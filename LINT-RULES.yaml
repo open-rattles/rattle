@@ -21,7 +21,7 @@ enforcement:
   site-assets-are-versioned:
   - lint:.github/scripts/site_assets.py
 body:
-  names-follow-rust: Crate, folder and type names follow NAMING.md, which copies Rust's own naming; retired names may not come back.
+  names-follow-rust: Crate, folder and type names follow NAMING.yaml, which copies Rust's own naming; retired names may not come back.
   markdown-links-resolve: Every relative link and anchor in a Markdown file points at something that exists.
   owners-match-maintainers: CODEOWNERS is generated from MAINTAINERS and may not drift from it.
   windows-safe-paths: No path uses a name Windows reserves, and no file shares its path with a folder.

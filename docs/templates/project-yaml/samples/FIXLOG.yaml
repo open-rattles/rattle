@@ -1,0 +1,15 @@
+# Bugs fixed, with the cause and the test that now catches it.
+# Enforced by: check_project_yaml.py (shape); each fix names a test that
+# exists
+schema: fixlog-v1
+document: FIXLOG
+purpose: "Bugs fixed, with the cause and the test that now catches it."
+enforced_by: "check_project_yaml.py (shape); each fix names a test that exists"
+row_shapes:
+  fixes: [id, bug, cause, test, commit]
+fixes:
+  - id: empty-title
+    bug: A note with an empty title could not be opened
+    cause: The route matched on the title
+    test: "src/api/tests.rt::an_untitled_note_opens"
+    commit: "9b2e7d1"

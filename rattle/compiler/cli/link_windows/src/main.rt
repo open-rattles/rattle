@@ -8,14 +8,18 @@
 //!
 //!     link_windows link --unproved --target x86_64-windows --library-crates ... --crate-name app --output app.exe app.object ...
 //!
-//! It reads the objects as `link` does, and takes no `--image`, since Windows has no foreign code yet.
+//! It reads the objects as `link` does. The foreign code of a Windows program is the functions of Windows that it declares
+//! with `extern "win64"`, which the executable imports (`windows::imports`), and with an `--image FILE`, which is a DLL,
+//! the functions that it calls in C's convention (`extern "C"`, and the shims of `extern "Rust"`), which the executable
+//! imports from that DLL by name (`windows::dll`). Windows looks for the DLL, by its file name, where it looks for any DLL
+//! that a program imports, beginning with the folder of the program: see `docs/REFERENCE.md`.
 
 #![targets("x86_64-linux")]
 
-use base::ItemId;
 use cli::arguments::{Arguments, Step};
-use cli::{disk, steps, stored};
+use cli::{disk, messages, steps, stored};
 use pool::Pool;
+use windows::dll::Image;
 use std::process::ExitCode;
 
 #[unconfined]
@@ -39,22 +43,45 @@ fn run(words: &[String]) -> Result<(), String> {
     link(&arguments, &Pool::new(arguments.threads.unwrap_or(1)))
 }
 
-/// `cli::steps::link` and `link_inputs`, with `windows::link_windows` as the linker. `parse` has refused an `--image`.
+/// `cli::steps::link` and `link_inputs`, with `windows::link_imports` as the linker. The `--image`, if there is one, is
+/// read and checked before anything else: it is a file of bytes that somebody else made.
+///
+/// The objects are loaded whole, since the adapters redirect the pointers of all of them and the link keeps what
+/// `main` reaches afterwards: `std` for Windows declares all of its imports, and most of them are not the program's.
 #[unconfined]
 fn link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
+    let image = match arguments.image {
+        Some(path) => Some(read_image(path)?),
+        None => None,
+    };
     let (versions, inputs) = steps::open_objects(arguments, pool)?;
     steps::check_versions(&versions)?;
-    steps::check_needs_no_image(&stored::load_crossings(&inputs, pool)?)?;
-
-    let main = ItemId::root(arguments.crate_name).child("main");
-    let needed = stored::load_reached(&inputs, main, pool)?;
-    parallel::leave(pool, inputs);
+    let objects = stored::load_whole(inputs, pool)?;
 
     let (limits, config) = (arguments.limits, arguments.runtime());
-    let program = windows::link_windows(needed, arguments.crate_name, limits, config, pool)
-        .map_err(|error| steps::link_error(arguments, &error))?;
+    let program = windows::link_imports(objects, arguments.crate_name, limits, config, image.as_ref(), pool)
+        .map_err(|error| failed(arguments, &error))?;
 
     let outcome = disk::write_executable(arguments.output, &program);
     parallel::leave(pool, program.into_runs());
     outcome
+}
+
+/// The DLL at `path`. A file that is not an x86-64 DLL, or that has a broken export table, is an error with a message.
+#[unconfined]
+fn read_image(path: &str) -> Result<Image, String> {
+    let bytes = disk::read(path)?;
+    Image::new(path, &bytes, &windows::imports::windows_dlls())
+        .map_err(|error| format!("error: {}", error.message(path)))
+}
+
+fn failed(arguments: &Arguments<'_>, error: &windows::Error) -> String {
+    match error {
+        windows::Error::Build(error) => steps::link_error(arguments, error),
+        windows::Error::Adapter(name) => format!(
+            "error: {}",
+            messages::adapter_error(&adapters::Error(name.clone()))
+        ),
+        other => format!("error: {}", other.message().unwrap_or_default()),
+    }
 }

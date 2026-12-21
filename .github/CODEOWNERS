@@ -1,7 +1,7 @@
 # The trusted base. These paths need a maintainer's review, and a PR that
 # touches one must carry a `## Soundness` section saying why the change is
 # sound (.github/scripts/trusted_base.py, run by the trusted-base workflow).
-# This file is the one list: CONTRIBUTING.md describes it, the check reads it.
+# This file is the one list: CONTRIBUTING.yaml describes it, the check reads it.
 * @noler-projects
 
 # May merge with no maintainer: these lines have no owner, so they clear the
@@ -24,7 +24,7 @@
 /x86-model/x86-demo/
 /x86-model/x86-examples/
 /stack/
-/FORK-CHANGES.md
+/FORK-CHANGES.yaml
 /FUNCTIONALITY-CHECKLIST.yaml
 /REDTEST-CHECKLIST.yaml
 

@@ -1,6 +1,8 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
+// Linux only: it expects `/` as the separator and Unix path rules (`/usr/lib`).
+#![targets("x86_64-linux")]
 #![dialect(Rust)]
 
 use std::collections::{BTreeMap, HashSet};

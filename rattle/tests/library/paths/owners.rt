@@ -1,6 +1,8 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
+// Linux only: it uses Unix paths such as `/home/user`, and expects `/` as the separator.
+#![targets("x86_64-linux")]
 #![dialect(Rust)]
 
 use std::borrow::Cow;

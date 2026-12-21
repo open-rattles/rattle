@@ -1,0 +1,11 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// A Windows function that is not in the list of those that a program may import.
+unsafe extern "win64" {
+    fn NotInTheList(value: u32) -> u32;
+}
+
+fn main() -> u8 {
+    if unsafe { NotInTheList(1) } == 0 { 0 } else { 1 }
+}

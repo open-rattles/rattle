@@ -22,4 +22,4 @@ body:
   every-stack-test-has-a-control: Every stack test is proved able to fail by a planted bug in stack/controls.py that makes exactly that test fail.
   only-changed-crates-rebuild: A change rebuilds and retests only the crate it touches and the crates that use it.
   one-ledger-of-missing-features: FUNCTIONALITY-CHECKLIST.yaml is the only list of features still missing next to Rust.
-  upstream-changes-are-listed: Every upstream file the fork changes is listed in FORK-CHANGES.md, so syncing with upstream stays reviewable.
+  upstream-changes-are-listed: Every upstream file the fork changes is listed in FORK-CHANGES.yaml, so syncing with upstream stays reviewable.

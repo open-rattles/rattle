@@ -3,6 +3,7 @@
 
 //! Calls of tactics through the core's task, with the kernel behind the door. This is a crate of its own, and it compiles
 //! the very files of antt's tactics: so rustc holds that they get nothing that a plug-in's tactic does not.
+#![forbid(unsafe_code)]
 #![allow(clippy::type_complexity)]
 
 use antt_tree::call::{self, Answer, Around, Tactic, Task};

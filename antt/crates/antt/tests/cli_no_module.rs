@@ -287,3 +287,42 @@ fn fmt_asks_for_no_project_file() {
     let (code, _, err) = dir.antt(&["fmt", "--check", "A.antt"]);
     assert_eq!(code, Some(0), "{err}");
 }
+
+/// Laying a tree preserves escaped and named module blocks and is idempotent.
+#[test]
+fn laying_a_tree_is_idempotent_for_escaped_and_named_blocks() {
+    let dir = Dir::new("lay-tree");
+    dir.write("src/in.antt", TEXT);
+    dir.write("src/Y.antt", TEXT);
+    dir.write(
+        "src/Lib.antt",
+        concat!(
+            "pub mod «in»\n",
+            "pub mod X (A : Type 0) where\n",
+            "  pub same : A → A\n",
+            "  same x = x\n",
+        ),
+    );
+    let src = dir.0.join("src");
+    common::lay_tree(&src);
+    let once = std::fs::read_to_string(src.join("Lib.antt")).expect("a laid module");
+    let expected = concat!(
+        "pub mod Y\n",
+        "pub mod «in»\n",
+        "pub mod X (A : Type 0) where\n",
+        "  pub same : A → A\n",
+        "  same x = x\n",
+    );
+    assert_eq!(once, expected);
+    assert_eq!(once.matches("pub mod Y").count(), 1, "{once}");
+    assert_eq!(once.matches("pub mod «in»").count(), 1, "{once}");
+    assert_eq!(
+        once.matches("pub mod X (A : Type 0) where").count(),
+        1,
+        "{once}"
+    );
+
+    common::lay_tree(&src);
+    let twice = std::fs::read_to_string(src.join("Lib.antt")).expect("a laid module");
+    assert_eq!(twice, once);
+}

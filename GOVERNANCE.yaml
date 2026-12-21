@@ -1,0 +1,56 @@
+schema: governance-v1
+document: GOVERNANCE
+title: How Open Rattle is run
+body:
+  intro: 'Open Rattle has one lead maintainer today, [@noler-projects](https://github.com/noler-projects). This file says
+    how decisions are made now and how that changes as more people join. It is short on purpose: we add rules when there are
+    people to use them.'
+  decisions-now:
+  - table:
+    - question: Does a PR merge?
+      who-decides: The merge bot, for PRs touching only open paths; otherwise a maintainer of that area (MAINTAINERS)
+      how: 'Bot: CI green and [automerge_gate.py](.github/scripts/automerge_gate.py) clean. Maintainer: review on the PR,
+        CI green; the lead for areas with nobody else'
+    - question: Does an RFC get accepted?
+      who-decides: The lead, after comments on the PR
+      how: '[rfcs/README.md](rfcs/README.md)'
+    - question: Does a trusted-base change merge?
+      who-decides: The lead, with a written soundness argument
+      how: '[CONTRIBUTING.yaml](CONTRIBUTING.yaml), "trusted base"'
+    - question: Project direction and the roadmap
+      who-decides: The lead, in the open
+      how: '[ROADMAP.yaml](ROADMAP.yaml) and its tracking issues'
+  - The lead's own changes go through PRs and CI like anyone else's.
+  becoming-a-reviewer-then-a-maintainer:
+  - table:
+    - step: Contributor
+      how-you-get-there: Your first merged PR
+    - step: Reviewer (`R:` in MAINTAINERS)
+      how-you-get-there: Several merged PRs in an area and some useful reviews there. Open a PR adding yourself; the area's
+        maintainer approves it
+    - step: Maintainer (`M:`)
+      how-you-get-there: Months as a reviewer, with sound judgement on what merges. The lead and that area's maintainers approve
+        it; you get merge rights for that area
+  - AI agents can contribute, but `R:` and `M:` lines name people. A person answers for what they approve.
+  disagreements: Talk it through on the issue or PR. If that does not settle it, the area's maintainer decides; for the trusted
+    base, the lead. The lead can be overruled only by the lead changing their mind, so make your case in writing.
+  if-the-lead-is-away: 'If the lead is silent for 30 days, maintainers of an area may keep merging green PRs in their area.
+    If nobody else has merge rights, the project is stalled, and the Apache 2.0 license lets anyone carry the work on. We
+    would rather it went on here: becoming a maintainer (above) is how you prevent that.'
+  if-upstream-moves-again:
+  - 'Decided in [discussion #857](https://github.com/openrattleorg/rattle/discussions/857); the rules that a check enforces
+    are in [UPSTREAM.yaml](UPSTREAM.yaml).'
+  - table:
+    - if-upstream: Takes contributions again
+      open-rattle: Stays an independent fork with its own roadmap, keeps merging upstream through the weekly sync PR, and
+        helps send good changes back
+    - if-upstream: Releases new versions under other terms or a CLA
+      open-rattle: Stays on the last Apache-2.0 tree and takes nothing under other terms
+    - if-upstream: Ships what this fork already has
+      open-rattle: 'Counts it as a success: Apache-2.0 lets them take our work with attribution'
+    - if-upstream: Objects to the name
+      open-rattle: 'Renames: a finite job, not a license problem'
+  - Contributions here stay Apache-2.0, inbound = outbound, with no CLA. Who besides the lead holds the organization, domain,
+    Pages project and package index is not decided yet.
+  changing-this-file: By PR, decided by the lead. When there are three or more maintainers, this file will move to decision
+    by consensus of the maintainers, as Rust's teams and the Linux subsystems do.

@@ -6,19 +6,19 @@ Every file is ASCII, and a `.gitattributes` here switches off line-end conversio
 
 | File | What it is |
 |---|---|
-| `valid/` | An index folder: `config.json`, `reserved.txt` and `packages/ht/http.json`, which is the RFC's example, byte for byte. Every line is valid, and every case below starts from this folder. |
+| `valid/` | An index folder: `config.json`, `reserved.txt`, `hosts.txt`, `packages/ht/http.json`, which is the RFC's example, byte for byte, and `packages/as/ascii.json`, the package that the example requires. Every line is valid, and every case below starts from this folder. |
 | `cases.json` | A list of cases for the validator (V1 to V3). Each has an `expect`. |
 | `build.json` | A list of cases for the record builder. |
 
 ## `cases.json`
 
-A case is an object with these keys.
+A case is an object with these keys. A case that adds a new name uses `latin`, since `ascii` is in `valid/`.
 
 - `id`, `rule` (V1, V2 or V3, as in the RFC), `note`: for people.
 - `command`: `check` (the default) or `lint`.
 - `old_change`: edits to `valid/` that make the old index. Default: none.
 - `change`: edits to the old index that make the new one.
-- `author`, `approved`, `recent_new_names`, `author_login`: what the bot knows (see the top of `crate_index.py`). Only `check` has them.
+- `author`, `approved`, `approved_logins` (the id of each approver, as text, and the login that GitHub gave it), `recent_new_names`, `author_login`: what the bot knows (see the top of `crate_index.py`). Only `check` has them.
 - `needs`: `disk` (the case is about a folder, so run it on one), `symlink` (needs symbolic links) or `mode` (needs the executable bit). Skip a case whose need you cannot meet.
 - `expect`: `{"status": "ok"}`, or `{"status": "refuse" or "hold", "code": CODE}`.
 

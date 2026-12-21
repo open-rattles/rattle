@@ -165,6 +165,7 @@ logic_test(
     size = "medium",
     compiler = "//bazel:rattle",
     data = glob(["std_windows/**"]) + [
+        "//compiler/backend/windows:windows_imports",
         "//library/access:access_files",
         "//library/alloc:alloc_files",
         "//library/core:core_files",
@@ -227,4 +228,13 @@ logic_test(
     compiler = "//bazel:rattle",
     data = ["//library/core:core_files"],
     program = "tables.sh",
+)
+
+logic_test(
+    name = "casts_test",
+    size = "small",
+    compiler = "//bazel:rattle",
+    data = ["//library/core"],
+    program = "casts.sh",
+    tags = ["runs_program"],
 )

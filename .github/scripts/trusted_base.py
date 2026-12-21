@@ -176,7 +176,7 @@ def main(argv):
         print("trusted-base: the PR explains why the change is sound")
         return 0
     print("::error::This PR changes the trusted base. Add a `## Soundness` section to the PR "
-          "description saying why the change is sound (see CONTRIBUTING.md, The trusted base).")
+          "description saying why the change is sound (see CONTRIBUTING.yaml, The trusted base).")
     return 1
 
 

@@ -1,0 +1,14 @@
+# Every third-party dependency, its pinned version, and why it is needed.
+# Enforced by: check_project_yaml.py (shape); a lock-file check that fails on
+# a dependency not listed here
+schema: dependencies-v1
+document: DEPENDENCIES
+purpose: "Every third-party dependency, its pinned version, and why it is needed."
+enforced_by: "check_project_yaml.py (shape); a lock-file check that fails on a dependency not listed here"
+row_shapes:
+  dependencies: [name, version, why, license]
+dependencies:
+  - name: http
+    version: "1.2.0"
+    why: HTTP types for the API
+    license: MIT OR Apache-2.0

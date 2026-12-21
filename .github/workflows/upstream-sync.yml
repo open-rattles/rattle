@@ -54,7 +54,7 @@ jobs:
             {
               echo "Upstream main ($(git rev-parse --short upstream/main)) shares no history with our \`main\`: upstream re-rooted its history."
               echo
-              echo "Nothing was pushed. A maintainer decides how to take it in (for example \`git merge --allow-unrelated-histories\` on a topic branch, reviewed file by file), and records the choice in FORK-CHANGES.md."
+              echo "Nothing was pushed. A maintainer decides how to take it in (for example \`git merge --allow-unrelated-histories\` on a topic branch, reviewed file by file), and records the choice in FORK-CHANGES.yaml."
             } > "$body"
             tell "Upstream re-rooted its history" "$body"
             exit 0
@@ -78,7 +78,7 @@ jobs:
               echo '```'
               echo "git fetch https://github.com/anthropics/rattle.git main"
               echo "git switch -c upstream-merge origin/main"
-              echo "git merge --no-ff FETCH_HEAD   # resolve, keeping each FORK-CHANGES.md entry"
+              echo "git merge --no-ff FETCH_HEAD   # resolve, keeping each FORK-CHANGES.yaml entry"
               echo '```'
               echo
               echo "Then open a PR. Upstream's commits:"

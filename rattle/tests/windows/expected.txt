@@ -19,3 +19,22 @@ exit=3
 == exact
 pad ok
 exit=0
+== threads
+threads ok
+exit=0
+== pingpong
+pingpong ok
+exit=0
+== exit_threads
+exit=7
+== overflow_thread
+depth 10000
+exit=-2147483645
+== threadlocals
+threadlocals ok
+exit=0
+== park_timeout
+park_timeout ok
+exit=0
+== main_threads
+exit=5

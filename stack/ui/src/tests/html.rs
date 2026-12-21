@@ -3,8 +3,12 @@
 
 use crate::html::{Flag, to_markup, to_markup_keeping_whitespace};
 
+// A build with Rattle leaves the test below and what only it uses out: its std has no `std::process::Command`, and there is no rustc to run.
+// `panic` is "abort" there and "unwind" under rustc, so the attribute keeps it under rustc only (stack/rattle.sh).
+
 /// Pages already in the form the renderer writes, so rendering the
 /// translated markup must give each back byte for byte.
+#[cfg(panic = "unwind")]
 const PAGES: [&str; 6] = [
     "<main class=\"app\" data-page=\"todo\"><h1>Todo &lt;list&gt;</h1><ul aria-label=\"Items\"><li class=\"done\"><input type=\"checkbox\" checked=\"\"><label for=\"milk\">Milk &amp; \"eggs\"</label></li></ul></main>",
     "<svg viewBox=\"0 0 10 10\" xmlns=\"http://www.w3.org/2000/svg\"><circle cx=\"5\" cy=\"5\" r=\"4\"></circle><g id=\"g\"><rect width=\"2\" height=\"2\"></rect></g></svg>",
@@ -16,6 +20,7 @@ const PAGES: [&str; 6] = [
 
 /// Compiles `exprs` (each a `markup!` call) into a program that prints
 /// each rendered tree on its own line, runs it, and returns the lines.
+#[cfg(panic = "unwind")]
 fn render_compiled(exprs: &[String]) -> Vec<String> {
     let dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
     let rlib = dir.join("libui.rlib");
@@ -45,6 +50,7 @@ fn render_compiled(exprs: &[String]) -> Vec<String> {
 }
 
 #[test]
+#[cfg(panic = "unwind")]
 fn translated_html_compiles_and_renders_back_to_the_same_page() {
     let mut exprs = Vec::new();
     for page in PAGES {
@@ -94,5 +100,15 @@ fn unsupported_parts_are_flagged_and_the_rest_is_kept() {
     assert_eq!(
         t.code,
         "markup!(pre { \"\\n  a\\n\" })\nmarkup!(textarea { \"a < b\" })\nmarkup!(script { \"if (a < b && c) {}\" })\n"
+    );
+}
+
+#[test]
+fn textarea_text_is_not_ended_by_a_longer_tag_name() {
+    let t = to_markup("<textarea>one</textarea-extra>two</TeXtArEa ><p>after</p>");
+    assert_eq!(t.flags, []);
+    assert_eq!(
+        t.code,
+        "markup!(textarea { \"one</textarea-extra>two\" })\nmarkup!(p { \"after\" })\n"
     );
 }

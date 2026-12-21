@@ -48,12 +48,15 @@ impl Span {
         self.end <= self.start
     }
     /// The range `start..end` of `text` made visible: clamped into the text, at least one
-    /// character wide, ends on character boundaries — and when `start` is in the trailing
+    /// character wide, starts and ends on character boundaries — and when `start` is in the trailing
     /// whitespace at the end of the text (an error "at end of file"), the last non-blank character
     /// instead of a range the editor could not show. For diagnostics, whose spans may be empty or
     /// sit on a virtual token.
     pub fn visible(text: &str, start: usize, end: usize) -> Span {
         let mut s = start.min(text.len());
+        while s > 0 && !text.is_char_boundary(s) {
+            s -= 1;
+        }
         let mut e = end;
         // at or past the last non-blank character (an error "at end of file", typically on the
         // final line break): show it on that character rather than on whitespace
@@ -320,8 +323,18 @@ pub enum ReadFile {
     },
 }
 
+/// Disk observations shared by analyses during one check of open files. Drop before the next
+/// check. Keys are exact path spellings. Each analysis compares with its own saved state.
+#[derive(Default)]
+pub struct FilePoll {
+    /// SHA-256 of successfully read source files.
+    pub sha256: std::collections::HashMap<std::ffi::OsString, String>,
+    /// File types from symlink_metadata, without following links.
+    pub file_types: std::collections::HashMap<std::ffi::OsString, Option<std::fs::FileType>>,
+}
+
 /// One analyzed file. Every method returns the same answer each time, except
-/// [`Analysis::changed_files`], which looks at the disk. Offsets are byte offsets into the text it
+/// [`Analysis::changed_files`] and [`Analysis::changed_files_in`], which look at the disk. Offsets are byte offsets into the text it
 /// was built from.
 pub trait Analysis {
     fn diagnostics(&self) -> Vec<Diagnostic>;
@@ -378,6 +391,11 @@ pub trait Analysis {
     /// analysis is then out of date. Empty for a front end whose files rest on no other file.
     fn changed_files(&mut self) -> Vec<ReadFile> {
         Vec::new()
+    }
+    /// Like [`Analysis::changed_files`], sharing disk observations across the analyses checked
+    /// in one pass. Front ends that do not share observations can keep the default.
+    fn changed_files_in(&mut self, _poll: &mut FilePoll) -> Vec<ReadFile> {
+        self.changed_files()
     }
     /// The checks of its own that failed while the front end made this analysis, after which it went on: panics that it caught,
     /// for the most part. A test that analyzes texts can fail on it if it is not empty. Empty for a front end that catches none.

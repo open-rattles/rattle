@@ -4,15 +4,15 @@
 
 # Summary
 
-macOS on Apple silicon, as a host for the full toolchain and as a target for proved code. As a host (A0 on the roadmap's assurance scale, ROADMAP.md: "Nothing about output for it; the toolchain (`antt`, `rattle`) runs there"), this makes the Bazel build and the bootstrap run on macOS arm64 and produce a native `rattle` binary; today only AnTT builds on a Mac (`antt/docs/building-on-macos.md`). As a target (A2: "The output bytes, against a processor or VM model; calls into the OS are stated assumptions", ROADMAP.md), it reuses the A64 processor model from #1 stage S2 and the weak-memory work from stage S6, and adds what is specific to Apple's platform: a Darwin OS model of the `libSystem` functions a program uses, since macOS has no stable system call ABI (#15); a Mach-O writer with ad-hoc code signing, required for every arm64 binary on macOS; and the differences between Apple's arm64 ABI and AAPCS64. Intel Macs are out of scope (#15; ROADMAP.md: "Current platforms only: Intel Macs, 32-bit x86 and 32-bit ARM are out of scope"). iOS (#18, folded into #15) builds on this as packaging. No code lands with this note.
+macOS on Apple silicon, as a host for the full toolchain and as a target for proved code. As a host (A0 on the roadmap's assurance scale, ROADMAP.yaml: "Nothing about output for it; the toolchain (`antt`, `rattle`) runs there"), this makes the Bazel build and the bootstrap run on macOS arm64 and produce a native `rattle` binary; today only AnTT builds on a Mac (`antt/docs/building-on-macos.md`). As a target (A2: "The output bytes, against a processor or VM model; calls into the OS are stated assumptions", ROADMAP.yaml), it reuses the A64 processor model from #1 stage S2 and the weak-memory work from stage S6, and adds what is specific to Apple's platform: a Darwin OS model of the `libSystem` functions a program uses, since macOS has no stable system call ABI (#15); a Mach-O writer with ad-hoc code signing, required for every arm64 binary on macOS; and the differences between Apple's arm64 ABI and AAPCS64. Intel Macs are out of scope (#15; ROADMAP.yaml: "Current platforms only: Intel Macs, 32-bit x86 and 32-bit ARM are out of scope"). iOS (#18, folded into #15) builds on this as packaging. No code lands with this note.
 
 # Motivation
 
 Rattle builds for x86-64 Linux only. `rattle/docs/REFERENCE.md` says of the `#![targets(...)]` attribute: "That is the only target so far." The README repeats it: "We currently only support x86-64 Linux with no glibc." Proved code therefore cannot reach a Mac, and the toolchain itself does not run natively there.
 
-The host half is half done. AnTT builds and checks its library on Apple silicon, measured on an Apple M5 Ultra under macOS 27.3: a release build of "8 min 21 s with `-j 6`, 652 MB in `target/`", and `antt check lib` in 0.5 s, ending "85 module(s), 2178 declaration(s) admitted, 0 not" (`antt/docs/building-on-macos.md`). The fork already carries the macOS support AnTT needs: the `LC_UUID` build id, the `/dev/full` skips and the process limits (FORK-CHANGES.md). What does not run is the rest. The full Rattle compiler "builds on x86-64 Linux" (README.md), the bootstrap wants "Bash 4.4 or later, the GNU command line tools (coreutils 8.31 or later)" and pins the musl target (`rattle/README.md`, `rattle/bootstrap/for-musl.sh`), and the Bazel toolchain pins cover Linux GNU only, `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, with no Apple Darwin toolchain (`rattle/MODULE.bazel`). A Mac user today runs an x86-64 Linux VM for the compiler (README.md: "on a Mac an x86-64 Linux VM works").
+The host half is half done. AnTT builds and checks its library on Apple silicon, measured on an Apple M5 Ultra under macOS 27.3: a release build of "8 min 21 s with `-j 6`, 652 MB in `target/`", and `antt check lib` in 0.5 s, ending "85 module(s), 2178 declaration(s) admitted, 0 not" (`antt/docs/building-on-macos.md`). The fork already carries the macOS support AnTT needs: the `LC_UUID` build id, the `/dev/full` skips and the process limits (FORK-CHANGES.yaml). What does not run is the rest. The full Rattle compiler "builds on x86-64 Linux" (README.md), the bootstrap wants "Bash 4.4 or later, the GNU command line tools (coreutils 8.31 or later)" and pins the musl target (`rattle/README.md`, `rattle/bootstrap/for-musl.sh`), and the Bazel toolchain pins cover Linux GNU only, `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, with no Apple Darwin toolchain (`rattle/MODULE.bazel`). A Mac user today runs an x86-64 Linux VM for the compiler (README.md: "on a Mac an x86-64 Linux VM works").
 
-The target half is why the issue carries S-needs-rfc. The roadmap places it in Later — "macOS (Apple silicon); iOS and iPadOS libraries | A2 on macOS; A1 for iOS libraries | #15" — and says why it stops at A2: "macOS, Windows, iOS and Android have no stable system-call ABI, so their models describe library calls (`libSystem`, `ntdll`/`kernel32`). That is why they stop at A2." (ROADMAP.md.) Issue #15 states the shape: "macOS has no stable system call ABI: programs must call `libSystem`. So the model is of the `libSystem` functions a program uses, not of raw system calls, and each one is an assumption to state in the threat model."
+The target half is why the issue carries S-needs-rfc. The roadmap places it in Later — "macOS (Apple silicon); iOS and iPadOS libraries | A2 on macOS; A1 for iOS libraries | #15" — and says why it stops at A2: "macOS, Windows, iOS and Android have no stable system-call ABI, so their models describe library calls (`libSystem`, `ntdll`/`kernel32`). That is why they stop at A2." (ROADMAP.yaml.) Issue #15 states the shape: "macOS has no stable system call ABI: programs must call `libSystem`. So the model is of the `libSystem` functions a program uses, not of raw system calls, and each one is an assumption to state in the threat model."
 
 Most of the hard target work is not macOS-specific, and this note keeps the two apart so the shared work is not redone and the platform work is not under-scoped:
 
@@ -25,13 +25,13 @@ Most of the hard target work is not macOS-specific, and this note keeps the two 
 | Calling convention | AAPCS64 FFI (stage S7) is the Linux-side baseline | Apple's deltas: variadics, stack argument packing |
 | Host | — | Bazel build and bootstrap on macOS arm64 |
 
-A sibling effort has started S2 under #7; this note references it but does not depend on it. The roadmap says the processor models "live in their own folders and can start now, in parallel with S1" (ROADMAP.md), and #7 notes that "an Apple silicon Mac works" as co-simulation hardware — Apple silicon Macs are therefore also where the shared model gets tested.
+A sibling effort has started S2 under #7; this note references it but does not depend on it. The roadmap says the processor models "live in their own folders and can start now, in parallel with S1" (ROADMAP.yaml), and #7 notes that "an Apple silicon Mac works" as co-simulation hardware — Apple silicon Macs are therefore also where the shared model gets tested.
 
 Who it helps: Mac developers, who get a native toolchain instead of a VM; anyone who wants proved code running on macOS, which today cannot exist; and iOS (#18, folded into #15), which needs "Darwin `libSystem` model, Mach-O writer, Apple arm64 ABI" from this issue and builds static-library packaging on top. What cannot be done today: all of it. There is no macOS target, no Mach-O writer, no libSystem model, and no native `rattle` binary.
 
 # Guide-level explanation
 
-A crate would target macOS the way it targets x86-64 Linux today, and the build would produce a Mach-O executable, ad-hoc code signed, instead of an ELF one. The roadmap already lists "Mach-O" under packaging (ROADMAP.md, "How the platform work fits together").
+A crate would target macOS the way it targets x86-64 Linux today, and the build would produce a Mach-O executable, ad-hoc code signed, instead of an ELF one. The roadmap already lists "Mach-O" under packaging (ROADMAP.yaml, "How the platform work fits together").
 
 | | Today (x86-64 Linux) | With this target |
 |---|---|---|
@@ -78,13 +78,13 @@ One seam is worth naming early: `Target.antt` says of `is_report`, "The system c
 
 Stage S2 is "A64 integer model in Lean with an AnTT twin, co-simulated against hardware and Sail-arm" (#1 stage table; 8–14 person-weeks). #1's rules for it: "The A64 model gets the same testing bar as x86: Sail-arm as an oracle plus runs on real chips"; "Armv8.1 LSE atomics are the baseline, because LL/SC can fail without bound"; "Use a 4 KiB page size at first, with a check at entry." The sibling effort under #7 has started it: `arm64-model/` (landed in #185) is a standalone Lean package covering ADD/SUB, MOVZ/MOVK, LDR/STR and B/BL/RET, with co-simulation still to do. This note references that work but does not depend on it.
 
-Stage S6 is "Relaxed memory model and a new threads proof" (16–40 person-weeks). #1's rule: "No threads on ARM until S6. Reusing the TSO proof would prove ARM code against the wrong memory order." The roadmap agrees: "Threads stay off on those targets until #1 stage S6 lands" (ROADMAP.md). So the first macOS cut is single-threaded: `has_threads` and `has_thread_locals` are the seam, set false at first, which turns off `spawn`, `wait` and `wake` (as for wasm, `rfcs/0000-wasm-target.md`).
+Stage S6 is "Relaxed memory model and a new threads proof" (16–40 person-weeks). #1's rule: "No threads on ARM until S6. Reusing the TSO proof would prove ARM code against the wrong memory order." The roadmap agrees: "Threads stay off on those targets until #1 stage S6 lands" (ROADMAP.yaml). So the first macOS cut is single-threaded: `has_threads` and `has_thread_locals` are the seam, set false at first, which turns off `spawn`, `wait` and `wake` (as for wasm, `rfcs/0000-wasm-target.md`).
 
-Apple silicon Macs double as test hardware for the shared model: #7 says "Co-simulate them on a real ARM64 machine (an Apple silicon Mac works)", and the roadmap's Tier 2 already promises "macOS arm64 (AnTT release build)" (ROADMAP.md). The host port below makes that hardware useful for the whole toolchain.
+Apple silicon Macs double as test hardware for the shared model: #7 says "Co-simulate them on a real ARM64 machine (an Apple silicon Mac works)", and the roadmap's Tier 2 already promises "macOS arm64 (AnTT release build)" (ROADMAP.yaml). The host port below makes that hardware useful for the whole toolchain.
 
 ## The Darwin model: libSystem, not system calls
 
-Why library calls: #15 — "macOS has no stable system call ABI: programs must call `libSystem`. So the model is of the `libSystem` functions a program uses, not of raw system calls, and each one is an assumption to state in the threat model." ROADMAP.md — "macOS, Windows, iOS and Android have no stable system-call ABI, so their models describe library calls (`libSystem`, `ntdll`/`kernel32`). That is why they stop at A2."
+Why library calls: #15 — "macOS has no stable system call ABI: programs must call `libSystem`. So the model is of the `libSystem` functions a program uses, not of raw system calls, and each one is an assumption to state in the threat model." ROADMAP.yaml — "macOS, Windows, iOS and Android have no stable system-call ABI, so their models describe library calls (`libSystem`, `ntdll`/`kernel32`). That is why they stop at A2."
 
 The shape is the one `x86-model/x86-user/README.md` states for Linux: "This is an interface. Programs are proved against it, and an operating system has to be shown separately to match it. Nothing here proves that of any system." The Darwin model is the same kind of interface one level up: a program calls a documented libSystem function, the model states what that function does, programs are proved against those statements, and a macOS release has to be shown separately to match the model.
 
@@ -96,7 +96,7 @@ Coverage pinning: like `x86/docs/COVERAGE.md` "lists what is left out" of the x8
 
 ## Mach-O output and code signing
 
-`object/`, `link/` and the runtime are ELF-shaped today (citations above), and the roadmap lists "Mach-O" first under packaging (ROADMAP.md, "How the platform work fits together"). What is new: a Mach-O object and executable writer beside them, and a signing step. #15: "Object and executable writer, plus ad-hoc code signing (required for every arm64 binary on macOS)."
+`object/`, `link/` and the runtime are ELF-shaped today (citations above), and the roadmap lists "Mach-O" first under packaging (ROADMAP.yaml, "How the platform work fits together"). What is new: a Mach-O object and executable writer beside them, and a signing step. #15: "Object and executable writer, plus ad-hoc code signing (required for every arm64 binary on macOS)."
 
 The signing step is new trust in the pipeline: the OS loads the signed file, not the bytes the backend wrote. Under Soundness.
 
@@ -110,7 +110,7 @@ The backend's generators share one ABI today — "All three have one ABI, one li
 
 What works: AnTT, measured (`antt/docs/building-on-macos.md`). What does not: the full gate — "`./devloop.sh --landing` ... uses bash 4 features and GNU `sed`, and macOS ships bash 3.2" (same file); the bootstrap's stated requirements, "Bash 4.4 or later, the GNU command line tools (coreutils 8.31 or later)", and the musl pin (`rattle/README.md`; `rattle/bootstrap/for-musl.sh` pins `x86_64-unknown-linux-musl` and `-Clinker=rust-lld`); and the Bazel toolchain pins, which cover Linux GNU only (`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`) with no Apple Darwin toolchain (`rattle/MODULE.bazel`).
 
-The work: `aarch64-apple-darwin` toolchain entries in the Bazel module, a bootstrap path that does not assume musl or GNU tools, and a landing-gate story for macOS. Tier 2 today covers only the AnTT release build on macOS arm64 (ROADMAP.md, Tiers), and the assurance level for the host goal is A0: "Nothing about output for it; the toolchain (`antt`, `rattle`) runs there | Any host AnTT builds on" (ROADMAP.md).
+The work: `aarch64-apple-darwin` toolchain entries in the Bazel module, a bootstrap path that does not assume musl or GNU tools, and a landing-gate story for macOS. Tier 2 today covers only the AnTT release build on macOS arm64 (ROADMAP.yaml, Tiers), and the assurance level for the host goal is A0: "Nothing about output for it; the toolchain (`antt`, `rattle`) runs there | Any host AnTT builds on" (ROADMAP.yaml).
 
 #15's order: "The host goal can start now and doesn't depend on #1."
 
@@ -118,7 +118,7 @@ The work: `aarch64-apple-darwin` toolchain entries in the Bazel module, a bootst
 
 1. This design note. No hardware, no code. This PR.
 2. The host port: Bazel toolchains and bootstrap on macOS arm64, a native `rattle` binary (A0). Independent of #1 (#15). Needs Apple silicon hardware to develop and test on.
-3. The A64 model (#1 S2, #7): shared, own folder, starts now (ROADMAP.md). Co-simulation on real ARM64 hardware — "an Apple silicon Mac works" (#7).
+3. The A64 model (#1 S2, #7): shared, own folder, starts now (ROADMAP.yaml). Co-simulation on real ARM64 hardware — "an Apple silicon Mac works" (#7).
 4. Stage S1 work: `aarch64-apple-darwin` listable in `#![targets(...)]` and carried end to end, pointer width included. Waits on #1 stage S1, as for wasm.
 5. The Darwin libSystem model: the functions the runtime and programs use, each with a stated contract; settles which libSystem subset the first cut covers.
 6. Mach-O output: object and executable writer, the signing step, and the Apple ABI tables; the code generator against the A64 model, dev-style first, run on real Apple silicon hardware and compared against the model.
@@ -137,20 +137,20 @@ This RFC changes no code and no proofs. AnTT's kernel and trusted base are untou
 | What code signing implies for the output pipeline | The OS requires a signature on every arm64 binary (#15), so the file that runs is not the file the backend wrote. Either the claim is scoped to the pre-signature bytes and the signer is stated as trusted, or the theorem covers the signed image |
 | What the A64 model's trust statement says | The x86 pattern: "We trust our models of x86 and Linux, whose Lean version is tested (often on an emulated processor) but not proven to match real systems" (`rattle/docs/THREAT_MODEL.md`). A wrong A64 model can make a true theorem about the wrong machine; #1's testing bar — Sail-arm as an oracle plus runs on real chips — is the mitigation |
 | What the macOS host bootstrap adds to trust | The `rattle` executable is trusted anyway — "The final `rattle` executable is not verified, since it statically links AnTT (written in Rust) and `bootstrap.sh` builds it without checking proofs" (`rattle/bootstrap/README.md`) — and a macOS-built one adds the Apple toolchain for Mac-hosted builds |
-| Which folders join CODEOWNERS | The A64 model folder and the Darwin model join the trusted base when they land, as the wasm note says of `wasm-model/`: "CODEOWNERS and the `trusted-base` check in CONTRIBUTING.md must cover it" |
+| Which folders join CODEOWNERS | The A64 model folder and the Darwin model join the trusted base when they land, as the wasm note says of `wasm-model/`: "CODEOWNERS and the `trusted-base` check in CONTRIBUTING.yaml must cover it" |
 
 What stops being trusted: nothing. The x86 and Linux models stay as they are; a target adds assumptions, it does not remove trust.
 
-Why a false proof cannot pass: AnTT still checks every proof term against the same kernel. A target adds assumptions and new trusted code, not proof rules. The claim stays at the A2 boundary: "The output bytes, against a processor or VM model; calls into the OS are stated assumptions" (ROADMAP.md).
+Why a false proof cannot pass: AnTT still checks every proof term against the same kernel. A target adds assumptions and new trusted code, not proof rules. The claim stays at the A2 boundary: "The output bytes, against a processor or VM model; calls into the OS are stated assumptions" (ROADMAP.yaml).
 
 # Drawbacks
 
 - A2 is less than x86's A3: libSystem is an assumption, so proofs stop at the program's edge; a macOS release that answers a modeled function differently breaks the claim, and nothing checks that at run time.
 - The target waits on #1: S2 for the model, S6 for threads. The first proved macOS program is single-threaded.
-- The host port is unglamorous, cross-cutting work: Bazel toolchains, bootstrap scripts, and the GNU-tools and musl assumptions named above; CI has no macOS Rattle leg today (Tier 2 is "macOS arm64 (AnTT release build)", ROADMAP.md).
+- The host port is unglamorous, cross-cutting work: Bazel toolchains, bootstrap scripts, and the GNU-tools and musl assumptions named above; CI has no macOS Rattle leg today (Tier 2 is "macOS arm64 (AnTT release build)", ROADMAP.yaml).
 - Ad-hoc signing ties the output pipeline to Apple's requirements, and signing off-macOS is awkward (Unresolved questions).
 - Apple keeps revising: macOS releases change libSystem behavior, so the model pins a subset and must be re-checked per release claim.
-- Intel Macs are out of scope (#15; ROADMAP.md: "Current platforms only: Intel Macs, 32-bit x86 and 32-bit ARM are out of scope"), so `x86_64-apple-darwin` is never covered.
+- Intel Macs are out of scope (#15; ROADMAP.yaml: "Current platforms only: Intel Macs, 32-bit x86 and 32-bit ARM are out of scope"), so `x86_64-apple-darwin` is never covered.
 
 # Alternatives
 

@@ -16,7 +16,8 @@ mod vec {
     pub use std::vec::Vec;
 }
 
-use os::windows::{consts, error, files::{pure, status}, paths, wide};
+use os::windows::{consts, error, files::{pure, status}, handle, paths, wide};
+use std::hint::black_box;
 
 fn main() -> u8 {
     // U+00C4 (2 bytes), U+20AC (3 bytes), U+1D11E (4 bytes, a surrogate pair), then the zero.
@@ -84,7 +85,7 @@ fn main() -> u8 {
 }
 
 /// The number of the last check of `files_checks`, which main adds to its own 11.
-const LAST_FILES_CHECK: u8 = 75;
+const LAST_FILES_CHECK: u8 = 76;
 
 /// The number of the last check of `status_checks`.
 const LAST_STATUS_CHECK: u8 = 41;
@@ -403,6 +404,11 @@ fn paths_checks() -> u8 {
     }
     if !is_there(&base, &bare(b"\\\\?\\C:\\other"), escapes) {
         return 75;
+    }
+    // A descriptor is a handle's low 32 bits (`handle.rt`), also once it is widened again. Both sides are hidden, so
+    // that the compiler can't compare fewer bits than the program has.
+    if handle::descriptor_of(black_box(0x1_0000_0004)) as u64 != black_box(4) {
+        return 76;
     }
     // The plain code of `os/windows/net/`, in `net.rt`: 100 and the number of its check.
     let failed = net::run();

@@ -5,11 +5,12 @@
 //! browser may keep each one for good. Issue #323.
 //!
 //! Owns: the hashed name of each file, the rewriting of the references in a
-//! style sheet to the hashed names, the manifest from each name to its
+//! style sheet to the hashed names, taking out of a sheet what a browser does
+//! not need (`css::minify`, when asked), the manifest from each name to its
 //! hashed one, the import map that sends JavaScript modules to theirs, and
 //! writing it all into a folder. Never absorbs: serving the folder (`files`,
 //! whose `immutable(true)` says the names never change), the pages that link
-//! to the files, or minifying them.
+//! to the files, or minifying JavaScript.
 //!
 //! The properties it keeps, tested in `tests.rs`:
 //! - a file's hashed name depends on its bytes alone, and a style sheet's
@@ -20,6 +21,9 @@
 //!   there, or above the folder, is an error rather than a broken page;
 //! - only real references are rewritten: never a `url(` in a comment, in a
 //!   string or in a longer name (the CSS tokenizer, `css`, decides);
+//! - a minified sheet has the same tokens as the sheet it came from, with
+//!   only comments and whitespace that mean nothing taken out, and what a
+//!   browser keeps as written left as it is;
 //! - sheets that import each other in a circle are an error, since no order
 //!   of hashing exists for them;
 //! - a name that needs escaping in a URL, or that could reach outside the
@@ -345,9 +349,17 @@ fn sheet_targets(
     Ok(out)
 }
 
+/// What `build_with` does beyond naming files by their content.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    /// Take out of each style sheet what a browser does not need
+    /// (`css::minify`), before it is hashed.
+    pub minify_css: bool,
+}
+
 /// The hashed paths of all files, sheets after the files they name, and the
 /// bytes to write for each.
-fn hash_all(files: &BTreeMap<String, Vec<u8>>) -> Result<BTreeMap<String, (String, Vec<u8>)>, AssetError> {
+fn hash_all(files: &BTreeMap<String, Vec<u8>>, options: Options) -> Result<BTreeMap<String, (String, Vec<u8>)>, AssetError> {
     let mut targets = BTreeMap::new();
     for (path, bytes) in files.iter().filter(|(path, _)| is_sheet(path)) {
         targets.insert(path.clone(), sheet_targets(path, bytes, files)?);
@@ -359,7 +371,7 @@ fn hash_all(files: &BTreeMap<String, Vec<u8>>) -> Result<BTreeMap<String, (Strin
     // Depth first, with the sheets on the way down kept to name a circle.
     for start in targets.keys() {
         let mut way: Vec<String> = Vec::new();
-        visit(start, files, &targets, &mut done, &mut way)?;
+        visit(start, files, &targets, options, &mut done, &mut way)?;
     }
     Ok(done)
 }
@@ -368,6 +380,7 @@ fn visit(
     sheet: &str,
     files: &BTreeMap<String, Vec<u8>>,
     targets: &BTreeMap<String, Vec<(css::Reference, String, String)>>,
+    options: Options,
     done: &mut BTreeMap<String, (String, Vec<u8>)>,
     way: &mut Vec<String>,
 ) -> Result<(), AssetError> {
@@ -383,7 +396,7 @@ fn visit(
     let references = &targets[sheet];
     for (_, path, _) in references {
         if is_sheet(path) {
-            visit(path, files, targets, done, way)?;
+            visit(path, files, targets, options, done, way)?;
         }
     }
     way.pop();
@@ -401,6 +414,11 @@ fn visit(
         at = reference.end;
     }
     out.extend_from_slice(&bytes[at..]);
+    if options.minify_css
+        && let Some(minified) = css::minify(&out)
+    {
+        out = minified;
+    }
     done.insert(sheet.to_owned(), (hashed_name(sheet, &digest(&out)), out));
     Ok(())
 }
@@ -426,6 +444,11 @@ fn put(path: &Path, bytes: &[u8]) -> Result<(), AssetError> {
 /// there last. Files of earlier builds in `output` are left, so a page that
 /// is still open keeps finding the files it names.
 pub fn build(source: &Path, output: &Path) -> Result<Manifest, AssetError> {
+    build_with(source, output, Options::default())
+}
+
+/// `build`, and what `options` asks for too.
+pub fn build_with(source: &Path, output: &Path, options: Options) -> Result<Manifest, AssetError> {
     let read = |path: &Path| {
         let path = path.to_path_buf();
         move |e: std::io::Error| AssetError::Read { path: path.display().to_string(), error: e.to_string() }
@@ -437,7 +460,7 @@ pub fn build(source: &Path, output: &Path) -> Result<Manifest, AssetError> {
         return Err(AssetError::Overlap);
     }
     let files = gather(&source)?;
-    let hashed = hash_all(&files)?;
+    let hashed = hash_all(&files, options)?;
     for (hashed_path, bytes) in hashed.values() {
         put(&output.join(hashed_path), bytes)?;
     }

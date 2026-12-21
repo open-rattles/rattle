@@ -16,9 +16,11 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import nturl2path
 import os
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 from pathlib import Path
 
@@ -143,6 +145,70 @@ class PackTests(unittest.TestCase):
             self.assertNotIn("demo-0.1.0/helper.bzl", names)
             self.assertFalse(any(n.startswith("demo-0.1.0/.git/") for n in names))
 
+    def test_pack_gives_the_same_bytes_whatever_the_times_and_modes(self):
+        # A fresh checkout has new file times, and a mode that another system
+        # lacks. The archive you upload has to be the one that `publish --submit`
+        # packs again, so none of that may reach the bytes.
+        with tempfile.TemporaryDirectory() as directory:
+            folder = make_package(Path(directory) / "pkg")
+            (folder / "README.md").write_text("# demo\n")
+            with _cwd(folder):
+                run_cargo_rattle("pack")
+                first = (folder / "demo-0.1.0.zip").read_bytes()
+                for path in (folder / "src" / "lib.rt", folder / "README.md"):
+                    os.utime(path, (1_000_000_000, 1_000_000_000))
+                    os.chmod(path, 0o755)
+                run_cargo_rattle("pack")
+                second = (folder / "demo-0.1.0.zip").read_bytes()
+            self.assertEqual(hashlib.sha256(first).hexdigest(), hashlib.sha256(second).hexdigest())
+            with zipfile.ZipFile(folder / "demo-0.1.0.zip") as z:
+                for info in z.infolist():
+                    self.assertEqual(info.date_time, (1980, 1, 1, 0, 0, 0), info.filename)
+                    self.assertEqual(info.external_attr >> 16, 0o644, info.filename)
+                    self.assertEqual(info.create_system, 3, info.filename)
+
+    def test_pack_lists_the_files_in_the_order_of_their_names(self):
+        # Windows sorts paths without regard to case, so sorting the paths made
+        # another archive there than on Linux and macOS. The order is the names'.
+        with tempfile.TemporaryDirectory() as directory:
+            folder = make_package(Path(directory) / "pkg")
+            for name in ("README.md", "alpha.txt", "Zeta.txt", "src/wire.rt", "src/wire/a.rt"):
+                (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_text("x\n")
+            with _cwd(folder):
+                run_cargo_rattle("pack")
+            with zipfile.ZipFile(folder / "demo-0.1.0.zip") as z:
+                names = z.namelist()
+            self.assertEqual(names[0], "demo-0.1.0/Rattle.json")
+            self.assertEqual(names[1:], [
+                "demo-0.1.0/README.md", "demo-0.1.0/Zeta.txt", "demo-0.1.0/alpha.txt",
+                "demo-0.1.0/src/lib.rt", "demo-0.1.0/src/wire.rt", "demo-0.1.0/src/wire/a.rt"])
+
+    def test_pack_counts_the_stored_size_against_the_cap(self):
+        # Files are stored, not deflated, so a folder that deflates to almost
+        # nothing still makes an archive as big as its files. The cap is on that.
+        with tempfile.TemporaryDirectory() as directory:
+            folder = make_package(Path(directory) / "pkg")
+            (folder / "src" / "zeros.rt").write_bytes(b"0" * 5000)
+            old, cargo_rattle.MOST_BYTES = cargo_rattle.MOST_BYTES, 3000
+            try:
+                with _cwd(folder):
+                    code, _, err = run_cargo_rattle("pack")
+            finally:
+                cargo_rattle.MOST_BYTES = old
+            self.assertEqual(code, 1)
+            self.assertIn("a package can have 3000", err)
+
+    def test_pack_stores_the_files_so_that_no_zlib_reaches_the_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = make_package(Path(directory) / "pkg")
+            with _cwd(folder):
+                run_cargo_rattle("pack")
+            with zipfile.ZipFile(folder / "demo-0.1.0.zip") as z:
+                for info in z.infolist():
+                    self.assertEqual(info.compress_type, zipfile.ZIP_STORED, info.filename)
+                    self.assertEqual(info.file_size, info.compress_size, info.filename)
+
     def test_pack_synthesises_manifest_from_rattle_toml(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = make_package(Path(directory) / "pkg", with_manifest=False)
@@ -166,6 +232,19 @@ class PackTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("not a package name", err)
             self.assertFalse((folder / "Bad-Name-0.1.0.zip").exists())
+
+    def test_pack_reads_a_utf8_build_file_on_any_locale(self):
+        # Windows reads text in the ANSI code page unless told otherwise; the
+        # byte 0x81 of "\u00c1" is undefined in cp1252, so that read raised.
+        with tempfile.TemporaryDirectory() as directory:
+            folder = make_package(Path(directory) / "pkg", with_manifest=False)
+            (folder / "BUILD.bazel").write_bytes(
+                '# \u00c1rvizt\u0171r\u0151\nrattle_library(name = "demo")\n'.encode("utf-8"))
+            (folder / "rattle.toml").write_text(
+                '[package]\nname = "demo"\n', encoding="utf-8")
+            with _cwd(folder):
+                code, out, err = run_cargo_rattle("pack")
+            self.assertEqual(code, 0, err)
 
 
 class AddTests(unittest.TestCase):
@@ -212,6 +291,37 @@ class AddTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("no Rattle.json inside", err)
 
+    def test_add_takes_a_file_url_with_escapes(self):
+        # as_uri() writes a space as %20; the old code opened the escaped name.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = self._pack(make_package(root / "a pkg"))
+            self.assertIn("%20", archive.as_uri())
+            program = root / "program"
+            program.mkdir()
+            with _cwd(program):
+                code, out, err = run_cargo_rattle("add", archive.as_uri())
+            self.assertEqual(code, 0, err)
+
+    def test_file_url_path_turns_a_windows_drive_url_into_a_drive_path(self):
+        # Runs on every OS: the Windows rule is borrowed from nturl2path.
+        with unittest.mock.patch.object(
+                cargo_rattle.urllib.request, "url2pathname", nturl2path.url2pathname):
+            self.assertEqual(
+                cargo_rattle.file_url_path("file:///C:/Users/a%20b/p.zip"),
+                "C:\\Users\\a b\\p.zip")
+
+    def test_add_writes_the_program_manifest_with_unix_line_ends(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = self._pack(make_package(root / "pkg"))
+            program = root / "program"
+            program.mkdir()
+            with _cwd(program):
+                code, _, err = run_cargo_rattle("add", archive.as_uri())
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(b"\r", (program / "Rattle.json").read_bytes())
+
 
 class ProofStatusTests(unittest.TestCase):
     def test_proof_status_json_output(self):
@@ -226,6 +336,24 @@ class ProofStatusTests(unittest.TestCase):
             rows = json.loads(out)
             self.assertEqual(rows[0]["package"], "demo")
             self.assertTrue(rows[0]["proved"])
+
+    def test_proof_status_prints_on_a_cp1252_pipe(self):
+        # A Windows pipe encodes in cp1252, which has no check mark: the table
+        # must fall back to plain words, not raise UnicodeEncodeError.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "rattle.toml").write_text(
+                '[package]\nname = "demo"\nproved = true\n', encoding="utf-8")
+            raw = io.BytesIO()
+            pipe = io.TextIOWrapper(raw, encoding="cp1252", write_through=True)
+            old_argv = cargo_rattle.sys.argv
+            cargo_rattle.sys.argv = ["cargo-rattle", "proof-status"]
+            try:
+                with _cwd(root), contextlib.redirect_stdout(pipe):
+                    cargo_rattle.main()
+            finally:
+                cargo_rattle.sys.argv = old_argv
+            self.assertEqual(raw.getvalue().decode("cp1252").split(), ["demo", "proved"])
 
 
 if __name__ == "__main__":

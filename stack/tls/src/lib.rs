@@ -27,6 +27,7 @@
 //! | `record` | `Sealer` and `Opener`: protecting and opening records |
 //! | `connection` | `ServerConnection`: the server side of a handshake and of the data after it, as bytes in and bytes out |
 //! | `negotiate` | what a server answers to a `ClientHello`: the choice, a retry or a refusal with its alert |
+//! | `pem` | certificates and a P-256 private key from PEM text, and the public key that a certificate holds |
 //! | `recordlayer` | the record layer of one connection: sorting records by type before opening, joining messages, cutting output into records |
 //!
 //! The tests are in a `mod tests` at the bottom of each source file, and in
@@ -40,6 +41,7 @@ pub mod error;
 pub mod extension;
 pub mod handshake;
 pub mod negotiate;
+pub mod pem;
 pub mod plaintext;
 pub mod reader;
 pub mod record;
@@ -61,6 +63,8 @@ mod connection_tests;
 mod negotiate_hellos;
 #[cfg(test)]
 mod openssl_sessions;
+#[cfg(test)]
+mod pem_fixtures;
 #[cfg(test)]
 mod real_hellos;
 #[cfg(test)]

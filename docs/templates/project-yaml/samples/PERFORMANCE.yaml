@@ -1,0 +1,14 @@
+# Performance budgets and the measurements against them.
+# Enforced by: check_project_yaml.py (shape); a benchmark job fails when a
+# budget is missed
+schema: performance-v1
+document: PERFORMANCE
+purpose: "Performance budgets and the measurements against them."
+enforced_by: "check_project_yaml.py (shape); a benchmark job fails when a budget is missed"
+row_shapes:
+  budgets: [id, metric, budget, last]
+budgets:
+  - id: save-latency
+    metric: "p95 time to save a note, ms"
+    budget: 20
+    last: "6 ms at 4f1c2a9"

@@ -108,7 +108,7 @@ impl<T, A: Allocator> Vec<T, A> {
         }
     {
         if self.len() < index {
-            core::panicking::abort("index out of bounds");
+            core::panicking::abort_bounds("insertion index (is ", index, ") should be <= len (is ", self.len(), ")");
         }
         self.insert_at(index, value);
     }
@@ -122,7 +122,7 @@ impl<T, A: Allocator> Vec<T, A> {
         panics_only_if { length self.old ≤ index }
     {
         if self.len() <= index {
-            core::panicking::abort("index out of bounds");
+            core::panicking::abort_bounds("removal index (is ", index, ") should be < len (is ", self.len(), ")");
         }
         self.remove_at(index)
     }
@@ -138,7 +138,7 @@ impl<T, A: Allocator> Vec<T, A> {
     {
         let len = self.len();
         if len <= index {
-            core::panicking::abort("index out of bounds");
+            core::panicking::abort_bounds("swap_remove index (is ", index, ") should be < len (is ", len, ")");
         }
 
         let last = unsafe { Vec::remove_last(self) };
@@ -165,7 +165,7 @@ impl<T, A: Allocator> Vec<T, A> {
     {
         let len = self.len();
         if len < start {
-            core::panicking::abort("index out of bounds");
+            core::panicking::abort_bounds("`at` split index (is ", start, ") should be <= len (is ", len, ")");
         }
 
         let mut rest = Vec::with_capacity_in(len - start, *self.allocator());

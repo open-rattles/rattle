@@ -1,0 +1,15 @@
+# Which production functions a test runs, counted from a coverage run.
+# Enforced by: check_project_yaml.py (shape); regenerated from the coverage
+# tool, never edited by hand
+schema: function-coverage-v1
+document: FUNCTION-COVERAGE
+purpose: "Which production functions a test runs, counted from a coverage run."
+enforced_by: "check_project_yaml.py (shape); regenerated from the coverage tool, never edited by hand"
+row_shapes:
+  modules: [id, functions, run_by_a_test]
+tool: cargo rattle test --coverage
+commit: "4f1c2a9"
+modules:
+  - id: store
+    functions: 14
+    run_by_a_test: 14

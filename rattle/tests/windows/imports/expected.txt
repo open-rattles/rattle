@@ -1,0 +1,36 @@
+== exports
+exports: 79 of 79
+exit=0
+== each_dll
+last error 1234
+current process -1
+process id is set true
+standard output is set true
+random 2 true
+winsock 0 514
+winsock stopped 0
+network parameters 111 true
+exit=0
+== args
+file is open true
+written 1 31
+moved 1 to 6
+read 1 9 true
+closed 1
+exit=0
+== std_use
+arguments 1
+PATH is set true
+the clock moves forward true
+exit=0
+== unused
+process id is set true
+exit=0
+== pointer
+last error 77
+exit=0
+== table
+last error 55
+exit=0
+== declared_unknown
+exit=0

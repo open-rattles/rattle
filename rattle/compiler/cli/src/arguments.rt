@@ -49,6 +49,9 @@ options:
   --no-debug-assertions CRATE
                             make `cfg(debug_assertions)` fail in that crate's `.rs` files, and
                             skip their `debug_assert!`s
+  --lossy-casts CRATE       make `as` keep the low bits of a number that doesn't fit in that crate's
+                            `.rt` files, as it does in `.rs` files and always in build; a step that
+                            makes or checks a proof refuses it
   --edition CRATE/YEAR      the edition of that crate's `.rs` files; before 2024, some temporaries
                             end later, and nothing else changes
   --env CRATE/NAME=VALUE    what `env!(\"NAME\")` gives in that crate
@@ -56,7 +59,8 @@ options:
   --codegen-interface FILE  the codegen interface of a dependency
   --codegen-output FILE     where the interface step also writes the codegen interface
   --export-output FILE      where the bodies step also writes what `export` would
-  --image FILE              what the system's linker made of the imports, foreign code and libc
+  --image FILE              what the system's linker made of the imports, foreign code and libc; for
+                            link_windows, the DLL that holds the foreign code (a PE file for x86-64)
   --axiom PATH              let a verdict with an --image take the contracts of the foreign
                             functions in a crate or MODULE::*, or of this one, as axioms
   --axiom MODULE.NAME       let proofs use Prim.Axiom.lem, Prim.Axiom.ac or an axiom of a --logic;
@@ -144,8 +148,9 @@ mir, bodies, expand, test-list, and object with --baseline or -O3), and of link:
                     takes the place of NAME.rt where both are there. A step that makes or checks
                     a proof refuses it, since nothing models Windows yet, and so does build, which
                     writes only ELF files. `link` takes it only through the program `link_windows`
-                    (compiler/cli/link_windows), which writes a PE executable with no theorem, and
-                    takes no `--image`: the other programs refuse it. For object -O3 it only makes
+                    (compiler/cli/link_windows), which writes a PE executable with no theorem. With
+                    an `--image` it is a DLL, whose functions the program calls in C's convention.
+                    The other programs refuse the target. For object -O3 it only makes
                     the optimizing generator keep nothing below the stack pointer, since Windows
                     has no red zone; the bodies it reads are those of `bodies --target x86_64-windows`
 
@@ -199,6 +204,8 @@ pub struct Arguments<'a> {
     features: Vec<(&'a str, &'a str)>,
     variables: Vec<(&'a str, &'a str)>,
     without_debug_assertions: Vec<&'a str>,
+    /// The crates whose `as` keeps the low bits. No proof is made of them.
+    lossy_casts: Vec<&'a str>,
     editions: Vec<(&'a str, u16)>,
     pub output: &'a str,
     pub inputs: Vec<&'a str>,
@@ -260,6 +267,7 @@ impl<'a> Arguments<'a> {
             features: Vec::new(),
             variables: Vec::new(),
             without_debug_assertions: Vec::new(),
+            lossy_casts: Vec::new(),
             editions: Vec::new(),
             output: "",
             inputs: Vec::new(),
@@ -356,6 +364,16 @@ impl<'a> Arguments<'a> {
             return Err(String::from("error: only -O3 takes a `--profile`"));
         }
         check_unproved(arguments.step, allows_unproved)?;
+        if !arguments.lossy_casts.is_empty()
+            && matches!(
+                arguments.step,
+                Step::Logic | Step::Contracts | Step::Theorem | Step::Typing | Step::Verdict
+            )
+        {
+            return Err(String::from(
+                "error: this step makes or checks a proof, so it takes no `--lossy-casts`",
+            ));
+        }
         arguments.check_incremental()?;
         arguments.check_level()?;
         if arguments.export_output.is_some() && !matches!(arguments.step, Step::Bodies) {
@@ -422,6 +440,9 @@ impl<'a> Arguments<'a> {
             self.check_listed(krate)?;
         }
         for &krate in &self.without_debug_assertions {
+            self.check_listed(krate)?;
+        }
+        for &krate in &self.lossy_casts {
             self.check_listed(krate)?;
         }
         for &(krate, _) in &self.editions {
@@ -521,8 +542,8 @@ impl<'a> Arguments<'a> {
 
     /// A step that makes or checks a proof refuses Windows, so that no Windows source stands behind a verdict. A
     /// step that reads no source has nothing for the target to change, so it refuses it too, except `link`, which
-    /// is parsed so that `link_windows` can take it (the other programs refuse it when they link), and not with an
-    /// `--image`, since Windows has no foreign code yet.
+    /// is parsed so that `link_windows` can take it (the other programs refuse it when they link), with or without an
+    /// `--image`, which for Windows is a DLL.
     fn check_target(&self) -> Result<(), String> {
         let reads_source = match self.step {
             Step::Build
@@ -547,11 +568,6 @@ impl<'a> Arguments<'a> {
         if self.is_windows && matches!(self.step, Step::Build) {
             return Err(String::from(
                 "error: `build` writes only ELF files, so it can't make a program for `--target x86_64-windows` yet: `object --baseline --target x86_64-windows` compiles a crate for it",
-            ));
-        }
-        if self.is_windows && matches!(self.step, Step::Link) && self.image.is_some() {
-            return Err(String::from(
-                "error: `link` with an `--image` takes no `--target x86_64-windows`",
             ));
         }
         if !self.is_windows || reads_source || matches!(self.step, Step::Link) {
@@ -688,6 +704,10 @@ impl<'a> Arguments<'a> {
         !has_name(&self.without_debug_assertions, krate)
     }
 
+    pub fn has_lossy_casts(&self, krate: &str) -> bool {
+        has_name(&self.lossy_casts, krate)
+    }
+
     /// The last one that was given counts.
     pub fn edition_of(&self, krate: &str) -> Option<u16> {
         let given = self.editions.iter().rfind(|it| it.0 == krate)?;
@@ -721,6 +741,7 @@ impl<'a> Arguments<'a> {
             "--library-crates" => self.library_crates = parse_names(value)?,
             "--feature" => self.features.push(parse_feature(value)?),
             "--no-debug-assertions" => self.without_debug_assertions.push(parse_name(value)?),
+            "--lossy-casts" => self.lossy_casts.push(parse_name(value)?),
             "--edition" => self.editions.push(parse_edition(value)?),
             "--env" => self.variables.push(parse_variable(value)?),
             "--output" => self.output = value,

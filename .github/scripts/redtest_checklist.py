@@ -135,9 +135,9 @@ def tracked():
 
 
 def patched():
-    """Paths FORK-CHANGES.md says we edit; a patched vendored file is ours."""
-    text = (ROOT / "FORK-CHANGES.md").read_text()
-    return re.findall(r"^\| `([^`]+)` \|", text, re.M)
+    """Paths FORK-CHANGES.yaml says we edit; a patched vendored file is ours."""
+    text = (ROOT / "FORK-CHANGES.yaml").read_text()
+    return re.findall(r'^  - \{"path": "([^"]+)"', text, re.M)
 
 
 PATCHED = patched()
@@ -258,7 +258,7 @@ def render():
         "  exclusions:",
         "    vendored:",
         "      reason: third_party/ trees are upstream copies; each records its producer in its own README or NOTICE",
-        "      review_trigger: a FORK-CHANGES.md row names a third_party path; that file is then production (module patched-vendored)",
+        "      review_trigger: a FORK-CHANGES.yaml entry names a third_party path; that file is then production (module patched-vendored)",
         "test_inventory:",
         "  note: Counts are files per harness, discovered from paths; test identities are listed by each runner, not here.",
         "  harnesses:",

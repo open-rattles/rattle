@@ -1,0 +1,19 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// Deep recursion on a spawned thread that has the default stack: Rattle's own check must end the program with
+// 0x80000003 (the `int3` of the overflow path), without a hang, a dialog or an access violation (0xC0000005).
+use std::thread;
+
+fn deep(n: u64) -> u64 {
+    if n == 0 { 0 } else { deep(n - 1) + std::hint::black_box(1) }
+}
+
+fn main() {
+    let handle = thread::spawn(|| {
+        println!("depth {}", deep(std::hint::black_box(10_000)));
+        println!("depth {}", deep(std::hint::black_box(1_000_000_000)));
+    });
+    handle.join();
+    println!("not reached");
+}

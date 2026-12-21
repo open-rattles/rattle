@@ -1,10 +1,15 @@
 # Project YAML templates
 
-Blank copies of the YAML documents this repository keeps at its root
-(`TODO.yaml`, `MISTAKES.yaml`, `REDTEST-CHECKLIST.yaml` and the rest). They
-are for **your** project: an app, library or tool written in Rattle. Our own
-filled copies sit at the root of this repository, so you can see each one in
-use.
+Blank copies of the YAML documents a project keeps at its root (`TODO.yaml`,
+`MISTAKES.yaml`, `REDTEST-CHECKLIST.yaml`, `ARCHITECTURE.yaml`, `DECISIONS.yaml`
+and the rest: one file per `*.yaml` here). They are for **your** project: an
+app, library or tool written in Rattle. Every one is mandatory.
+
+- `samples/` holds each template filled in for a small made-up app, so an
+  agent can see what a filled row looks like.
+- `check_project_yaml.py` checks a repository's root files against these
+  templates. CI runs it on `samples/`, and your CI should run it on your root.
+  `samples/README.md` says how.
 
 ## For the human
 
@@ -12,8 +17,8 @@ You need not copy anything: the first `antt check` of a project inside a git
 repository writes any of these files that are missing to the repository root,
 and never overwrites one you already have. Set `ANTT_NO_PROJECT_YAML=1` to stop
 it. Or copy this folder's YAML files into the root yourself and hand them to
-your coding agent. You fill nothing in yourself. Delete any file you do not
-want; none depends on another except where a row cites a key.
+your coding agent. You fill nothing in yourself. Every file is mandatory: the
+checker fails when one is missing.
 
 ## For the agent
 
@@ -21,8 +26,9 @@ You own these files for your project. Fill them from your own repository, never
 from ours: our rows describe the Rattle compiler and proof checker, not your app.
 
 1. If `antt check` has not already written them, copy every `*.yaml` here to
-   your repository root. Keep `schema:` and
-   `document:` as they are; tools key on them.
+   your repository root. Keep `schema:`, `document:`, `enforced_by:` and
+   `row_shapes:` as they are; tools key on them. Use the file of the same name
+   in `samples/` as a guide to the shape of each row.
 2. Fill `DOCUMENTATION.yaml` first: list every root document you keep.
 3. Build `REDTEST-CHECKLIST.yaml` from `git ls-files`. Every tracked file lands
    in exactly one class. Write a small generator with a `--check` mode, commit
@@ -44,7 +50,9 @@ from ours: our rows describe the Rattle compiler and proof checker, not your app
    one final status each: implemented, kept or rejected.
 8. Keep only open items. Delete a TODO row, audit finding or question once it
    is done, and let git history keep the record.
-9. Tell your user what you filled and what you left open.
+9. Copy `check_project_yaml.py`, run it in CI and in a pre-push hook, and
+   build the check each file's `enforced_by:` names (see `samples/README.md`).
+10. Tell your user what you filled and what you left open.
 
 Each file opens with comments saying what goes in it. Lines starting with `#`
 are guidance; delete them once the file is filled, if you like.

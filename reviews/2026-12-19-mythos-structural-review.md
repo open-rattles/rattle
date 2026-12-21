@@ -61,7 +61,7 @@ Reviewer: claude-mythos-5-2, read-only, 19 Dec 2026 (about 12:00 UTC). Checkout 
 | 138 | MAINTAINERS and CODEOWNERS can drift | minor | MAINTAINERS:6 "CODEOWNERS is what GitHub enforces"; two hand-kept files |
 | 139 | CODEOWNERS is all one owner, so it adds nothing | minor | `.github/CODEOWNERS:2` `* @noler-projects` makes lines 4-18 redundant |
 | 140 | No written decision rule or succession | important | No GOVERNANCE file; rfcs/README.md:21 "A maintainer decides" |
-| 141 | Conduct reports go to the security channel | minor | CONTRIBUTING.md:122; advisories are the wrong tool for conduct |
+| 141 | Conduct reports go to the security channel | minor | CONTRIBUTING.yaml:122; advisories are the wrong tool for conduct |
 | 142 | 12 self-merged PRs in 30 minutes reads as theatre | minor | PRs #8-#29, 11:16-11:44 UTC; harmless, but outsiders look at this |
 | 143 | Planning lives in private YAML | important | TODO/MISTAKES/AUDIT YAML symlinked and git-excluded; contributors cannot see priorities |
 | 144 | Wiki on, Discussions on but empty, no templates | minor | `hasWikiEnabled: true`; 0 discussions; `ISSUE_TEMPLATE/` has only `config.yml` |
@@ -74,7 +74,7 @@ Reviewer: claude-mythos-5-2, read-only, 19 Dec 2026 (about 12:00 UTC). Checkout 
 | 148 | 136 | Give agents a fine-grained token: contents/PR write, no admin, no settings; merging own PRs goes through ruleset B's bypass | Token scopes listed in CLAUDE.md |
 | 149 | 137 | Require 2FA in the org; add a second org owner (even a cold backup account) | `two_factor_requirement_enabled: true` |
 | 150 | 138, 139 | Generate CODEOWNERS from MAINTAINERS in CI (fail on drift); keep only real rules | One source of truth |
-| 151 | 140 | Add a 30-line GOVERNANCE.md: BDFL now; how one becomes `R:` then `M:`; what happens if the owner is away 30 days | File exists, linked from README |
+| 151 | 140 | Add a 30-line GOVERNANCE.yaml: BDFL now; how one becomes `R:` then `M:`; what happens if the owner is away 30 days | File exists, linked from README |
 | 152 | 141 | Give a conduct contact that is not the advisory form (a role mailbox) | CONTRIBUTING updated |
 | 153 | 143 | Keep private YAML for private notes only; every work item an outsider could do must be a public issue | No TODO id without an issue number |
 | 154 | 144, 145 | Wiki off; Discussions with 3 categories (Q&A, Ideas, Show); issue forms for bug / soundness-redirect / question; turn on secret scanning + push protection + Dependabot alerts | Settings read back from `gh api` |
@@ -140,7 +140,7 @@ Reviewer: claude-mythos-5-2, read-only, 19 Dec 2026 (about 12:00 UTC). Checkout 
 | 190 | 183 | After pushing the branch, run `gh workflow run antt.yml --ref upstream-sync` (needs `actions: write`), or open the PR with a GitHub App token | Sync PR shows checks |
 | 191 | 185 | Test `git merge-base HEAD upstream/main`; if none, open an issue "upstream re-rooted" and stop | Dry run on a scratch fork |
 | 192 | 186 | On conflict, push the conflicted merge as is (markers committed) on the branch, or push nothing and open an issue listing the files | No branch equals bare upstream |
-| 193 | 187 | Rule: prefer additive files; wrap, don't edit; every in-place edit and rename gets a row in `FORK-CHANGES.md` (path, why, upstream PR if any) | File exists; CI checks it against the diff |
+| 193 | 187 | Rule: prefer additive files; wrap, don't edit; every in-place edit and rename gets a row in `FORK-CHANGES.yaml` (path, why, upstream PR if any) | File exists; CI checks it against the diff |
 | 194 | 187 | For #33 prefer a loader escape or sparse checkout over renaming mathlib modules | See row 232 |
 
 ### 1.6 Trusted base
@@ -156,7 +156,7 @@ Reviewer: claude-mythos-5-2, read-only, 19 Dec 2026 (about 12:00 UTC). Checkout 
 | 201 | No second-kernel recheck in CI | important | `antt/README.md:69-77` describes `antt-core` (slow, verified kernel); `antt.yml` never runs it |
 | 202 | Cache is restored into the gate | minor | `antt.yml:56-59` rust-cache; README.md:114 warns that caches are trusted. PR caches cannot write to main's scope, so risk is low |
 | 203 | Nightly toolchain is trusted and pinned | ok | `antt/rust-toolchain.toml` `nightly-2026-08-15` |
-| 204 | No soundness regression suite of the fork's own | important | SECURITY.md promises fixes; nowhere to put a "must be rejected" case per report |
+| 204 | No soundness regression suite of the fork's own | important | SECURITY.yaml promises fixes; nowhere to put a "must be rejected" case per report |
 
 | # | For | Fix | Done when |
 |---|---|---|---|
@@ -171,11 +171,11 @@ Reviewer: claude-mythos-5-2, read-only, 19 Dec 2026 (about 12:00 UTC). Checkout 
 
 | # | Finding | Sev | Evidence |
 |---|---|---|---|
-| 211 | Step zero is missing: the fork has never bootstrapped | blocker | Issue #10 "Nobody in this fork has compiled and run a Rattle program yet"; ROADMAP.md:10 still says Host Yes / Target Yes |
-| 212 | The order list starts at S1; S0 is under "Infrastructure" | important | ROADMAP.md:39 vs :47-50; #1 lists S0 first |
-| 213 | Scale is not stated where readers look | important | #1: S0-S7 = 77-147 person-weeks, S8-S10 = 60-118; ROADMAP.md shows 12 goals as equal rows |
-| 214 | "Same proof story" is false for most rows | important | ROADMAP.md:3. Darwin, Windows, iOS, Android-JNI and Python end at a library boundary: that is the FFI story, which THREAT_MODEL.md:45 says is "only verified down to MIR" plus axioms |
-| 215 | "Every other target waits on S1" contradicts #16 and #20 | minor | ROADMAP.md:39; #16 "does not wait on #1"; the `Target` record already has `bits32`, `has_system_calls`, `has_threads` (`Target.antt:20-43`) |
+| 211 | Step zero is missing: the fork has never bootstrapped | blocker | Issue #10 "Nobody in this fork has compiled and run a Rattle program yet"; ROADMAP.yaml:10 still says Host Yes / Target Yes |
+| 212 | The order list starts at S1; S0 is under "Infrastructure" | important | ROADMAP.yaml:39 vs :47-50; #1 lists S0 first |
+| 213 | Scale is not stated where readers look | important | #1: S0-S7 = 77-147 person-weeks, S8-S10 = 60-118; ROADMAP.yaml shows 12 goals as equal rows |
+| 214 | "Same proof story" is false for most rows | important | ROADMAP.yaml:3. Darwin, Windows, iOS, Android-JNI and Python end at a library boundary: that is the FFI story, which THREAT_MODEL.md:45 says is "only verified down to MIR" plus axioms |
+| 215 | "Every other target waits on S1" contradicts #16 and #20 | minor | ROADMAP.yaml:39; #16 "does not wait on #1"; the `Target` record already has `bits32`, `has_system_calls`, `has_threads` (`Target.antt:20-43`) |
 | 216 | The bootstrap cannot run on free runners | important | `rattle/README.md:55`: 4-6 h on 12 cores, 32 GiB; free runner is 4 cores, 16 GiB, 6 h cap; local VM is 16 GiB |
 | 217 | x86-64 Linux under Rosetta may lack what Rattle needs | important | `rattle/README.md:31` needs AVX2; THREAT_MODEL.md:33 says x86-64-v3; zlib demo uses AVX-512. Rosetta-in-VM support cannot be checked read-only |
 | 218 | Wasm is under-ranked | important | #20: formal spec, mechanized models, no weak memory when single-threaded, testable on free runners; `bits32` already in `Target` |
@@ -221,7 +221,7 @@ Reviewer: claude-mythos-5-2, read-only, 19 Dec 2026 (about 12:00 UTC). Checkout 
 
 | # | Finding | Sev | Fix |
 |---|---|---|---|
-| 247 | The public claim should be: "logic-level proofs carry; machine-level proofs are per target" | important | Put rows 236-246 in ROADMAP.md in place of line 3 |
+| 247 | The public claim should be: "logic-level proofs carry; machine-level proofs are per target" | important | Put rows 236-246 in ROADMAP.yaml in place of line 3 |
 | 248 | `site/llms.txt:5` says the compiler proves output "matches the source" | important | Source to MIR is trusted (README.md:77). Say "matches its MIR" |
 | 249 | AnTT as a host is A0 but is still trust-relevant | minor | Each host adds cache-identity code (row 195); require the soundness doc per host |
 
@@ -317,7 +317,7 @@ Constraints kept: free runners only; one heavy local job at a time (rows marked 
 | 298 | Release workflow: `antt` binaries for Linux x86-64/arm64 and macOS arm64, SHA-256 and build provenance attached | 290 | `v0.1.0-open.1` on Releases |
 | 299 | README top: 3-line "try it in 2 minutes" using the binary and the first-proof project | 298, 279 | A fresh Mac checks a proof in under 2 min |
 | 300 | Open 15 real good first issues (list in the next table) | 290 | 15 open, unclaimed, each with repro and "done when" |
-| 301 | `FORK-CHANGES.md` + change-notice headers + CI check | none | Rows 177, 193 |
+| 301 | `FORK-CHANGES.yaml` + change-notice headers + CI check | none | Rows 177, 193 |
 | 302 | Upstream-PR intake rule in CONTRIBUTING | 282 | Row 182 |
 | 303 | Triage upstream's open PRs and issues into a public table (which are sound, small, wanted) | 302 | Issue "Upstream backlog" with a row per PR |
 | 304 | Land the first 5 upstream fixes with authors kept | 303, 290 | 5 merges with outside authors in `git shortlog` |
@@ -403,7 +403,7 @@ Constraints kept: free runners only; one heavy local job at a time (rows marked 
 | # | Task | Needs | Done when |
 |---|---|---|---|
 | 359 | Browser playground: `antt` on wasm32-wasi checking the first-proof file (A0 for web) | 298 | Page on the site checks a proof client-side |
-| 360 | "What this fork has that upstream lacks" page, generated from `FORK-CHANGES.md` | 301, 304 | On the site; linked from README line 3 |
+| 360 | "What this fork has that upstream lacks" page, generated from `FORK-CHANGES.yaml` | 301, 304 | On the site; linked from README line 3 |
 | 361 | Monthly notes no. 1 | 304 | `site/notes/2027-01.html` |
 | 362 | RFC: C ABI export and what a contract means at a foreign boundary (serves #18, #19, #26) | 332 | RFC merged or declined |
 | 363 | RFC: kernel contracts for data-parallel code (serves #22, #24) | 362 | RFC open |

@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
-"""Check FORK-CHANGES.md against the real diff from upstream.
+"""Check FORK-CHANGES.yaml against the real diff from upstream.
 
-Every upstream file this fork edits or deletes must have a row in
-FORK-CHANGES.md, and every row must name such a file. A rename counts as a
+Every upstream file this fork edits or deletes must have an entry under
+`files:` in FORK-CHANGES.yaml (one line of JSON each), and every entry must
+name such a file. A rename counts as a
 delete of the upstream name (the new name is a file the fork adds, which
-needs no row). Each row needs a reason, and its Change cell must match the
+needs no entry). Each entry needs a reason (`why`), and its `change` must match the
 diff: `edited` for a changed file, `deleted` or `renamed to ...` for one
 that is gone.
 
 Usage: fork_changes.py UPSTREAM_REV (for example FETCH_HEAD after
 `git fetch https://github.com/anthropics/rattle.git main`).
 """
+import json
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-LIST = "FORK-CHANGES.md"
-ROW = re.compile(r"^\| `([^`]+)` \|([^|]*)\|([^|]*)\|\s*$", re.M)
+LIST = "FORK-CHANGES.yaml"
 
 
 def changed_files(upstream, cwd=ROOT):
@@ -31,8 +32,16 @@ def changed_files(upstream, cwd=ROOT):
 
 
 def rows(text):
-    """The table's rows: path -> (change, why)."""
-    return {m.group(1): (m.group(2).strip(), m.group(3).strip()) for m in ROW.finditer(text)}
+    """The entries under `files:`: path -> (change, why)."""
+    out, inside = {}, False
+    for line in text.splitlines():
+        if line and not line[0].isspace() and not line.startswith("#"):
+            inside = line.rstrip() == "files:"
+            continue
+        if inside and line.strip().startswith("- {"):
+            entry = json.loads(line.strip()[2:])
+            out[entry["path"]] = (entry.get("change", "").strip(), entry.get("why", "").strip())
+    return out
 
 
 def problems(changed, listed):
@@ -45,12 +54,12 @@ def problems(changed, listed):
     for path in sorted(changed.keys() & listed.keys()):
         change, why = listed[path]
         if not why:
-            out.append(f"{path} has no reason in its Why cell")
+            out.append(f"{path} has no reason in its why")
         gone = changed[path] == "D"
         if gone and not re.match(r"(deleted|renamed to)\b", change):
-            out.append(f"{path} is gone from the fork, so its Change must be 'deleted' or 'renamed to ...', not {change!r}")
+            out.append(f"{path} is gone from the fork, so its change must be 'deleted' or 'renamed to ...', not {change!r}")
         if not gone and change != "edited":
-            out.append(f"{path} is changed, so its Change must be 'edited', not {change!r}")
+            out.append(f"{path} is changed, so its change must be 'edited', not {change!r}")
     return out
 
 

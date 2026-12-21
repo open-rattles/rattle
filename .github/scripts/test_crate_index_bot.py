@@ -329,6 +329,13 @@ class Pieces(unittest.TestCase):
         self.assertIn("refuse vers-form (V1)", body)
         self.assertTrue(all(" " <= c <= "~" or c == "\n" for c in body))
 
+    def test_a_passing_comment_says_in_its_first_line_what_was_not_checked(self):
+        """A maintainer who reads only the bold line must not read a pass of the whole index rule set."""
+        body = B.render(self.good(status="ok", code="", rule=""))
+        first = body.splitlines()[1]
+        self.assertIn("V1 to V3", first)
+        self.assertIn("archive is not checked", first)
+
     def test_a_tree_written_by_links_equals_one_written_whole(self):
         with tempfile.TemporaryDirectory() as tmp:
             world = World(tmp)
@@ -521,16 +528,62 @@ class EndToEnd(unittest.TestCase):
 
     def test_a_new_owner_who_approved_this_commit_passes_and_one_who_approved_an_older_one_does_not(self):
         sha = self.owners_change()
-        self.world.state["reviews"]["1"] = [{"user": {"id": OTHER}, "state": "APPROVED", "commit_id": sha}]
+        self.world.state["reviews"]["1"] = [{"user": {"id": OTHER, "login": "newcomer"}, "state": "APPROVED", "commit_id": sha}]
         self.world.save()
         self.verdict_of(1, status="ok")
-        self.world.state["reviews"]["1"] = [{"user": {"id": OTHER}, "state": "APPROVED", "commit_id": "e" * 40}]
+        self.world.state["reviews"]["1"] = [{"user": {"id": OTHER, "login": "newcomer"}, "state": "APPROVED", "commit_id": "e" * 40}]
         self.world.save()
         self.verdict_of(1, status="hold")
-        self.world.state["reviews"]["1"] = [{"user": {"id": OTHER}, "state": "APPROVED", "commit_id": sha},
-                                            {"user": {"id": OTHER}, "state": "CHANGES_REQUESTED", "commit_id": sha}]
+        self.world.state["reviews"]["1"] = [{"user": {"id": OTHER, "login": "newcomer"}, "state": "APPROVED", "commit_id": sha},
+                                            {"user": {"id": OTHER, "login": "newcomer"}, "state": "CHANGES_REQUESTED", "commit_id": sha}]
         self.world.save()
         self.verdict_of(1, status="hold")  # the latest review of the account counts
+
+    def test_the_login_of_an_added_owner_is_the_one_that_github_gave_the_approver(self):
+        sha = self.owners_change()  # adds 2000002 as "newcomer"
+        self.world.state["reviews"]["1"] = [{"user": {"id": OTHER, "login": "someoneelse"}, "state": "APPROVED", "commit_id": sha}]
+        self.world.save()
+        self.verdict_of(1, status="refuse", code="login-github")
+        self.world.state["reviews"]["1"] = [{"user": {"id": OTHER}, "state": "APPROVED", "commit_id": sha}]
+        self.world.save()
+        self.verdict_of(1, status="refuse", code="login-github")  # no login in the review: nothing to hold it to
+
+    def test_a_version_at_a_host_that_is_not_in_hosts_txt_is_refused_as_v4(self):
+        self.world.pull(1, appended(line("0.1.2", url="https://example.org/http-0.1.2.zip")))
+        self.verdict_of(1, status="refuse", code="url-host", rule="V4")
+
+    def test_a_version_that_asks_for_a_package_that_is_not_there_is_refused(self):
+        self.world.pull(1, appended(line("0.1.2", requires={"zlib": "1.0.0"})))
+        self.verdict_of(1, status="refuse", code="requires-unknown", rule="V3")
+
+    def test_the_older_open_pull_requests_of_the_account_count_for_its_new_names(self):
+        """Merged ones were all that counted: four pull requests opened in one window each saw only the merged ones."""
+        self.world.merged(10, AUTHOR, "2026-12-20T08:00:00Z")
+        for number in (1, 2, 3):
+            self.world.pull(number, {"packages/p%d/p%dname.json" % (number, number): NEW_PACKAGE
+                                     .replace(b"parser", b"p%dname" % number)})
+            self.world.state["files"][str(number)] = [{"filename": "packages/p%d/p%dname.json" % (number, number), "status": "added"}]
+        self.world.save()
+        verdicts, errors, text = self.world.validate()
+        self.assertEqual(errors, 0, text)
+        # 1 sees one merged name: ok. 2 sees that and the open 1: two. 3 sees the merged one and the open 1 and 2: three, so it is refused.
+        self.assertEqual([verdicts[n]["status"] for n in (1, 2, 3)], ["ok", "ok", "refuse"], text)
+        self.assertEqual(verdicts[3]["code"], "name-rate")
+
+    def test_the_open_pull_requests_of_another_account_and_the_newer_ones_do_not_count(self):
+        self.world.merged(11, AUTHOR, "2026-12-20T08:00:00Z")
+        self.world.merged(12, AUTHOR, "2026-12-20T08:00:00Z")
+        self.world.pull(5, {"packages/pq/pqname.json": NEW_PACKAGE.replace(b"parser", b"pqname")}, author=OTHER)  # not a good pull request, and open
+        self.world.state["files"]["5"] = [{"filename": "packages/pq/pqname.json", "status": "added"}]
+        self.world.pull(7, {"packages/pa/parser.json": NEW_PACKAGE})
+        self.world.state["files"]["7"] = [{"filename": "packages/pa/parser.json", "status": "added"}]
+        self.world.pull(8, {"packages/p8/p8name.json": NEW_PACKAGE.replace(b"parser", b"p8name")})
+        self.world.state["files"]["8"] = [{"filename": "packages/p8/p8name.json", "status": "added"}]
+        self.world.save()
+        verdicts, errors, text = self.world.validate()
+        # 7 sees two merged names of AUTHOR. The open 5 is OTHER's and the open 8 is newer, so neither counts: a third is allowed.
+        self.assertEqual((errors, verdicts[7]["status"]), (0, "ok"), text)
+        self.assertEqual((verdicts[8]["status"], verdicts[8]["code"]), ("refuse", "name-rate"), text)  # 8 sees the merged two and the open 7
 
     def test_a_stranger_cannot_add_a_version_to_a_package_it_does_not_own(self):
         self.world.pull(1, appended(line("0.1.2")), author=OTHER, login="newcomer")

@@ -1,0 +1,33 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// `main` returns 5 while eight threads still spin and four more wait on a condition that nobody signals: the process
+// must end with 5 at once, as the runtime ends it with `TerminateProcess`, and not hang waiting for its threads.
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+
+fn main() -> u8 {
+    let count = Arc::new(AtomicUsize::new(0));
+    for _ in 0..8 {
+        let count = count.clone();
+        thread::spawn(move || loop {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
+    }
+    let pair = Arc::new((Mutex::new(false), Condvar::new()));
+    for _ in 0..4 {
+        let pair = pair.clone();
+        thread::spawn(move || {
+            let mut guard = pair.0.lock();
+            while !*guard {
+                guard = pair.1.wait(guard);
+            }
+        });
+    }
+    let mut spin = 0u64;
+    while std::hint::black_box(spin) < 50_000_000 {
+        spin += 1;
+    }
+    5
+}

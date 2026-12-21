@@ -1,0 +1,13 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// A function that only the runtime calls: `WaitOnAddress` is in the runtime's own list (the synch DLL, slots 0 to 2), and it is not
+// in the closed list of what a program may import, so the program's own function could not be added after it.
+unsafe extern "win64" {
+    fn WaitOnAddress(address: *const u32, compare: *const u32, size: usize, milliseconds: u32) -> i32;
+}
+
+fn main() -> u8 {
+    let word = 0u32;
+    if unsafe { WaitOnAddress(&word, &word, 4, 1) } == 0 { 0 } else { 1 }
+}

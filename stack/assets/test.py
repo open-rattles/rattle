@@ -9,7 +9,10 @@ Drives Chrome over --remote-debugging-pipe with the standard library alone:
    and the hashed URLs of the manifest, and the hashed folder at /assets;
 3. the modules ran (each import found its hashed file through the import
    map), the imported sheet styled the page, the image loaded, and every
-   request under /assets was a hashed name and was answered 200.
+   request under /assets was a hashed name and was answered 200;
+4. build a folder of awkward sheets and the site's own style.css with
+   --minify-css: Chrome reads each minified sheet into the same rules, as
+   cssText, as the sheet it came from.
 """
 
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -149,6 +152,29 @@ SOURCE = {
     "css/theme.css": "#out { color: rgb(1, 2, 3); }\n",
 }
 
+TRICKY = r"""/*! license kept */
+/* a comment */ a :hover , a  b , a>b , a + b , a ~ b , *::before { color : red ; }
+.\31 23 , #x\:y , [data-x = "a b"] , [lang|=en] , a:not( .b , .c ) , a:is(.b) .c { margin : 1px -2px 0 auto }
+a { width : calc( 100% - 2px ) ; height : calc(1px + -2px) ; margin : -1px -2px ; font : 12px/1.5 "Fira Sans" , serif }
+a { color : red !important ; transition : opacity .2s ease-in-out , transform .2s ; grid-template-areas : "a b" "c d" }
+a/* x */b , a/* x */.b { margin:1px/* x */2px }
+a::before { content : "\201C  two  spaces  " }
+@media screen and (min-width : 600px) , print and (orientation:landscape) { a { display : none ; } }
+@media (width >= 600px) { a { b : c } }
+@supports (display : grid) and (not (display : inline-grid)) { a { display : grid } }
+@font-face { font-family : "X" ; src : url( data:font/woff2;base64,AA== ) format( "woff2" ) ; unicode-range : U+0025-00FF , u+4?? }
+@keyframes spin { from { transform : rotate( 0deg ) } 50.5% { opacity : .5 } to { transform : rotate( 360deg ) } }
+@page :first { margin : 1in }
+@layer base , theme ;
+@layer base { a { color : blue } }
+@container card (min-width : 400px) { a { b : c } }
+.card { color : red ; & .title { color : blue ; } &:hover { color : green } > p { margin : 0 } }
+a { background : image-set( url(data:image/png;base64,AA==) 1x ) ; }
+a { --x :  a   b  ; --y : { c : d } ; color : var( --x , red ) }
+:is(.safe, a: first-child) { outline : 1px solid }
+:root { \2d\2d mode : left   right }
+"""
+
 PAGE = """<!doctype html>
 <script type="importmap">{import_map}</script>
 <link rel="stylesheet" href="{sheet}">
@@ -203,6 +229,30 @@ def main():
             if wrong or len({path for path, _ in asked}) != len(hashed):
                 raise SystemExit(f"FAIL requests under /assets: {asked}")
             print(f"ok all {len(hashed)} files were asked for by their hashed names, and none other")
+
+            corpus = tmp / "corpus"
+            corpus.mkdir()
+            (corpus / "tricky.css").write_text(TRICKY)
+            shutil.copy(STACK.parent / "site" / "style.css", corpus / "style.css")
+            small = tmp / "small"
+            subprocess.run([str(out / "assets"), "--minify-css", str(corpus), str(small)], check=True,
+                           stdout=subprocess.DEVNULL)
+            names = json.loads((small / "assets.json").read_text())
+            rules = ("(text) => { const s = document.createElement('style'); s.textContent = text; "
+                     "document.head.append(s); const r = [...s.sheet.cssRules].map((r) => r.cssText); "
+                     "s.remove(); return r; }")
+            for name in ["tricky.css", "style.css"]:
+                before = (corpus / name).read_text()
+                after = (small / names[name]).read_text()
+                if len(after) >= len(before):
+                    raise SystemExit(f"FAIL {name} did not get smaller: {len(before)} -> {len(after)}")
+                read = [chrome.evaluate(f"({rules})({json.dumps(text)})") for text in (before, after)]
+                if read[0] is None or read[0] != read[1] or len(read[0]) < 10:
+                    for one, two in zip(read[0] or [], read[1] or []):
+                        if one != two:
+                            print(f"  before: {one}\n  after:  {two}")
+                    raise SystemExit(f"FAIL {name}: Chrome reads the minified sheet differently")
+                print(f"ok {name}: {len(before)} -> {len(after)} bytes, the same {len(read[0])} rules in Chrome")
         finally:
             chrome.close()
             server.shutdown()

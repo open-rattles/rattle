@@ -119,8 +119,8 @@ lessons:
     prevention: Never add a path with a reserved name, a bad character, a trailing dot or space, or a case-only clash
     guards: [.github/scripts/windows_paths.py in the repo checks job, tools/hooks/pre-commit]
   fork-changes-row-missing:
-    cause: '#34 renamed con.rs, an upstream file, without a FORK-CHANGES.md row; the new CI check caught it on #35'
-    prevention: Every PR that edits, renames or deletes an upstream file adds its FORK-CHANGES.md row in the same PR
+    cause: '#34 renamed con.rs, an upstream file, without a FORK-CHANGES.yaml row; the new CI check caught it on #35'
+    prevention: Every PR that edits, renames or deletes an upstream file adds its FORK-CHANGES.yaml row in the same PR
     guards: [.github/scripts/fork_changes.py in the repo checks job, tools/hooks/pre-push]
   edits-split-into-wrong-pr:
     cause: The lib.rs and call.rs edits for the con.rs rename landed on the ci-platform-lanes branch (#30) instead of #34, so both failed with E0583
@@ -228,7 +228,7 @@ lessons:
     guards: [.github/scripts/test_ci_queue.py started tests in the repo checks job]
   invented-name:
     cause: The package manager shipped as Buzztail, a nickname of a small rattlesnake, so newcomers could not tell what it was; the owner asked to follow Rust, and it became cargo rattle, crates and Rattle.json (21 Dec 2026)
-    prevention: Take Rust's word, or a plain English one, for every tool, file, folder, crate and command; a stack/ folder or rattle/bazel/*.bzl word must be in NAMING.md's Words table, and a retired name may not come back
+    prevention: Take Rust's word, or a plain English one, for every tool, file, folder, crate and command; a stack/ folder or rattle/bazel/*.bzl word must be in NAMING.yaml's Words table, and a retired name may not come back
     guards: [.github/scripts/naming.py --check in the repo checks job, .github/scripts/test_naming.py]
   job-without-time-limit:
     cause: Seven jobs (claim, pages, release-stale-claims, upstream-sync, two in welcome, x86-run) had no timeout-minutes, so a hung one would hold a free runner for GitHub's six-hour default, and claim.yml had no concurrency group, so two /claim comments on one issue could race (21 Dec 2026)

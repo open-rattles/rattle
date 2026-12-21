@@ -4,13 +4,13 @@ import unittest
 import md_links as M
 
 
-def bad(text, rel="ROADMAP.md"):
+def bad(text, rel="ROADMAP.yaml"):
     return [t for _, t in M.broken(rel, text)]
 
 
 class Links(unittest.TestCase):
     def test_existing_files_and_anchors_pass(self):
-        self.assertEqual(bad("[a](CONTRIBUTING.md) [b](rattle/docs/THREAT_MODEL.md#scope) [c](/README.md)"), [])
+        self.assertEqual(bad("[a](CONTRIBUTING.yaml) [b](rattle/docs/THREAT_MODEL.md#scope) [c](/README.md)"), [])
 
     def test_relative_to_the_file(self):
         self.assertEqual(bad("[t](THREAT_MODEL.md)", "rattle/docs/x.md"), [])
@@ -28,7 +28,7 @@ class Links(unittest.TestCase):
             "````python\n[info](info.md)\n"
             "`````  \n[outside](outside.md)\n"
         )
-        self.assertEqual(list(M.broken("ROADMAP.md", text)), [(9, "outside.md")])
+        self.assertEqual(list(M.broken("ROADMAP.yaml", text)), [(9, "outside.md")])
 
     def test_tilde_fences_and_unclosed_fences(self):
         text = "~~~~text\n~~~\n[short](short.md)\n~~~~\n[outside](outside.md)"

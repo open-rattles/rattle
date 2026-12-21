@@ -191,7 +191,7 @@ pub extern "win64" fn r_make_s16_late(a: u64, b: u64, c: u64, d: u64, e: u64) ->
 #[unsafe(no_mangle)]
 pub extern "win64" fn r_is_even(a: u64) -> bool { a % 2 == 0 }
 #[unsafe(no_mangle)]
-pub extern "win64" fn r_byte_of(a: u64) -> u8 { a as u8 }
+pub extern "win64" fn r_byte_of(a: u64) -> u8 { (a & 0xFF) as u8 }
 #[unsafe(no_mangle)]
 pub extern "win64" fn r_total(start: *const u32, length: usize) -> u64 {
     let mut sum = 0;

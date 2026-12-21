@@ -50,6 +50,11 @@
 //! `ACCEPT_FAILURES` failed accepts in a row, a minute, end `serve`, with the
 //! last error.
 //!
+//! The same port speaks HTTP/2 with prior knowledge (RFC 9113 section 3.3),
+//! chosen by the first 24 bytes (`h2.rs` has the rules and the tests in
+//! `tests/h2.rs`): the client preface means HTTP/2, anything else is
+//! HTTP/1.1 as above. A handler is the same for both.
+//!
 //! `Server` adds a clean stop (issue #279). `Stopper::stop(deadline)`, from
 //! any thread, refuses new connections from then on (the listener is
 //! closed), closes a connection that is waiting for a request within
@@ -60,8 +65,22 @@
 //! to the listener's own address (loopback for 0.0.0.0 and ::). That fails
 //! only when nothing can connect there, and `Report::woken` says so. A full
 //! connection limit does not matter, the stop is checked before the limit.
+//!
+//! A `Transport` is what `Server<T>` leaves open: how a socket becomes the stream that requests are read from
+//! (`Plain` is the socket itself; TLS is the next step of the HTTPS plan). `Transport::accept` runs on the connection's own
+//! thread before its first request, with a deadline of `HANDSHAKE_TIMEOUT` in total. For a transport that is not
+//! `RAW`, at most `MAX_HANDSHAKES` connections are in `accept` at once (a new one is closed at once, with no
+//! answer, since its protocol has not begun), a connection that fails is closed and counted
+//! (`Stopper::handshakes`), a `stop` cuts the ones that are still in `accept` at once, a `101` gets the 501 of
+//! `handle`, and a connection that is turned away for the limit of `MAX_CONNECTIONS` is closed, not answered in
+//! HTTP. For `Plain` none of this is there: it behaves as it did before the trait.
+//!
 //! One case is lost on purpose: a request still in transit at the very
 //! moment of the stop may be dropped, as if it had come a moment later.
+
+mod h2;
+
+pub use h2::MAX_STREAMS;
 
 use http::chunked::{self, Decoder};
 use http::request::{parse, Framing, Parsed, Refused, Request};
@@ -71,7 +90,7 @@ use std::cell::Cell;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown as How, SocketAddr, TcpListener, TcpStream};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -98,6 +117,15 @@ const ACCEPT_FAILURES: u32 = 600;
 /// response (one piece of a streamed one), each as a whole, and how long a
 /// kept connection may sit idle between requests.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a connection of a transport that is not [`Transport::RAW`] may take to be set up (for TLS: the
+/// handshake), as a total from the start of its thread. The transport is given the time (`accept`'s deadline), and
+/// the connection is closed if it is not done.
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How many connections of a transport that is not [`Transport::RAW`] may be between `accept` and the end of
+/// `Transport::accept` at once. They count in `MAX_CONNECTIONS` too. A client that is slow to set up a connection
+/// can then take only this many of the places, and established connections keep theirs. One more is closed at once.
+pub const MAX_HANDSHAKES: usize = 64;
 
 /// What a handler is given.
 pub struct Call<'a> {
@@ -148,15 +176,29 @@ struct State {
     /// The accept loop still owns the listener.
     accepting: bool,
     next: u64,
+    /// Of `open`, the ones that are being set up by `Transport::accept`: what `MAX_HANDSHAKES` limits.
+    handshaking: usize,
     /// Each open connection, shared with its thread, to cut it off at a
     /// deadline. One socket, so no second file descriptor per connection.
-    conns: Vec<(u64, Arc<TcpStream>)>,
+    conns: Vec<Conn>,
     /// Set when `stop` is done, which is when `serve` may return.
     report: Option<Report>,
 }
 
+/// An open connection, as `stop` sees it.
+struct Conn {
+    id: u64,
+    socket: Arc<TcpStream>,
+    /// Still in `Transport::accept`: `stop` cuts it at once, since it has no request to finish.
+    handshaking: bool,
+}
+
 struct Shared {
     stopping: AtomicBool,
+    /// How many `Transport::accept` calls failed, and how many connections were closed at once for
+    /// `MAX_HANDSHAKES`.
+    failed: AtomicU64,
+    refused: AtomicU64,
     state: Mutex<State>,
     changed: Condvar,
     /// Where `stop` connects to wake `accept`.
@@ -173,19 +215,104 @@ impl Shared {
     }
 }
 
+/// What a connection is made of between the socket and the requests: the one thing that differs between plain HTTP
+/// and HTTPS. `Server<T>` accepts sockets, counts and limits connections, times requests and stops; a `Transport`
+/// turns a socket into the stream that requests are read from and answers are written to.
+///
+/// What a transport may rely on: `accept` runs on the connection's own thread, once per connection, before its
+/// first request. The server sets the socket's timeouts itself afterwards (and at each request), and `stop` cuts
+/// the socket at a deadline, so a stream that shares the socket sees `TimedOut`, `WouldBlock` or an end as any
+/// stream of a socket does, and must keep what it has read so far when a call is tried again (the server's own
+/// ticks of `IDLE_TICK` read with a short timeout and try again).
+pub trait Transport: Send + Sync + 'static {
+    /// What a connection reads requests from and writes answers to once it is set up.
+    type Stream: Read + Write + Send;
+
+    /// The stream is the socket itself: nothing is set up before the first request, and its bytes are the socket's.
+    /// Then there is no handshake to time or to limit (`HANDSHAKE_TIMEOUT` and `MAX_HANDSHAKES` do not apply, a
+    /// connection that is turned away is answered with its 503), and a `101` may take the socket over. A transport
+    /// that sets something up, or changes the bytes, is not raw: a `101` on it gets the 501 that `handle` gives.
+    const RAW: bool;
+
+    /// Sets the connection up, on its own thread. It must be done by `deadline`, which is a total (the time left
+    /// is what each wait is given), or fail with `TimedOut`. An `Err` closes the connection and is counted in
+    /// `Stopper::handshakes`; nothing else is done for it, so the transport sends whatever its protocol says (an
+    /// alert) before it returns. A panic is an `Err`. Whatever timeouts it leaves on the socket, the server sets
+    /// its own (`TIMEOUT`) when `accept` is done.
+    fn accept(&self, socket: &Arc<TcpStream>, deadline: Instant) -> io::Result<Self::Stream>;
+
+    /// Whether what a client sends and reads is protected on the way (`Server::is_secure`). The server does
+    /// nothing with it: a program that sets `Secure` on cookies, or redirects to `https://`, asks.
+    fn is_secure(&self) -> bool;
+}
+
+/// Plain HTTP: the socket as it is.
+pub struct Plain;
+
+/// The stream of [`Plain`]: the socket, read and written through a shared reference.
+pub struct PlainStream(Arc<TcpStream>);
+
+impl Read for PlainStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        (&*self.0).read(buf)
+    }
+}
+
+impl Write for PlainStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        (&*self.0).write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        (&*self.0).flush()
+    }
+}
+
+impl Transport for Plain {
+    type Stream = PlainStream;
+    const RAW: bool = true;
+
+    fn accept(&self, socket: &Arc<TcpStream>, _deadline: Instant) -> io::Result<PlainStream> {
+        Ok(PlainStream(Arc::clone(socket)))
+    }
+
+    fn is_secure(&self) -> bool {
+        false
+    }
+}
+
 /// A listener ready to serve. Take a `Stopper` from it before `serve`, and
 /// give that to whatever decides when to stop (a signal thread, a test).
-pub struct Server {
+/// `Server` is plain HTTP; `Server::with_transport` serves another transport
+/// (TLS is the next step of the HTTPS plan).
+pub struct Server<T: Transport = Plain> {
     listener: TcpListener,
     shared: Arc<Shared>,
+    transport: Arc<T>,
 }
 
 /// Asks a running `Server` to stop. Clone it and use it from any thread.
 #[derive(Clone)]
 pub struct Stopper(Arc<Shared>);
 
+/// What `Stopper::handshakes` counts, from the start of the server.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Handshakes {
+    /// Connections whose `Transport::accept` returned an error or panicked.
+    pub failed: u64,
+    /// Connections closed at once because `MAX_HANDSHAKES` were being set up already.
+    pub refused: u64,
+}
+
 impl Server {
+    /// A plain HTTP server.
     pub fn new(listener: TcpListener) -> io::Result<Server> {
+        Server::with_transport(listener, Plain)
+    }
+}
+
+impl<T: Transport> Server<T> {
+    pub fn with_transport(listener: TcpListener, transport: T) -> io::Result<Server<T>> {
         let local = listener.local_addr()?;
         // A listener on 0.0.0.0 or :: has no address to connect to; its own
         // machine is reached by loopback.
@@ -197,13 +324,25 @@ impl Server {
                 SocketAddr::new(Ipv4Addr::LOCALHOST.into(), local.port()),
             ],
         };
-        let state = State { open: 0, switched: 0, accepting: true, next: 0, conns: Vec::new(), report: None };
-        let shared = Shared { stopping: AtomicBool::new(false), state: Mutex::new(state), changed: Condvar::new(), wake };
-        Ok(Server { listener, shared: Arc::new(shared) })
+        let state = State { open: 0, switched: 0, handshaking: 0, accepting: true, next: 0, conns: Vec::new(), report: None };
+        let shared = Shared {
+            stopping: AtomicBool::new(false),
+            failed: AtomicU64::new(0),
+            refused: AtomicU64::new(0),
+            state: Mutex::new(state),
+            changed: Condvar::new(),
+            wake,
+        };
+        Ok(Server { listener, shared: Arc::new(shared), transport: Arc::new(transport) })
     }
 
     pub fn stopper(&self) -> Stopper {
         Stopper(Arc::clone(&self.shared))
+    }
+
+    /// Whether the transport protects the connection (see `Transport::is_secure`).
+    pub fn is_secure(&self) -> bool {
+        self.transport.is_secure()
     }
 
     /// Serves `router` until `Stopper::stop` has finished (then `Ok`), or
@@ -211,9 +350,9 @@ impl Server {
     /// error is returned: the listener is broken, not short of descriptors).
     /// One thread per connection.
     pub fn serve(self, router: Router<Handler>) -> io::Result<()> {
-        let Server { listener, shared } = self;
+        let Server { listener, shared, transport } = self;
         let router = Arc::new(router);
-        let result = accept_loop(&listener, &router, &shared);
+        let result = accept_loop(&listener, &router, &shared, &transport);
         // Close the listener before telling anyone: from here on a new
         // connection is refused by the system, not left in its queue.
         drop(listener);
@@ -242,27 +381,38 @@ struct Patience {
     failures: u32,
 }
 
-fn accept_loop(listener: &TcpListener, router: &Arc<Router<Handler>>, shared: &Arc<Shared>) -> io::Result<()> {
+/// Turns a connection away at once. A raw transport answers it in HTTP; any other would only send bytes that its
+/// own protocol cannot read, so the socket is closed.
+fn turn_away<T: Transport>(socket: &TcpStream, response: Response) {
+    if T::RAW {
+        // (This short answer fits in the empty buffer of a new connection, so it cannot wait for a slow reader.)
+        let _ = (&*socket).write_all(&closing(response).to_bytes());
+    }
+}
+
+fn accept_loop<T: Transport>(listener: &TcpListener, router: &Arc<Router<Handler>>, shared: &Arc<Shared>, transport: &Arc<T>) -> io::Result<()> {
     let patience = Patience { wait: ACCEPT_WAIT, failures: ACCEPT_FAILURES };
-    accept_connections(&mut || listener.accept().map(|(stream, _)| stream), &new_thread, patience, router, shared)
+    accept_connections(&mut || listener.accept().map(|(stream, _)| stream), &new_thread, patience, router, shared, transport)
 }
 
 /// Takes connections from `accept` and gives each a thread from `spawn`, until
 /// the server stops. A shortage of the system (no descriptor for the new
 /// connection, no thread for it) costs that connection, never the server: an
 /// `accept` that fails is tried again after `patience.wait`, and a connection
-/// that gets no thread is answered 503. Only `patience.failures` failed
-/// `accept`s in a row end the loop, with the last error.
-fn accept_connections(
+/// that gets no thread is answered 503 (turned away, for a transport that is
+/// not raw). Only `patience.failures` failed `accept`s in a row end the loop,
+/// with the last error.
+fn accept_connections<T: Transport>(
     accept: &mut dyn FnMut() -> io::Result<TcpStream>,
     spawn: Spawn,
     patience: Patience,
     router: &Arc<Router<Handler>>,
     shared: &Arc<Shared>,
+    transport: &Arc<T>,
 ) -> io::Result<()> {
     let mut failed = 0;
     loop {
-        let mut stream = match accept() {
+        let stream = match accept() {
             Ok(stream) => stream,
             // The client went away while it waited, or a signal came: nothing was lost.
             Err(e) if matches!(e.kind(), ErrorKind::Interrupted | ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset) => continue,
@@ -291,82 +441,131 @@ fn accept_connections(
         if shared.stopping() {
             drop(state);
             // This is `stop`'s own wake-up, or a client that came too late.
-            // (These two short answers fit in the empty buffer of a new
-            // connection, so they cannot wait for a slow reader.)
-            let _ = stream.write_all(&closing(Response::text(503, "shutting down")).to_bytes());
+            turn_away::<T>(&stream, Response::text(503, "shutting down"));
             return Ok(());
         }
         if state.open.saturating_sub(state.switched) >= MAX_CONNECTIONS {
             drop(state);
-            let _ = stream.write_all(&closing(Response::text(503, "busy")).to_bytes());
+            turn_away::<T>(&stream, Response::text(503, "busy"));
             continue;
         }
-        let stream = Arc::new(stream);
-        let cut = Arc::clone(&stream);
+        if !T::RAW && state.handshaking >= MAX_HANDSHAKES {
+            drop(state);
+            shared.refused.fetch_add(1, Ordering::SeqCst);
+            continue;
+        }
+        let socket = Arc::new(stream);
+        let cut = Arc::clone(&socket);
         let id = state.next;
         state.next += 1;
         state.open += 1;
-        state.conns.push((id, cut));
+        if !T::RAW {
+            state.handshaking += 1;
+        }
+        state.conns.push(Conn { id, socket: cut, handshaking: !T::RAW });
         drop(state);
-        let (router, shared) = (Arc::clone(router), Arc::clone(shared));
-        let (refuse, server) = (Arc::clone(&stream), Arc::clone(&shared));
+        let (router, shared, transport) = (Arc::clone(router), Arc::clone(shared), Arc::clone(transport));
+        let (refuse, server) = (Arc::clone(&socket), Arc::clone(&shared));
         let job = move || {
-            let set_timeout = |wait| {
-                let _ = stream.set_read_timeout(Some(wait));
-            };
-            let set_write_timeout = |wait| {
-                let _ = stream.set_write_timeout(Some(wait));
-            };
-            // Whether this connection took one of the places of `MAX_UPGRADED`.
-            let reserved = Cell::new(false);
-            let reserve = || {
-                let mut state = shared.state();
-                let free = state.switched < MAX_UPGRADED;
-                if free {
-                    state.switched += 1;
-                    reserved.set(true);
-                }
-                free
-            };
-            // A client that hangs up early is its own problem, not ours.
-            let life = Life {
-                stopping: &shared.stopping,
-                set_timeout: Some(&set_timeout),
-                set_write_timeout: Some(&set_write_timeout),
-                timeout: TIMEOUT,
-                peer: stream.peer_addr().ok(),
-                can_switch: true,
-                reserve: Some(&reserve),
-            };
-            if let Ok(Some((then, early))) = run(&mut &*stream, &router, &life) {
-                // The new protocol waits as long as it likes for the peer;
-                // a write still may not hang. `stop` cuts it at its deadline.
-                let _ = stream.set_read_timeout(None);
-                let _ = stream.set_write_timeout(Some(TIMEOUT));
-                if let Ok(owned) = stream.try_clone() {
-                    // A panic there ends this connection, not the count of
-                    // open ones, which `stop` waits on.
-                    let _ = catch_unwind(AssertUnwindSafe(move || then(owned, early)));
-                }
-            }
+            let reserved = serve_connection(&socket, &router, &shared, &*transport, id);
             let mut state = shared.state();
             state.open -= 1;
-            if reserved.get() {
+            if reserved {
                 state.switched -= 1;
             }
-            state.conns.retain(|(n, _)| *n != id);
+            state.conns.retain(|conn| conn.id != id);
             drop(state);
             shared.changed.notify_all();
         };
         if spawn(Box::new(job)).is_err() {
-            // No thread to serve it: give its place back (a stop waits for
-            // the open ones to end) and tell the client, as for a full house.
+            // No thread to serve it: give its place back (a stop waits for the
+            // open ones to end; the handshake was never begun) and tell the
+            // client, as for a full house.
             let mut state = server.state();
             state.open -= 1;
-            state.conns.retain(|(n, _)| *n != id);
+            if !T::RAW {
+                state.handshaking -= 1;
+            }
+            state.conns.retain(|conn| conn.id != id);
             drop(state);
             server.changed.notify_all();
-            let _ = (&*refuse).write_all(&closing(Response::text(503, "busy")).to_bytes());
+            turn_away::<T>(&refuse, Response::text(503, "busy"));
+        }
+    }
+}
+
+/// One connection, from its thread's start to its end. True if it took one of the places of `MAX_UPGRADED`, which
+/// the caller gives back with the connection's own.
+fn serve_connection<T: Transport>(socket: &Arc<TcpStream>, router: &Router<Handler>, shared: &Shared, transport: &T, id: u64) -> bool {
+    let Some(mut stream) = set_up(socket, shared, transport, id) else { return false };
+    let set_timeout = |wait| {
+        let _ = socket.set_read_timeout(Some(wait));
+    };
+    let set_write_timeout = |wait| {
+        let _ = socket.set_write_timeout(Some(wait));
+    };
+    // Whether this connection took one of the places of `MAX_UPGRADED`.
+    let reserved = Cell::new(false);
+    let reserve = || {
+        let mut state = shared.state();
+        let free = state.switched < MAX_UPGRADED;
+        if free {
+            state.switched += 1;
+            reserved.set(true);
+        }
+        free
+    };
+    // A client that hangs up early is its own problem, not ours.
+    let life = Life {
+        stopping: &shared.stopping,
+        set_timeout: Some(&set_timeout),
+        set_write_timeout: Some(&set_write_timeout),
+        timeout: TIMEOUT,
+        peer: socket.peer_addr().ok(),
+        can_switch: T::RAW,
+        prior_knowledge: T::RAW,
+        reserve: Some(&reserve),
+    };
+    if let Ok(Some((then, early))) = run(&mut stream, router, &life) {
+        // The new protocol waits as long as it likes for the peer;
+        // a write still may not hang. `stop` cuts it at its deadline.
+        // (Only a raw transport gets here, so the socket is the stream.)
+        let _ = socket.set_read_timeout(None);
+        let _ = socket.set_write_timeout(Some(TIMEOUT));
+        if let Ok(owned) = socket.try_clone() {
+            // A panic there ends this connection, not the count of
+            // open ones, which `stop` waits on.
+            let _ = catch_unwind(AssertUnwindSafe(move || then(owned, early)));
+        }
+    }
+    reserved.get()
+}
+
+/// `Transport::accept` for one connection, within its `HANDSHAKE_TIMEOUT`: the stream, or None when it failed (it
+/// is counted, and its place is free again).
+fn set_up<T: Transport>(socket: &Arc<TcpStream>, shared: &Shared, transport: &T, id: u64) -> Option<T::Stream> {
+    let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+    let accepted = catch_unwind(AssertUnwindSafe(|| transport.accept(socket, deadline))).unwrap_or_else(|_| Err(io::Error::other("accept panicked")));
+    if !T::RAW {
+        let mut state = shared.state();
+        state.handshaking -= 1;
+        if let Some(conn) = state.conns.iter_mut().find(|conn| conn.id == id) {
+            conn.handshaking = false;
+        }
+    }
+    match accepted {
+        Ok(stream) => {
+            if !T::RAW {
+                // A transport waits in short steps and leaves its last one on the socket: a write that a read
+                // causes (TLS answering a key update) would time out at once. Back to what the accept loop set.
+                let _ = socket.set_read_timeout(Some(TIMEOUT));
+                let _ = socket.set_write_timeout(Some(TIMEOUT));
+            }
+            Some(stream)
+        }
+        Err(_) => {
+            shared.failed.fetch_add(1, Ordering::SeqCst);
+            None
         }
     }
 }
@@ -376,6 +575,12 @@ impl Stopper {
     /// fail a readiness check.
     pub fn is_stopping(&self) -> bool {
         self.0.stopping()
+    }
+
+    /// How many connections failed to be set up by the transport and how many were turned away for
+    /// `MAX_HANDSHAKES`, since the server started. (Always zero for plain HTTP.)
+    pub fn handshakes(&self) -> Handshakes {
+        Handshakes { failed: self.0.failed.load(Ordering::SeqCst), refused: self.0.refused.load(Ordering::SeqCst) }
     }
 
     /// Stops the server and waits up to `deadline` for it to finish.
@@ -398,7 +603,14 @@ impl Stopper {
         // The flag first, then the wake-up: the connection that wakes
         // `accept` must find the flag set.
         shared.stopping.store(true, Ordering::SeqCst);
-        let accepting = shared.state().accepting;
+        // A connection that is still being set up has no request to finish: cut it now, not at the deadline.
+        // (The accept loop counts a connection under this lock after looking at the flag, so none is missed.)
+        let state = shared.state();
+        for conn in state.conns.iter().filter(|conn| conn.handshaking) {
+            let _ = conn.socket.shutdown(How::Both);
+        }
+        let accepting = state.accepting;
+        drop(state);
         let reached = accepting && shared.wake.iter().any(|address| TcpStream::connect_timeout(address, WAKE_TIMEOUT).is_ok());
         // Not reached can also mean that a client came first: it ended the
         // loop, and the listener is closed. The loop says so in a moment.
@@ -417,8 +629,8 @@ impl Stopper {
         }
         let woken = reached || !state.accepting;
         let cut_off = state.open;
-        for (_, stream) in &state.conns {
-            let _ = stream.shutdown(How::Both);
+        for conn in &state.conns {
+            let _ = conn.socket.shutdown(How::Both);
         }
         let report = *state.report.get_or_insert(Report { cut_off, woken });
         drop(state);
@@ -449,6 +661,9 @@ struct Life<'a> {
     peer: Option<SocketAddr>,
     /// The connection is a socket that a `101` can hand over.
     can_switch: bool,
+    /// The first bytes may be the preface of HTTP/2 (RFC 9113 section 3.3): a cleartext
+    /// transport. A transport that knows by other means (ALPN `h2`) calls `h2::serve` itself.
+    prior_knowledge: bool,
     /// Asked before a `101` is written: whether there is a place for one more
     /// switched connection, which this call then holds. None: no limit.
     reserve: Option<&'a dyn Fn() -> bool>,
@@ -508,7 +723,7 @@ fn put(stream: &mut impl Write, life: &Life, mut bytes: &[u8]) -> io::Result<()>
 /// closes the connection or the client stops.
 pub fn handle(stream: &mut (impl Read + Write), router: &Router<Handler>) -> io::Result<()> {
     let never = AtomicBool::new(false);
-    let life = Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout: TIMEOUT, peer: None, can_switch: false, reserve: None };
+    let life = Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout: TIMEOUT, peer: None, can_switch: false, prior_knowledge: true, reserve: None };
     run(stream, router, &life).map(drop)
 }
 
@@ -519,6 +734,15 @@ type Switch = (Takeover, Vec<u8>);
 fn run(stream: &mut (impl Read + Write), router: &Router<Handler>, life: &Life) -> io::Result<Option<Switch>> {
     // Bytes read past the end of the last request: the start of the next.
     let mut buffer = Vec::new();
+    // The client preface of HTTP/2 with prior knowledge (RFC 9113 section 3.3),
+    // on the same port: whatever else comes first is HTTP/1.1.
+    if life.prior_knowledge {
+        match h2::sniff(stream, life, &mut buffer)? {
+            h2::Sniff::Http2 => return h2::serve(stream, router, life, buffer).map(|()| None),
+            h2::Sniff::Idle => return Ok(None),
+            h2::Sniff::Http1 => {}
+        }
+    }
     for served in 1..=MAX_REQUESTS {
         let Some(answer) = answer(stream, router, &mut buffer, life)? else { return Ok(None) };
         // A stop closes the connection after the request in hand; pipelined

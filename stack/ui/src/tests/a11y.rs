@@ -189,3 +189,17 @@ fn explicit_hidden_labels_name_controls_without_exposing_hidden_nodes() {
     assert!(!nodes.iter().any(|node| matches!(node.path.first(), Some(0 | 1)) || node.path == [2, 1]));
     assert_eq!(check(&page), []);
 }
+
+#[test]
+fn tabindex_does_not_make_hidden_inputs_tab_stops() {
+    let page = el("main", &[], vec![
+        el("input", &[("type", "hidden"), ("tabindex", "1")], vec![]),
+        el("input", &[("type", "text"), ("tabindex", "0")], vec![]),
+        el("input", &[("type", "HiDdEn"), ("tabindex", "0")], vec![]),
+        el("button", &[], vec![text("Continue")]),
+    ]);
+    let order = focus_order(&page);
+    assert_eq!(order, [vec![1], vec![3]]);
+    assert_eq!(next_focus(&order, None, false), Some(vec![1]));
+    assert_eq!(next_focus(&order, Some(&vec![1]), false), Some(vec![3]));
+}

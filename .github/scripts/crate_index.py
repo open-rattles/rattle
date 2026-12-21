@@ -1,32 +1,41 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""The package index: its record format, the record builder and rules V1 to V3, V5 and V6 of the validator.
+"""The package index: its record format, the record builder and rules V1 to V6 of the validator.
 
 This is steps 1 and 3 of rfcs/0000-package-index.md (section 2, "What the validator does"). `check` reads two folders, the
 index as it is on `main` (OLD) and the index with a pull request applied (NEW), and says whether the change may merge
 (V1 to V3). It never touches the network, never runs a subprocess, and reads only the folders it is given (and never
-follows a symbolic link). `archive` is V5 and V6, for the archive of one record that is a file: `check_archive` reads a zip
-from its bytes and never extracts it. The download (V4) and `bazel query` (V7) are not here.
+follows a symbolic link). `archive` is V4 to V6, for the archive of one record: `check_archive` reads a zip from its bytes
+and never extracts it, and `Download` fetches one, with the network behind two functions that it is given. `bazel query`
+(V7) is not here.
 
-Today nothing calls this program. It will decide what a bot merges, so every refusal has a stable code (`--explain`
+Today nothing calls this program (no workflow does). It will decide what a bot merges, so every refusal has a stable code (`--explain`
 prints them all with the rule that gives each) and hostile input is refused with a reason and never ends in a traceback.
 
-  crate_index.py check OLD NEW --author ID [--approved ID]... [--recent-new-names N] [--author-login LOGIN] [--json]
-      V1 to V3 for one pull request. OLD and NEW are index folders. ID is the numeric GitHub id of the pull
-      request's author. --approved lists the ids of the accounts that approved it (an `owners` record that adds an
-      account needs that account's approval). --recent-new-names is how many new names this account added in the
-      last 24 hours (the bot counts them from the index's history); it is required when the change adds a new name.
+  crate_index.py check OLD NEW --author ID [--approved ID]... [--approved-login ID=LOGIN]... [--recent-new-names N]
+                          [--author-login LOGIN] [--json]
+      V1 to V3 for one pull request, and the host of V4 and `requires` for a new version. OLD and NEW are index
+      folders. ID is the numeric GitHub id of the pull request's author. --approved lists the ids of the accounts that
+      approved it (an `owners` record that adds an account needs that account's approval), and --approved-login the
+      login that GitHub gave each of them (the added account's `login` has to be that one). --recent-new-names is how
+      many new names this account added in the last 24 hours and has open (the bot counts them from the index's
+      history and its open pull requests); it is required when the change adds a new name.
   crate_index.py lint INDEX
       Check a whole index folder on its own: every package file, the names, and the names against each other.
   crate_index.py build MANIFEST --url URL --sha256 HEX --size BYTES --license SPDX [--description TEXT]
                                    [--repository URL]
       Print the index line (with its final newline) of the version that the archive's manifest describes.
-  crate_index.py archive NAME RECORD --file ZIP [--json]
-      V5 and V6 for one `version` record of the package NAME (RECORD is a file with its one line, ZIP the archive).
-      It checks the length and hash, the zip, and that the record is the one made from the manifest inside.
+  crate_index.py archive NAME RECORD (--file ZIP | --download --index MAIN) [--number N --head SHA] [--json]
+      V4 to V6 for one `version` record of the package NAME (RECORD is a file with its one line). With --file the
+      archive is that file and nothing touches the network. With --download the archive is fetched from the record's
+      `url` with the rules of V4, from this machine, at the hosts of MAIN/hosts.txt (MAIN is the index folder as it is on
+      `main`). It checks the length and hash, the zip, and that the record is the one made from the manifest inside.
+      With --json the object has `number` and `head` (the two options, passed on, or null), `archive_sha256` (the hash of
+      the bytes that were read, or null if none were) and the verdict's `status`, `code`, `rule` and `detail`. The bot's
+      `validate` and a later `recheck` job run this one command and compare these four.
   crate_index.py --explain
-      Print every reason code of V1 to V3 and the builder with its rule and its words. --explain-archive: those of V5 and V6.
+      Print every reason code of V1 to V3 and the builder with its rule and its words. --explain-archive: those of V4 to V6.
 
 One line of text says the verdict: `ok: ...`, `refuse CODE: ...` or `hold CODE: ...` (a maintainer must look), or one
 JSON object with --json. The exit code is the same, and a workflow merges only on 0:
@@ -38,18 +47,20 @@ A reason names the file and the line or field, and is one line of ASCII. Text th
 only as a quoted JSON string, cut short, with every backtick escaped. It is still a stranger's text: whoever shows a
 reason to people shows it in a fenced code block, which that text cannot close, so nothing in it is read as markup.
 
-Standard library only. Python 3.13 and 3.14. The vectors in crate_index_vectors/ are the specification as data: any
-other implementation of the format (`stack/cargo-rattle`, the website builder) passes the same files.
+Standard library only (`socket`, `ssl` and `threading` are imported by the two functions of the real network, and nowhere
+else). Python 3.13 and 3.14. The vectors in crate_index_vectors/ are the specification as data: any other implementation of the format (`stack/cargo-rattle`, the website builder) passes the same files.
 """
 import argparse
 import bisect
 import hashlib
+import ipaddress
 import json
 import os
 import re
 import stat
 import struct
 import sys
+import time
 import zlib
 
 # Limits. The record and file limits are the RFC's (section 1); the rest are this program's own, to keep a hostile
@@ -68,7 +79,8 @@ MOST_TREE_FILES = 2_000_000  # files in one folder tree
 MOST_TREE_DEPTH = 8  # folders deep in a tree
 MOST_MANIFEST = 1 << 20  # bytes of a manifest that `build` reads
 MOST_MANIFEST_DEPTH = 16
-MOST_NEW_NAMES = 3  # new names an account may add in 24 hours (V2)
+MOST_NEW_NAMES = 3  # new names an account may add in 24 hours (V2), counting its open pull requests
+MOST_REQUIRES = 32  # names in `requires`: each one is a file that the validator reads
 SHORTEST_NAME, LONGEST_NAME = 3, 32  # V2, in the index only
 
 # Every code: (rule, status, words). A reason says more (the file, the line, the field); the code and the rule are
@@ -97,10 +109,10 @@ CODES = {
     "field-type": ("V1", "refuse", "a field has the wrong JSON type"),
     "vers-form": ("V1", "refuse", "a version is not three numbers without leading zeros"),
     "sha256-form": ("V1", "refuse", "a hash is not 64 lowercase hex digits"),
-    "url-form": ("V1", "refuse", "a url or repository is not a plain https:// URL to a named host"),
+    "url-form": ("V1", "refuse", "a url or repository is not a plain https:// URL: a lowercase host name, no port, query or fragment, only the characters of the RFC"),
     "size-range": ("V1", "refuse", "`size` is not from 22 to 33554432"),
     "crates-form": ("V1", "refuse", "`crates` is not the sorted names of crates of this package"),
-    "requires-form": ("V1", "refuse", "`requires` is not an object of names and versions, sorted by name"),
+    "requires-form": ("V1", "refuse", "`requires` is not an object of at most 32 names and versions, sorted by name"),
     "text-form": ("V1", "refuse", "text that is empty, too long, padded, or has control or invisible characters"),
     "license-form": ("V1", "refuse", "`license` is not an SPDX expression"),
     "owners-form": ("V1", "refuse", "an `owners` entry that is not a numeric id and a login, or names an account twice"),
@@ -131,8 +143,14 @@ CODES = {
     "owner-author": ("V3", "refuse", "the author is not an owner (for a new name: not the one owner)"),
     "owners-same": ("V3", "refuse", "an `owners` record that changes nothing"),
     "owners-login": ("V3", "refuse", "an `owners` record that changes the login of an owner who stays"),
+    "login-github": ("V3", "refuse", "an added owner whose login is not the one that GitHub gave the bot for that account"),
     "owners-approval": ("V3", "hold", "an added owner who has not approved the pull request"),
     "owners-remove": ("V3", "hold", "an owner other than the author is removed"),
+    # What a version asks of the rest of the index (V3 for `requires`, V4 for the host: the parts of them that need no network).
+    "requires-unknown": ("V3", "refuse", "a `requires` that names a package or a version that the index does not have"),
+    "requires-yanked": ("V3", "refuse", "a `requires` that names a version that is yanked"),
+    "hosts-invalid": ("V4", "refuse", "hosts.txt is missing or is not one lowercase host name per line"),
+    "url-host": ("V4", "refuse", "the host of `url` is not in hosts.txt"),
     # The builder (section 1: "The validator builds the record from [the manifest]").
     "manifest-form": ("build", "refuse", "a manifest that is not an object of the keys crates.bzl takes"),
     "manifest-name": ("build", "refuse", "the name in the manifest is not a name of the index"),
@@ -157,20 +175,33 @@ _NAME = re.compile(r"[a-z][a-z0-9]*")
 _LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,38}")
 _COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _CRATE_TAIL = re.compile(r"[a-z0-9_]*")
-_URL = re.compile(r"https://([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?(/[A-Za-z0-9._~:/?@!$&'()*+,;=%-]*)?")
-_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})|%[01][0-9A-Fa-f]")
+# A URL of the index: https, a lowercase host, no port (it is 443), no user name, query or fragment, and a path of the
+# unreserved characters of RFC 3986 and `/`, with `%XX` for any other byte. One spelling for one URL.
+_URL = re.compile(r"https://([a-z0-9.-]+)((?:/[A-Za-z0-9._~%-]*)*)")
+_ESCAPE = re.compile(r"%([0-9A-F]{2})")
+_UNRESERVED = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 _PACKAGE_PATH = re.compile(r"packages/([^/]*)/([^/]*)")
 # Characters that no text of a record may have: controls, format controls (zero width, direction), line and
 # paragraph separators, surrogates, private use, tags and non-characters. Listed by range, not by Unicode category,
 # so that a newer Python gives the same verdict.
+# Besides those: spaces that are not U+0020 (no-break, en, em, ideographic and the others), the fillers that draw nothing
+# (Hangul, braille blank, Khmer), the combining grapheme joiner, and the variation selectors that carry hidden data.
 _BAD_TEXT = re.compile(
-    "[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb"
-    "\ud800-\udfff\ue000-\uf8ff\ufdd0-\ufdef\U000e0000-\U000e007f\U000f0000-\U0010ffff"
+    "[\u0000-\u001f\u007f-\u00a0\u00ad\u034f\u061c\u115f\u1160\u1680\u17b4\u17b5\u180b-\u180f\u2000-\u200f\u2028-\u202f"
+    "\u205f-\u206f\u2800\u3000\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb"
+    "\ud800-\udfff\ue000-\uf8ff\ufdd0-\ufdef\U000e0000-\U000e01ef\U000f0000-\U0010ffff"
     + "".join(chr(plane * 0x10000 + low) for plane in range(17) for low in (0xfffe, 0xffff)) + "]"
 )
 # Names that Windows cannot have as a file name, with or without an extension.
 _WINDOWS_DEVICES = frozenset(["con", "prn", "aux", "nul"] + ["com%d" % n for n in range(10)] + ["lpt%d" % n for n in range(10)])
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+# The names that Windows opens as a device in any folder, with or without an extension (`con.txt`, and `con .txt`, since a
+# space before the dot is dropped). `conin$` and `conout$` are the console's input and output.
+_WINDOWS_FILE_DEVICES = _WINDOWS_DEVICES | frozenset(["conin$", "conout$"])
+# Characters that Windows has no file name with (the backslash and the controls are refused before), and the names of files
+# that `crates.bzl` refuses (`_BUILD_FILES`, in lowercase).
+_WINDOWS_CHARACTERS = re.compile(r'[<>:"|?*]')
+_BAZEL_FILES = frozenset(["build", "build.bazel", "module.bazel", "repo.bazel", "workspace", "workspace.bazel"])
 
 
 class Stop(Exception):
@@ -345,20 +376,23 @@ def _url_problem(text):
         return "is longer than %d characters" % MOST_URL
     found = _URL.fullmatch(text)
     if not found:
-        return "has to be https:// and a host, with no user name, no fragment and only the characters of a URL"
-    host, port, path = found.groups()
+        return "has to be https:// and a lowercase host, with no port, user name, query or fragment, and a path of letters, digits, `-._~` and `/`"
+    host, path = found.groups()
     labels = host.split(".")
     if len(labels) < 2 or any(not it or len(it) > 63 or it[0] == "-" or it[-1] == "-" for it in labels) or len(host) > 253:
         return "has a host that is not a domain name with a dot in it"
     if not labels[-1][0].isalpha():
         return "has a host that looks like an IP address"
-    if port is not None and not 1 <= int(port) <= 65535:
-        return "has a port out of range"
     if path:
-        if _PERCENT.search(path):
-            return "has a broken or control percent escape"
-        if any(it in (".", "..") for it in path.split("?")[0].split("/")):
-            return "has a path with a `.` or `..` part"
+        if len(_ESCAPE.findall(path)) != path.count("%"):
+            return "has a `%` that is not followed by two upper case hex digits"
+        for digits in _ESCAPE.findall(path):
+            byte = int(digits, 16)
+            if byte in _UNRESERVED or byte in (0x2f, 0x5c) or byte < 0x20 or byte == 0x7f:
+                return "has the escape %%%s, which stands for a character that is written as it is, or for `/`, `\\` or a control" % digits
+        parts = path.split("/")[1:]
+        if any(not it for it in parts[:-1]) or any(it in (".", "..") for it in parts):
+            return "has a path with an empty, `.` or `..` part"
     return None
 
 
@@ -477,6 +511,8 @@ def _crates(value, name, where):
 def _requires(value, name, where):
     if type(value) is not dict:
         raise refuse("requires-form", "%s: `requires` has to be an object" % where)
+    if len(value) > MOST_REQUIRES:
+        raise refuse("requires-form", "%s: `requires` names %d packages, and the most is %d" % (where, len(value), MOST_REQUIRES))
     for key, version in value.items():
         if not _NAME.fullmatch(key) or len(key) > LONGEST_NAME or key == name:
             raise refuse("requires-form", "%s: `requires` has the name %s, and has to name other packages" % (where, q(key)))
@@ -771,6 +807,51 @@ def read_reserved(tree):
     return names
 
 
+def read_hosts(tree):
+    """The hosts of hosts.txt: the only hosts that a download may ask (RFC, V4). One lowercase host name per line, `\\n`,
+    no blank line, none twice, and none that looks like an address."""
+    if "hosts.txt" not in tree.files:
+        raise refuse("hosts-invalid", "the index has no hosts.txt")
+    data = tree.read("hosts.txt", MOST_FILE + 1)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise refuse("hosts-invalid", "hosts.txt is not UTF-8") from None
+    if len(data) > MOST_FILE or not text.endswith("\n"):
+        raise refuse("hosts-invalid", "hosts.txt is too large or does not end in a newline")
+    hosts = text.split("\n")[:-1]
+    for number, host in enumerate(hosts, 1):
+        if _url_problem("https://" + host) or "/" in host or host in hosts[:number - 1]:
+            raise refuse("hosts-invalid", "hosts.txt line %d is %s, and has to be a lowercase host name that no line has before" % (number, q(host)))
+    return hosts
+
+
+def _check_host(record, hosts, where):
+    """V4, the part of it that needs no network: the host of a version's `url` is on the list."""
+    host = record["url"].split("/")[2]
+    if host not in hosts:
+        raise refuse("url-host", "%s: the host %s of `url` is not in hosts.txt, which names the hosts that a download may ask" % (where, q(host)))
+
+
+def _check_requires(tree, record, where):
+    """V3, `requires`: every package and version that a new `version` asks for is in the index (at main, `tree`), and not
+    yanked. So a requirement can only name what exists when it is merged, and no cycle can be made."""
+    for dep, vers in record["requires"].items():
+        path = "packages/%s/%s.json" % (dep[:2], dep)
+        if path not in tree.files:
+            raise refuse("requires-unknown", "%s: `requires` names the package %s, which the index does not have" % (where, q(dep)))
+        if tree.files[path][0] > MOST_FILE:
+            raise refuse("file-size", "%s at main has more than %d bytes" % (path, MOST_FILE))
+        try:
+            state = parse_file(tree.read(path, MOST_FILE + 1), dep, "%s at main" % path)
+        except Stop as stop:
+            raise Stop(stop.status, stop.code, "the index itself is not valid: " + stop.detail) from None
+        if vers not in state.versions:
+            raise refuse("requires-unknown", "%s: `requires` asks for %s of %s, which the index does not have" % (where, q(vers), q(dep)))
+        if vers in state.yanked:
+            raise refuse("requires-yanked", "%s: `requires` asks for %s of %s, which is yanked" % (where, q(vers), q(dep)))
+
+
 def _all_names(tree):
     return sorted(filter(None, (package_name(path) for path in tree.files)))
 
@@ -818,7 +899,7 @@ def _added_kinds(old_exists, added):
             "no line" if not kinds else ", ".join(kinds), wanted))
 
 
-def _check_owner_record(record, old_owners, author, approved, where):
+def _check_owner_record(record, old_owners, author, approved, logins, where):
     """V3 for an added `owners` record that changes the owners of a package that exists."""
     before = {it["id"]: it["login"] for it in old_owners}
     after = {it["id"]: it["login"] for it in record["github"]}
@@ -834,22 +915,30 @@ def _check_owner_record(record, old_owners, author, approved, where):
     missing = [it for it in added if it not in approved]
     if missing:
         raise hold("owners-approval", "%s adds the account %d, which has not approved the pull request" % (where, missing[0]))
+    # `login` is shown on the website, so it has to be the one that GitHub gives the account: the bot read it from the review.
+    for ident in added:
+        if logins.get(ident, "").lower() != after[ident].lower():
+            raise refuse("login-github", "%s gives the account %d the login %s, and GitHub's is %s" % (
+                where, ident, q(after[ident]), q(logins[ident]) if ident in logins else "not given"))
 
 
-def check(old, new, *, author, approved=(), recent_new_names=None, author_login=None):
-    """V1 to V3 for the change from index tree `old` to `new`. Returns a Verdict. The arguments are what the bot knows
-    and the folders do not: the author's numeric GitHub id, the ids that approved the pull request, and how many new
-    names the author added in the last 24 hours (needed when this adds one). Raises ValueError for a bad argument."""
+def check(old, new, *, author, approved=(), recent_new_names=None, author_login=None, logins=None):
+    """V1 to V3 (and the host of V4) for the change from index tree `old` to `new`. Returns a Verdict. The arguments are
+    what the bot knows and the folders do not: the author's numeric GitHub id, the ids that approved the pull request
+    and their logins as GitHub gave them (`logins`, id to login; an `owners` record that adds an account needs it), and
+    how many new names the author added in the last 24 hours, with the older open pull requests (needed when this adds
+    one). Raises ValueError for a bad argument."""
     if type(author) is not int or not 1 <= author <= MOST_ID:
         raise ValueError("author has to be a numeric GitHub id")
     approved = frozenset(approved)
+    logins = dict(logins or {})
     try:
-        return _check(old, new, author, approved, recent_new_names, author_login)
+        return _check(old, new, author, approved, recent_new_names, author_login, logins)
     except Stop as stop:
         return Verdict(stop.status, stop.code, stop.detail)
 
 
-def _check(old, new, author, approved, recent_new_names, author_login):
+def _check(old, new, author, approved, recent_new_names, author_login, logins):
     found = changes(old, new)
     if not found:
         raise refuse("no-change", "the two trees are the same")
@@ -907,19 +996,27 @@ def _check(old, new, author, approved, recent_new_names, author_login):
             raise refuse("owner-author", "%s: the first `owners` of a new name has to name the author, %d, alone" % (where, author))
         if author_login is not None and first[0]["login"].lower() != author_login.lower():
             raise refuse("owner-author", "%s: the login %s is not the author's, %s" % (where, q(first[0]["login"]), q(author_login)))
-        return Verdict("ok", "", "the new package %s, owned by %d, with its first version %s" % (name, author, added[1]["vers"]))
-    if author not in {it["id"] for it in old_state.owners}:
+    elif author not in {it["id"] for it in old_state.owners}:
         raise refuse("owner-author", "%s: the author, %d, is not an owner of the package at main" % (where, author))
-    record = added[0]
-    if record["t"] == "owners":
-        _check_owner_record(record, old_state.owners, author, approved, where)
+    elif added[0]["t"] == "owners":
+        _check_owner_record(added[0], old_state.owners, author, approved, logins, where)
         return Verdict("ok", "", "a new `owners` record for %s" % name)
+
+    # What a new version asks of the rest of the index: the host of its archive (V4) and its requirements (V3).
+    for record in added:
+        if record["t"] == "version":
+            _check_host(record, read_hosts(old), where)
+            _check_requires(old, record, where)
+    if not exists:
+        return Verdict("ok", "", "the new package %s, owned by %d, with its first version %s" % (name, author, added[1]["vers"]))
+    record = added[0]
     return Verdict("ok", "", "a `%s` record of %s for %s" % (record["t"], record["vers"], name))
 
 
 def lint(tree):
     """A whole index on its own: every file under packages/ is valid, its names are, and no two names are confusable."""
     reserved = read_reserved(tree)
+    read_hosts(tree)  # its form is checked; the hosts of old records are not, since a host may be taken off the list
     names = {}
     for path in sorted(tree.files):
         if not path.startswith("packages/"):
@@ -933,6 +1030,12 @@ def lint(tree):
             raise refuse("name-reserved", "the name %s is reserved" % q(name))
         state = parse_file(tree.read(path, MOST_FILE + 1), name, path)
         names[name] = state
+    for name, state in sorted(names.items()):
+        for record in state.versions.values():
+            where = "packages/%s/%s.json version %s" % (name[:2], name, record["vers"])
+            for dep, vers in record["requires"].items():
+                if dep not in names or vers not in names[dep].versions:
+                    raise refuse("requires-unknown", "%s: `requires` asks for %s of %s, which the index does not have" % (where, q(vers), q(dep)))
     keys = {}
     for other in list(reserved) + sorted(names):
         key = confusable_key(other)
@@ -1014,13 +1117,24 @@ def build_unyank(vers):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# The archive (V5 and V6). `check_archive` is a pure function of bytes.
+# The archive (V4 to V6). `check_archive` is a pure function of bytes. `Download` does V4 and has no network of its
+# own: it is given two functions, so that a test runs it against fakes.
 
-# Every code of V5 and V6, and of the length and hash of V4: (rule, status, words). Like CODES, but kept apart, so that the vectors of V1 to V3 (data files)
+# Every code of V4 to V6: (rule, status, words). Like CODES, but kept apart, so that the vectors of V1 to V3 (data files)
 # still list every code of their table. The test checks that this table, the code and the tests agree.
 ARCHIVE_CODES = {
-    # The bytes are the record's (the part of V4 that needs no network).
+    # The download (V4).
+    "dl-url": ("V4", "refuse", "a url or a redirect that is not in the form of a `url` of the index (a redirect may have a query)"),
+    "dl-scheme": ("V4", "refuse", "a url or a redirect that is not https"),
+    "dl-host": ("V4", "refuse", "a url or a redirect at a host that is not in hosts.txt"),
+    "dl-host-private": ("V4", "refuse", "a host that resolves to an address that is not globally reachable, or to no address"),
+    "dl-redirects": ("V4", "refuse", "more than three redirects"),
+    "dl-redirect-form": ("V4", "refuse", "a redirect with no usable `Location`"),
+    "dl-status": ("V4", "refuse", "an answer other than 200 and a redirect"),
+    "dl-response": ("V4", "refuse", "an answer that is not well-formed HTTP, or has an encoding that is not taken"),
+    "dl-unreachable": ("V4", "refuse", "the name does not resolve, the connection fails, or the certificate is not valid for the host"),
     "dl-too-big": ("V4", "refuse", "more than 32 MiB"),
+    "dl-timeout": ("V4", "refuse", "the whole download takes longer than the time limit"),
     "dl-length": ("V4", "refuse", "the archive has another length than the record's `size`"),
     "dl-hash": ("V4", "refuse", "the archive has another SHA-256 than the record's `sha256`"),
     # The zip (V5).
@@ -1028,11 +1142,14 @@ ARCHIVE_CODES = {
     "zip-feature": ("V5", "refuse", "Zip64, several disks, encryption, a method but stored and deflate, or another thing that is not taken"),
     "zip-entries": ("V5", "refuse", "no entry, or more than 10,000"),
     "zip-layout": ("V5", "refuse", "bytes that no entry owns, or entries that overlap"),
-    "zip-name-form": ("V5", "refuse", "an entry name that is empty, long, or has a byte but printable ASCII"),
+    "zip-name-form": ("V5", "refuse", "an entry name that is empty, longer than 200 bytes, has a part longer than 64, or has a byte but printable ASCII"),
     "zip-name-backslash": ("V5", "refuse", "an entry name with a backslash"),
     "zip-name-absolute": ("V5", "refuse", "an entry name that starts with a slash"),
     "zip-name-dots": ("V5", "refuse", "an entry name with a part that is empty, `.`, `..`, or ends in a dot or a space"),
     "zip-name-prefix": ("V5", "refuse", "an entry name that does not start with NAME-VERS/"),
+    "zip-name-windows": ("V5", "refuse", "an entry name that Windows cannot have: a device name (CON, NUL, COM1), one of < > : \" | ? *, or a part that starts with a space"),
+    "zip-name-bazel": ("V5", "refuse", "an entry named like a file for Bazel: BUILD, BUILD.bazel, MODULE.bazel, REPO.bazel, WORKSPACE, WORKSPACE.bazel or *.bzl"),
+    "zip-name-depth": ("V5", "refuse", "an entry more than 16 folders below NAME-VERS/"),
     "zip-name-duplicate": ("V5", "refuse", "two entries with one name, also after case folding"),
     "zip-name-conflict": ("V5", "refuse", "an entry that is a file and also a folder of another entry"),
     "zip-symlink": ("V5", "refuse", "an entry that is a symbolic link"),
@@ -1051,9 +1168,17 @@ ARCHIVE_CODES = {
 
 MOST_ENTRIES = 10_000  # V5
 MOST_UNPACKED = 256 << 20  # V5: bytes of all entries, uncompressed
-MOST_NAME_BYTES = 1024  # V5: an entry name
+MOST_NAME_BYTES = 200  # V5: an entry name, with its NAME-VERS/ (a Windows path has 260 and the archive is unpacked below a long one)
+MOST_PART_BYTES = 64  # V5: one part of an entry name
+MOST_FOLDERS_DEEP = 16  # V5: folders below NAME-VERS/ (the file is not counted)
+MOST_REDIRECTS = 3  # V4
+MOST_SECONDS = 60  # V4: the whole download, redirects included
+MOST_HEAD = 16 << 10  # V4: bytes of an answer's header (and of a trailer)
+MOST_LOCATION = 2048  # V4
 _PIECE = 1 << 16  # bytes read or inflated at a time
 MANIFEST_NAME = "Rattle.json"
+MOST_ADDRESSES = 32  # V4: answers of one lookup
+MOST_TRIES = 4  # V4: addresses of one host that are tried
 
 _ZIP_END, _ZIP_CENTRAL, _ZIP_LOCAL, _ZIP_DESCRIPTOR, _ZIP64_LOCATOR = b"PK\x05\x06", b"PK\x01\x02", b"PK\x03\x04", b"PK\x07\x08", b"PK\x06\x07"
 _ZIP_END_SIZE, _ZIP_CENTRAL_SIZE, _ZIP_LOCAL_SIZE = 22, 46, 30
@@ -1076,7 +1201,7 @@ def code_rule(code):
 
 
 def _same_size_as(record, data):
-    """V4, the part of it that needs no network: the length and the SHA-256 of the archive are the record's."""
+    """V4: the length and the SHA-256 of the archive are the record's."""
     if len(data) > MOST_ARCHIVE:
         raise _no("dl-too-big", "the archive has %d bytes, and the most is %d" % (len(data), MOST_ARCHIVE))
     if len(data) != record["size"]:
@@ -1167,6 +1292,16 @@ def _name_parts(entry, prefix):
                 entry.where(), q(part)))
     if parts[0] != prefix or (len(parts) == 1 and not entry.is_dir):
         raise _no("zip-name-prefix", "%s does not start with %s" % (entry.where(), q(prefix + "/")))
+    # What a file system or a build tool of the reader would take for something else (the RFC, V5).
+    for part in parts:
+        if len(part) > MOST_PART_BYTES:
+            raise _no("zip-name-form", "%s has a part of %d bytes, and a part has at most %d" % (entry.where(), len(part), MOST_PART_BYTES))
+        if _WINDOWS_CHARACTERS.search(part) or part[0] == " " or part.split(".")[0].rstrip(" ").lower() in _WINDOWS_FILE_DEVICES:
+            raise _no("zip-name-windows", "%s has the part %s, which Windows cannot have in a name" % (entry.where(), q(part)))
+        if part.lower() in _BAZEL_FILES or part.lower().endswith(".bzl"):
+            raise _no("zip-name-bazel", "%s has the part %s, a name that Bazel reads as a build file" % (entry.where(), q(part)))
+    if len(parts) - 1 - (0 if entry.is_dir else 1) > MOST_FOLDERS_DEEP:
+        raise _no("zip-name-depth", "%s is more than %d folders deep" % (entry.where(), MOST_FOLDERS_DEEP))
     return parts
 
 
@@ -1393,6 +1528,348 @@ def check_archive(data, name, vers, record):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# V4: the download. No network here: `Download` is given a resolver and a connector. The two real ones are below, a few
+# lines at the edge, and only the command line uses them.
+
+_PORT = 443
+# Not globally reachable, though `is_global` of the Python version may say so: Azure's host service (the runners are on
+# Azure), the deprecated 6to4 relay anycast, and the documentation range that Python knows only since 3.13.
+_ALSO_NOT_PUBLIC = [ipaddress.ip_network(it) for it in ("168.63.129.16/32", "192.88.99.0/24", "3fff::/20")]
+_GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")
+_REDIRECTS = (301, 302, 303, 307, 308)
+_TOKEN = rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
+_STATUS_LINE = re.compile(rb"HTTP/1\.[01] ([0-9]{3})(?: [\x20-\x7e]*)?")
+_HEADER_LINE = re.compile(rb"(" + _TOKEN + rb"):[ \t]*([\x20-\x7e\t]*?)[ \t]*")
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+_QUERY = re.compile(r"(?:[A-Za-z0-9._~&=+-]|%[0-9A-Fa-f]{2})*")  # of a redirect only; a url of the index has none
+
+
+def address_problem(text):
+    """Why a host may not be connected to at this address (a string of the form that an IP address has), or None. An allow
+    rule: an IPv4 address has to be globally reachable by `is_global` (the IANA special-purpose registries) and not
+    multicast, and an IPv6 address has to be in 2000::/3 and globally reachable. So everything that carries an IPv4 address
+    or tunnels to one (mapped, NAT64, 6to4, Teredo, the deprecated `::a.b.c.d`) is refused with no need to look inside it, and
+    so is a range that no list has heard of. Also refused: 168.63.129.16 (Azure's host service, which looks public), the
+    6to4 relay anycast and 3fff::/20. A zone (`%eth0`) or any text that is no address is refused. The answer is fixed by a
+    table in the tests, since `is_global` changed between Python releases."""
+    try:
+        ip = ipaddress.ip_address(text)
+    except ValueError:
+        return "is no IP address"
+    if ip.version == 6:
+        if ip.scope_id:
+            return "has a zone"
+        if ip not in _GLOBAL_UNICAST:
+            return "is not in 2000::/3, so it is not an IPv6 address of the internet and may carry an IPv4 one"
+    if not ip.is_global or ip.is_multicast or any(ip in net for net in _ALSO_NOT_PUBLIC):
+        return "is not globally reachable"
+    return None
+
+
+def _target(text, hosts, redirect):
+    """(host, path with its query) of a URL that V4 may fetch, or a refusal. The first URL is a `url` of the index (V3: no
+    port, query or fragment). A redirect is the same, and may have a query too (GitHub's own has one), made of the characters
+    below and `%XX`. Whatever the server said is never put into a reason."""
+    if not text.startswith("https://"):
+        raise _no("dl-scheme", "the URL is not https://")
+    base, mark, query = text.partition("?")
+    if mark and (not redirect or not _QUERY.fullmatch(query)):
+        raise _no("dl-url", "the URL has a query that is not allowed here")
+    problem = _url_problem(base)
+    if problem:
+        raise _no("dl-url", "the URL %s" % problem)
+    host, path = _URL.fullmatch(base).groups()
+    if host not in hosts:
+        raise _no("dl-host", "the host of the URL is not in hosts.txt, which names the hosts that a download may ask")
+    return host, (path or "/") + mark + query
+
+
+class _Wire:
+    """A connection read under the one deadline of the download, always in pieces."""
+
+    def __init__(self, connection, deadline, clock):
+        self.connection, self.deadline, self.clock = connection, deadline, clock
+        self.buffer = bytearray()
+
+    def more(self, most):
+        """One piece of at most `most` bytes from the connection (empty at its end)."""
+        remaining = self.deadline - self.clock()
+        if remaining <= 0:
+            raise _no("dl-timeout", "the download took longer than the time limit")
+        try:
+            self.connection.settimeout(remaining)
+            piece = self.connection.recv(most)
+        except TimeoutError:
+            raise _no("dl-timeout", "the download took longer than the time limit") from None
+        except OSError as error:
+            raise _no("dl-unreachable", "the connection failed while reading (%s)" % type(error).__name__) from None
+        if self.clock() > self.deadline:
+            raise _no("dl-timeout", "the download took longer than the time limit")
+        return bytes(piece)
+
+    def line(self):
+        """The next line, without its CRLF, from the buffer or the connection (at most MOST_HEAD bytes)."""
+        while True:
+            end = self.buffer.find(b"\r\n")
+            if end >= 0:
+                line = bytes(self.buffer[:end])
+                del self.buffer[:end + 2]
+                return line
+            if len(self.buffer) > MOST_HEAD:
+                raise _no("dl-response", "a line of the answer is longer than %d bytes" % MOST_HEAD)
+            piece = self.more(_PIECE)
+            if not piece:
+                raise _no("dl-response", "the connection ended in the middle of the answer")
+            self.buffer += piece
+
+    def take(self, count, into):
+        """Exactly `count` bytes, appended to `into`, from the buffer and then the connection in pieces."""
+        have = bytearray(self.buffer[:count])
+        del self.buffer[:count]
+        while len(have) < count:
+            piece = self.more(min(_PIECE, count - len(have)))
+            if not piece:
+                raise _no("dl-response", "the connection ended before the whole body came")
+            have += piece
+        into += have
+
+
+class Download:
+    """V4. `hosts` are the lines of hosts.txt of the index on `main`. `resolve(host, timeout)` gives the addresses of a host
+    (text) in at most `timeout` seconds, or raises `TimeoutError`. `connect(host, port, address, timeout)` opens a TLS
+    connection to ONE address for the name `host` (the certificate has to be valid for the name; the address is where the
+    packets go) and gives an object with `sendall`, `recv`, `settimeout` and `close`, as a socket has. `clock()` is
+    seconds, never going back. With fakes for these three, every rule can be tried without a network.
+
+    `fetch(url, size)` returns the body, or raises `Stop`. Each URL, the first and every redirect, has to be `https` on
+    port 443 at a host of `hosts`, with the form of a `url` of the index (a redirect may also have a query), and the host's
+    addresses all have to be public (one that is not refuses the host, whatever else it says). The connection goes to one
+    of the addresses that were checked, never to the name again. Redirects: at most three. The time limit is for all of it,
+    the lookups included. The body: at most `max_bytes` and at most `size` bytes, and the read stops at the first byte past
+    it. No reason has a word that the server said."""
+
+    def __init__(self, resolve, connect, hosts, clock=time.monotonic, *, seconds=MOST_SECONDS, max_bytes=MOST_ARCHIVE,
+                 redirects=MOST_REDIRECTS):
+        self._resolve, self._connect, self._clock, self._hosts = resolve, connect, clock, tuple(hosts)
+        self._seconds, self._max_bytes, self._redirects = seconds, max_bytes, redirects
+
+    def fetch(self, url, size=None):
+        deadline = self._clock() + self._seconds
+        current, followed = url, 0
+        while True:
+            host, path = _target(current, self._hosts, redirect=followed > 0)
+            connection = self._open(host, self._addresses(host, deadline), deadline)
+            try:
+                wire = _Wire(connection, deadline, self._clock)
+                status, headers = self._ask(wire, host, path)
+                if status in _REDIRECTS:
+                    if followed == self._redirects:
+                        raise _no("dl-redirects", "the answer is a redirect after %d redirects, and at most %d are followed" % (followed, self._redirects))
+                    followed += 1
+                    current = self._location(host, headers)
+                    continue
+                if status != 200:
+                    raise _no("dl-status", "the answer is %d, and only 200 and a redirect are taken" % status)
+                return self._body(wire, headers, size)
+            finally:
+                try:
+                    connection.close()
+                except OSError:
+                    pass
+
+    def _addresses(self, host, deadline):
+        remaining = deadline - self._clock()
+        if remaining <= 0:
+            raise _no("dl-timeout", "the download took longer than the time limit")
+        try:
+            found = self._resolve(host, remaining)
+        except TimeoutError:
+            raise _no("dl-timeout", "the download took longer than the time limit") from None
+        except OSError as error:
+            raise _no("dl-unreachable", "the host %s does not resolve (%s)" % (q(host), type(error).__name__)) from None
+        if type(found) not in (list, tuple) or not 1 <= len(found) <= MOST_ADDRESSES or any(type(it) is not str for it in found):
+            raise _no("dl-unreachable", "the host %s has no usable answer from the resolver" % q(host))
+        for address in found:
+            problem = address_problem(address)
+            if problem:
+                raise _no("dl-host-private", "the host %s resolves to an address that is not public, or no address at all" % q(host))
+        return list(dict.fromkeys(found))
+
+    def _open(self, host, addresses, deadline):
+        last = "no address"
+        for address in addresses[:MOST_TRIES]:
+            remaining = deadline - self._clock()
+            if remaining <= 0:
+                raise _no("dl-timeout", "the download took longer than the time limit")
+            try:
+                return self._connect(host, _PORT, address, remaining)
+            except OSError as error:
+                last = type(error).__name__
+        raise _no("dl-unreachable", "no connection to %s (%s)" % (q(host), last))
+
+    def _ask(self, wire, host, path):
+        request = "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: crate-index-validator\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" % (
+            path, host)
+        try:
+            wire.connection.sendall(request.encode("ascii"))
+        except OSError as error:
+            raise _no("dl-unreachable", "the connection failed while sending (%s)" % type(error).__name__) from None
+        while b"\r\n\r\n" not in wire.buffer:
+            if len(wire.buffer) > MOST_HEAD:
+                raise _no("dl-response", "the header of the answer is longer than %d bytes" % MOST_HEAD)
+            piece = wire.more(_PIECE)
+            if not piece:
+                raise _no("dl-response", "the connection ended before the header of the answer did")
+            wire.buffer += piece
+        end = wire.buffer.index(b"\r\n\r\n")
+        head = bytes(wire.buffer[:end])
+        del wire.buffer[:end + 4]
+        lines = head.split(b"\r\n")
+        found = _STATUS_LINE.fullmatch(lines[0]) if len(head) <= MOST_HEAD and len(lines) <= 101 else None
+        if not found:
+            raise _no("dl-response", "the first line of the answer is not an HTTP/1 status line, or the header is too long")
+        headers = {}
+        for line in lines[1:]:
+            header = _HEADER_LINE.fullmatch(line)
+            if not header:
+                raise _no("dl-response", "a header line of the answer is not `name: value`")
+            headers.setdefault(header.group(1).lower().decode("ascii"), []).append(header.group(2).decode("ascii"))
+        return int(found.group(1)), headers
+
+    def _location(self, host, headers):
+        """The absolute URL of a redirect: an `https://` URL, or a path from the root on the same host."""
+        values = headers.get("location", [])
+        if len(values) != 1 or not values[0] or len(values[0]) > MOST_LOCATION:
+            raise _no("dl-redirect-form", "the redirect has no `Location`, or more than one, or one that is empty or too long")
+        where = values[0]
+        if where.startswith("https://"):
+            return where
+        if _SCHEME.match(where):
+            raise _no("dl-scheme", "the redirect goes to a URL that is not https://")
+        if where.startswith("/") and not where.startswith("//"):
+            return "https://%s%s" % (host, where)
+        raise _no("dl-redirect-form", "the redirect goes to something that is neither an https:// URL nor a path from the root")
+
+    def _body(self, wire, headers, size):
+        top = self._max_bytes if size is None else min(self._max_bytes, size)
+
+        def check(length):
+            if length > self._max_bytes:
+                raise _no("dl-too-big", "the body has more than %d bytes" % self._max_bytes)
+            if length > top:
+                raise _no("dl-length", "the body has more than the %d bytes that the record's `size` says" % size)
+
+        if any(it.strip().lower() not in ("", "identity") for it in headers.get("content-encoding", [])):
+            raise _no("dl-response", "the answer has a content encoding, and the archive is taken as it is")
+        coding, lengths = headers.get("transfer-encoding"), headers.get("content-length")
+        if coding and lengths:
+            raise _no("dl-response", "the answer has both a Transfer-Encoding and a Content-Length")
+        body = bytearray()
+        if coding:
+            if [it.strip().lower() for it in coding] != ["chunked"]:
+                raise _no("dl-response", "the answer has a Transfer-Encoding that is not `chunked`")
+            while True:
+                found = re.fullmatch(rb"[0-9a-fA-F]{1,8}", wire.line())
+                if not found:
+                    raise _no("dl-response", "a chunk of the answer has no size, or one with an extension")
+                count = int(found.group(0), 16)
+                if count == 0:
+                    break
+                check(len(body) + count)
+                wire.take(count, body)
+                if wire.line() != b"":
+                    raise _no("dl-response", "a chunk of the answer does not end in CRLF")
+            trailer = 0
+            while wire.line() != b"":
+                trailer += 1
+                if trailer > 100:
+                    raise _no("dl-response", "the answer has too many trailer lines")
+            return bytes(body)
+        if lengths:
+            if len(set(lengths)) != 1 or not re.fullmatch(r"[0-9]{1,18}", lengths[0]):
+                raise _no("dl-response", "the answer has a Content-Length that is not one whole number")
+            count = int(lengths[0])
+            check(count)
+            if len(wire.buffer) > count:
+                raise _no("dl-response", "the answer has more bytes than its Content-Length says")
+            wire.take(count, body)
+            return bytes(body)
+        body += wire.buffer
+        wire.buffer.clear()
+        check(len(body))
+        while True:
+            piece = wire.more(min(_PIECE, top + 1 - len(body)))
+            if not piece:
+                return bytes(body)
+            body += piece
+            check(len(body))
+
+
+def download_archive(downloader, record):
+    """V4 for one record: the bytes of its archive, when they are what the record says (length and SHA-256)."""
+    data = downloader.fetch(record["url"], record["size"])
+    _same_size_as(record, data)
+    return data
+
+
+def check_download(downloader, name, record):
+    """V4 to V6 for one `version` record by download: (the verdict, the SHA-256 of the bytes that came, or None when none
+    came). The bot's `validate` and a later `recheck` job both run this, so that the hash that each saw can be compared."""
+    digest = None
+    try:
+        data = downloader.fetch(record["url"], record["size"])
+        digest = hashlib.sha256(data).hexdigest()
+        found = check_archive(data, name, record["vers"], record)
+    except Stop as stop:
+        return Verdict(stop.status, stop.code, stop.detail), digest
+    return _archive_ok(name, record, found), digest
+
+
+def _archive_ok(name, record, found):
+    return Verdict("ok", "", "the archive of %s %s has %d entries and %d bytes when read, and the record is the one made from its manifest" % (
+        name, record["vers"], found.entries, found.unpacked))
+
+
+def system_resolve(host, timeout):
+    """The real lookup, for the command line: every address of `host`, in at most `timeout` seconds. `getaddrinfo` cannot be
+    interrupted, so it runs in a thread that is given up on (it is a daemon, and the job ends with the command). Not run by
+    a test against a real name."""
+    import socket
+    import threading
+    box = []
+
+    def look():
+        try:
+            box.append(sorted({info[4][0] for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}))
+        except OSError as error:
+            box.append(error)
+    thread = threading.Thread(target=look, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive() or not box:
+        raise TimeoutError("the lookup took longer than the time limit")
+    if isinstance(box[0], OSError):
+        raise box[0]
+    return box[0]
+
+
+def system_connect(host, port, address, timeout):
+    """The real connection, for the command line: TCP to `address` (no proxy is read from the environment), then TLS 1.2 or
+    later for the name `host` with the system's certificates and the check of the name. Not run against a real server."""
+    import socket
+    import ssl
+    sock = socket.create_connection((address, port), timeout)
+    try:
+        sock.settimeout(timeout)
+        context = ssl.create_default_context()
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        return context.wrap_socket(sock, server_hostname=host)
+    except BaseException:
+        sock.close()
+        raise
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # The command line.
 
 
@@ -1409,6 +1886,19 @@ def _number(text):
     return int(text)
 
 
+def _account(text):
+    found = re.fullmatch(r"([0-9]{1,18})=(%s)" % _LOGIN.pattern, text)
+    if not found:
+        raise argparse.ArgumentTypeError("%r is not ID=LOGIN" % text)
+    return int(found.group(1)), found.group(2)
+
+
+def _head(text):
+    if not re.fullmatch(r"[0-9a-f]{40}", text):
+        raise argparse.ArgumentTypeError("%r is not a commit (40 lower case hex digits)" % text)
+    return text
+
+
 def explain():
     width = max(len(code) for code in CODES)
     return "\n".join("%-*s  %-5s %-6s %s" % (width, code, rule, status, words) for code, (rule, status, words) in CODES.items())
@@ -1420,7 +1910,8 @@ def explain_archive():
 
 
 def _archive_command(args):
-    """The `archive` subcommand: V5 and V6 for one record and the file of its archive."""
+    """The `archive` subcommand: V4 to V6 for one record, from a file or by download. Returns the verdict and the SHA-256 of
+    the archive that was read (None if none was). The real network is only here."""
     with open(args.record, "rb") as file:
         raw = file.read(MOST_RECORD + 2)
     if not raw.endswith(b"\n") or len(raw) > MOST_RECORD + 1:
@@ -1428,16 +1919,23 @@ def _archive_command(args):
     record = parse_line(raw[:-1], args.name, "the record file")
     if record["t"] != "version":
         raise ValueError("the record file has a `%s` record, and `archive` takes a `version` record" % record["t"])
+    if args.download:
+        if args.index is None:
+            raise ValueError("--download needs --index, the folder of the index on main, for its hosts.txt")
+        hosts = read_hosts(DirTree(args.index))
+        return check_download(Download(system_resolve, system_connect, hosts), args.name, record)
     with open(args.file, "rb") as file:
         data = file.read(MOST_ARCHIVE + 1)
-    found = check_archive(data, args.name, record["vers"], record)
-    return Verdict("ok", "", "the archive of %s %s has %d entries and %d bytes when read, and the record is the one made from its manifest" % (
-        args.name, record["vers"], found.entries, found.unpacked))
+    digest = hashlib.sha256(data).hexdigest()
+    try:
+        return _archive_ok(args.name, record, check_archive(data, args.name, record["vers"], record)), digest
+    except Stop as stop:
+        return Verdict(stop.status, stop.code, stop.detail), digest
 
 
-def _print(verdict, as_json):
+def _print(verdict, as_json, extra=None):
     if as_json:
-        print(json.dumps(verdict.as_dict(), ensure_ascii=True, separators=(",", ":")))
+        print(json.dumps(dict(extra or {}, **verdict.as_dict()), ensure_ascii=True, separators=(",", ":")))
     else:
         print(verdict.line())
     return STATUS_EXIT[verdict.status]
@@ -1446,23 +1944,29 @@ def _print(verdict, as_json):
 def main(argv=None):
     parser = _Parser(prog="crate_index.py", description="The package index: validator V1 to V3 and record builder.")
     parser.add_argument("--explain", action="store_true", help="print every reason code with its rule and words")
-    parser.add_argument("--explain-archive", action="store_true", help="the same for the codes of V5 and V6")
+    parser.add_argument("--explain-archive", action="store_true", help="the same for the codes of V4 to V6")
     sub = parser.add_subparsers(dest="command")
     p = sub.add_parser("check", help="V1 to V3 for the change from OLD to NEW")
     p.add_argument("old")
     p.add_argument("new")
     p.add_argument("--author", type=_number, required=True)
     p.add_argument("--approved", type=_number, action="append", default=[])
+    p.add_argument("--approved-login", type=_account, action="append", default=[])
     p.add_argument("--recent-new-names", type=_number)
     p.add_argument("--author-login")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("lint", help="check a whole index folder")
     p.add_argument("index")
     p.add_argument("--json", action="store_true")
-    p = sub.add_parser("archive", help="V5 and V6 for the archive of one record")
+    p = sub.add_parser("archive", help="V4 to V6 for the archive of one record")
     p.add_argument("name")
     p.add_argument("record")
-    p.add_argument("--file", required=True)
+    where = p.add_mutually_exclusive_group(required=True)
+    where.add_argument("--file")
+    where.add_argument("--download", action="store_true")
+    p.add_argument("--index", help="with --download: the folder of the index on main, for its hosts.txt")
+    p.add_argument("--number", type=_number, help="the pull request: it is only passed on to the JSON")
+    p.add_argument("--head", type=_head, help="its head commit, 40 hex digits: it is only passed on to the JSON")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("build", help="the index line of a version, from its manifest")
     p.add_argument("manifest")
@@ -1480,7 +1984,8 @@ def main(argv=None):
         parser.error("say check, lint, archive or build, or --explain")
     try:
         if args.command == "archive":
-            return _print(_archive_command(args), args.json)
+            verdict, digest = _archive_command(args)
+            return _print(verdict, args.json, {"number": args.number, "head": args.head, "archive_sha256": digest})
         if args.command == "build":
             with open(args.manifest, "rb") as file:
                 data = file.read(MOST_MANIFEST + 1)
@@ -1498,12 +2003,14 @@ def main(argv=None):
         if args.command == "lint":
             return _print(lint(DirTree(args.index)), args.json)
         return _print(check(DirTree(args.old), DirTree(args.new), author=args.author, approved=args.approved,
-                            recent_new_names=args.recent_new_names, author_login=args.author_login), args.json)
+                            recent_new_names=args.recent_new_names, author_login=args.author_login,
+                            logins=dict(args.approved_login)), args.json)
     except Stop as stop:
         if args.command == "build":
             sys.stderr.write("%s %s: %s\n" % (stop.status, stop.code, stop.detail))
             return STATUS_EXIT[stop.status]
-        return _print(Verdict(stop.status, stop.code, stop.detail), getattr(args, "json", False))
+        extra = {"number": args.number, "head": args.head, "archive_sha256": None} if args.command == "archive" else None
+        return _print(Verdict(stop.status, stop.code, stop.detail), getattr(args, "json", False), extra)
     except (OSError, ValueError) as error:
         sys.stderr.write("crate_index: cannot read the input: %s%s\n" % (type(error).__name__, ": %s" % error if isinstance(error, ValueError) else ""))
         return EXIT_UNREADABLE

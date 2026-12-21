@@ -29,7 +29,7 @@ lanes:
   paths:
   - .github
   - README.md
-  - CONTRIBUTING.md
+  - CONTRIBUTING.yaml
   - NOTICE
   inspect:
   - Apache 2.0 notices kept, fork not presented as Anthropic's, CODEOWNERS covers the trusted base

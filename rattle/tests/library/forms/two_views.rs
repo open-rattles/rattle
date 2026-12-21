@@ -3,6 +3,9 @@
 
 //! A function reads an argument through the trait that its bound names.
 
+// Linux only: it expects `/` as the path separator and `:` as the separator of `PATH`.
+#![targets("x86_64-linux")]
+
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};

@@ -156,7 +156,7 @@ let router = rpc::mount_with(router, vec![list::route(), save::route()], state);
 
 ## Client and server builds
 
-`server_fn!` always writes `name::call`. The route and the function body are written only under `--cfg rpc_server` (or in tests), so a client build does not hold the body, its constants or its secrets. A test compiles `examples/shop.rs` both ways and looks for a secret string in each object file.
+`server_fn!` always writes `name::call`. The route and the function body are written only under `--cfg rpc_server` (or in tests), so a client build does not hold the body, its constants or its secrets. A test compiles [`src/tests/shop.rs`](src/tests/shop.rs) both ways and looks for a secret string in each object file.
 
 ## What it does not do
 

@@ -6,7 +6,7 @@ body:
     attributes:
       value: >
         This report will be public. Rough notes are fine: fill in what you can. If a false proof passes or you suspect a
-        security problem, [report it privately instead](https://github.com/openrattleorg/rattle/blob/main/SECURITY.md#how-to-report).
+        security problem, [report it privately instead](https://github.com/openrattleorg/rattle/security/advisories/new).
   - type: textarea
     id: steps
     attributes:

@@ -3,6 +3,9 @@
 # document (OPTIMIZE, TODO, MISTAKES) and delete the row.
 schema: mythos-questions
 document: MYTHOS-QUESTIONS
+enforced_by: "check_project_yaml.py (shape); answered rows move to their owning document"
+row_shapes:
+  questions: [id, question, context, urgent]
 rule: Add a question here instead of asking it piecemeal. When the open questions reach batch_size, or one is
   urgent, ask once with the whole list in one self-contained brief.
 row_shape:

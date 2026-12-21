@@ -1,0 +1,15 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// What an ordinary program does with `std` on Windows: its arguments and environment, and the clock. `std` reaches
+// Windows only through its own `extern "win64"` declarations, so each of these is a function that the link has to
+// import. (A file is `args.rt`: `std::fs` does not reach Windows yet.)
+use std::time::Instant;
+
+fn main() -> u8 {
+    let start = Instant::now();
+    println!("arguments {}", std::env::args().count());
+    println!("PATH is set {}", std::env::var("PATH").is_ok());
+    println!("the clock moves forward {}", start.elapsed().as_nanos() < 60_000_000_000);
+    0
+}

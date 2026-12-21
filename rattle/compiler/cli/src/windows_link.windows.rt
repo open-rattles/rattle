@@ -1,0 +1,47 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `link --unproved --target x86_64-windows` for a `rattle` that runs on Windows: the link of `link_windows`
+//! (`compiler/cli/link_windows`). Nothing here is proved, and no program that has a verdict reads this file.
+
+use crate::arguments::Arguments;
+use crate::stored::Input;
+use crate::{disk, messages, steps, stored};
+use pool::Pool;
+use windows::dll::Image;
+
+#[unconfined]
+pub fn link(arguments: &Arguments<'_>, inputs: Vec<Input>, pool: &Pool) -> Result<(), String> {
+    // The `--image`, if there is one, is read and checked before anything else: it is a file of bytes that somebody
+    // else made.
+    let image = match arguments.image {
+        Some(path) => Some(read_image(path)?),
+        None => None,
+    };
+    let objects = stored::load_whole(inputs, pool)?;
+    let (limits, config) = (arguments.limits, arguments.runtime());
+    let program = windows::link_imports(objects, arguments.crate_name, limits, config, image.as_ref(), pool)
+        .map_err(|error| failed(arguments, &error))?;
+    let outcome = disk::write_executable(arguments.output, &program);
+    parallel::leave(pool, program.into_runs());
+    outcome
+}
+
+/// The DLL at `path`. A file that is not an x86-64 DLL, or that has a broken export table, is an error with a message.
+#[unconfined]
+fn read_image(path: &str) -> Result<Image, String> {
+    let bytes = disk::read(path)?;
+    Image::new(path, &bytes, &windows::imports::windows_dlls())
+        .map_err(|error| format!("error: {}", error.message(path)))
+}
+
+fn failed(arguments: &Arguments<'_>, error: &windows::Error) -> String {
+    match error {
+        windows::Error::Build(error) => steps::link_error(arguments, error),
+        windows::Error::Adapter(name) => format!(
+            "error: {}",
+            messages::adapter_error(&adapters::Error(name.clone()))
+        ),
+        other => format!("error: {}", other.message().unwrap_or_default()),
+    }
+}

@@ -4,7 +4,7 @@
 
 # Summary
 
-WebAssembly (wasm32, with WASI) as a Rattle target, so proved code can run in browsers and wasm runtimes. On the roadmap's assurance scale this is A2 (ROADMAP.md): the module's behavior is proved against a wasm model, and calls into the host are stated assumptions. This RFC covers the pieces tracking issue #20 lists: a wasm model in Lean with an AnTT twin, tested against the official spec test suite; a WASI model in which each imported function is an assumption; the 32-bit pointer work and its relation to #1 stage S1; a new code generator, because wasm has structured control flow and a stack machine rather than registers; and single-threaded programs first, with wasm threads named as out of scope.
+WebAssembly (wasm32, with WASI) as a Rattle target, so proved code can run in browsers and wasm runtimes. On the roadmap's assurance scale this is A2 (ROADMAP.yaml): the module's behavior is proved against a wasm model, and calls into the host are stated assumptions. This RFC covers the pieces tracking issue #20 lists: a wasm model in Lean with an AnTT twin, tested against the official spec test suite; a WASI model in which each imported function is an assumption; the 32-bit pointer work and its relation to #1 stage S1; a new code generator, because wasm has structured control flow and a stack machine rather than registers; and single-threaded programs first, with wasm threads named as out of scope.
 
 # Motivation
 
@@ -15,7 +15,7 @@ Two things make wasm the right next target:
 - **It is blocked on elsewhere.** The front-end RFC is explicit: its `ui-web` layer "Needs browser wasm (#20)" (`rfcs/0058-front-end.md`). Without this target, that layer cannot land.
 - **The model work starts from a spec, not from observed hardware.** The x86 model was written against the Intel and AMD reference manuals and validated by red-teaming and fuzzing on real machines (`x86-model/README.md`). Wasm has a formal specification, mechanized versions of it (WasmCert in Isabelle and Coq, and the SpecTec spec), and an official conformance test suite. A wasm model can be tested against that suite from the first commit.
 
-The roadmap already places it: "WebAssembly + WASI | A2. Formal spec, no weak memory single-threaded, testable on free runners" (#20), and it says the processor models "live in their own folders and can start now, in parallel with S1" (ROADMAP.md, "How the platform work fits together").
+The roadmap already places it: "WebAssembly + WASI | A2. Formal spec, no weak memory single-threaded, testable on free runners" (#20), and it says the processor models "live in their own folders and can start now, in parallel with S1" (ROADMAP.yaml, "How the platform work fits together").
 
 # Guide-level explanation
 
@@ -91,9 +91,9 @@ The logic layer already carries pointer width. `rattle/logic/semantics/language/
 
 What is missing is on the build side. The only target a crate can list is `x86_64-linux` (`rattle/docs/REFERENCE.md`), and the prover hardcodes it: `for_the_build` in `rattle/compiler/proving/prover/src/target.rt` cites `RattleLanguage.Target.x86_64`, and the file notes "Every target that a crate can list so far has 64 bits, and the link checks that." So Rattle assumes 64-bit at build time today, even though the semantics is parameterized.
 
-That build-side work is #1 stage S1, which ROADMAP.md states as "Name the target end to end", with the acceptance criteria "x86 output byte-identical; old theorem equals new". A wasm32 target needs S1 so a named 32-bit target can be listed, carried through the prover and the backend, and checked for 32-bit MIR types and layouts (`backend/abi/`'s tables are written for x86-64 today).
+That build-side work is #1 stage S1, which ROADMAP.yaml states as "Name the target end to end", with the acceptance criteria "x86 output byte-identical; old theorem equals new". A wasm32 target needs S1 so a named 32-bit target can be listed, carried through the prover and the backend, and checked for 32-bit MIR types and layouts (`backend/abi/`'s tables are written for x86-64 today).
 
-What can proceed without S1: the wasm model and the WASI model live in their own folders and start now (ROADMAP.md says so for the processor models generally, and issue #20 says so for wasm). The code generator can also be written against a fixed wasm32 assumption. Only the end-to-end target naming waits on S1.
+What can proceed without S1: the wasm model and the WASI model live in their own folders and start now (ROADMAP.yaml says so for the processor models generally, and issue #20 says so for wasm). The code generator can also be written against a fixed wasm32 assumption. Only the end-to-end target naming waits on S1.
 
 Note also what does not carry: a function with a word over 32 bits, or a 64-bit atomic, "is proved only for 64-bit targets", and `core` is such a crate (`rattle/compiler/proving/derivation/README.md`). Library support on wasm32 is real work beyond the target itself.
 
@@ -104,7 +104,7 @@ Today "A preset chooses its passes and its code generator" (`rattle/compiler/bac
 What carries over:
 
 - MIR and the MIR passes (`passes/` is "The passes over MIR, with the theory that they share"), and the proving pipeline, since contracts and goals are about MIR.
-- The front end: source to MIR is target-independent, and the roadmap notes "The step from source to MIR is trusted at every level" (ROADMAP.md). The MIR semantics already anticipates wasm: its vector table has a wasm column, and says "no backend targets these" (`rattle/logic/semantics/README.md`).
+- The front end: source to MIR is target-independent, and the roadmap notes "The step from source to MIR is trusted at every level" (ROADMAP.yaml). The MIR semantics already anticipates wasm: its vector table has a wasm column, and says "no backend targets these" (`rattle/logic/semantics/README.md`).
 
 What is new:
 
@@ -149,7 +149,7 @@ What stops being trusted: nothing. The x86 and Linux models stay trusted for x86
 
 Why a false proof cannot pass: proofs are checked by AnTT's kernel, which is unchanged. A target adds assumptions, not proof rules. A wrong WASI assumption voids every guarantee the way a wrong foreign contract does today, and shows up in the printed axioms. A wrong wasm model can only make a true theorem about the wrong machine, the same risk already accepted for x86.
 
-The A2 boundary holds: a wasm build's proof says the module does what its MIR says and asks the host only what its contracts allow. It says nothing about what the host does with correct requests — the roadmap's A2 row, "calls into the OS are stated assumptions". Because `wasm-model/` joins the trusted base, CODEOWNERS and the `trusted-base` check in CONTRIBUTING.md must cover it. `THREAT_MODEL.md` is updated in the implementing PRs, as the template requires.
+The A2 boundary holds: a wasm build's proof says the module does what its MIR says and asks the host only what its contracts allow. It says nothing about what the host does with correct requests — the roadmap's A2 row, "calls into the OS are stated assumptions". Because `wasm-model/` joins the trusted base, CODEOWNERS and the `trusted-base` check in CONTRIBUTING.yaml must cover it. `THREAT_MODEL.md` is updated in the implementing PRs, as the template requires.
 
 # Drawbacks
 
@@ -162,7 +162,7 @@ The A2 boundary holds: a wasm build's proof says the module does what its MIR sa
 # Alternatives
 
 - **Do nothing.** Rattle stays x86-64 Linux only; `ui-web` in the front-end RFC stays blocked; proved code cannot reach browsers or wasm runtimes.
-- **A64 Linux first.** ROADMAP.md leaves the order open: "Which second target comes first, wasm32 or A64, is open for an RFC." A64 aims at A3 through #1's stages and can reuse the Linux model. Wasm aims at A2, but starts from a formal spec with a conformance suite, reaches browsers, and is independent of #1 apart from stage S1. This RFC takes the wasm-first position for those reasons. If maintainers pick A64 first, the wasm model can still proceed in parallel, since the roadmap says the processor models can start now either way.
+- **A64 Linux first.** ROADMAP.yaml leaves the order open: "Which second target comes first, wasm32 or A64, is open for an RFC." A64 aims at A3 through #1's stages and can reuse the Linux model. Wasm aims at A2, but starts from a formal spec with a conformance suite, reaches browsers, and is independent of #1 apart from stage S1. This RFC takes the wasm-first position for those reasons. If maintainers pick A64 first, the wasm model can still proceed in parallel, since the roadmap says the processor models can start now either way.
 - **Compile through an existing toolchain** (C, LLVM, Emscripten). It reaches wasm runtimes but drops the proofs at the language boundary, and Emscripten's default path bundles musl and a JS runtime. Rattle programs are libc-free (README.md: "no glibc"), so a Rattle module imports only what it declares.
 
 # Prior art

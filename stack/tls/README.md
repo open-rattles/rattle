@@ -30,6 +30,7 @@ Nothing here sends anything. The caller turns an `Error` into an alert record (`
 | `connection` | `ServerConnection`: one server connection as bytes in and bytes out (`receive`, `output`, `read`, `write`, `close`, `end_of_input`, `status`). A `ClientHello` becomes the whole flight (ServerHello, EncryptedExtensions, Certificate, CertificateVerify, Finished) with X25519 and `TLS_CHACHA20_POLY1305_SHA256`, the client's `Finished` is checked, then data goes both ways until a `close_notify`. One HelloRetryRequest at most, no cookie, KeyUpdate both ways. The caller gives the randomness (`Random`) and the key (`Signer`) |
 | `negotiate` | `first_hello` and `second_hello`: what a server answers to a `ClientHello`, as a function of the hello and a `Policy` (its ALPN names and signature algorithm): proceed with the one suite, group and share, ask for a retry, or refuse with the alert of section 4.2.1, 9.2 or RFC 7301; and the check that a second hello is the first one but for its share (4.2.2) |
 | `recordlayer` | `RecordLayer`: the record layer of one connection. Finds records in the bytes it is given, decides what each one is before anything is opened (only outer type 23 reaches `Opener::open`), drops the compatibility `change_cipher_spec` inside its window, joins handshake fragments, refuses a key change inside a message (a plain alert is the one record that may come inside one: it is the peer's alert), and cuts what is written into records of at most 2^14 bytes |
+| `pem` | `certificates` and `p256_key`: the certificates and the P-256 private key of a server from PEM text (RFC 7468), and `certificate_p256_key`, which finds the public key in a certificate so that a key file that does not belong to it can be told. Strict base64 and strict DER; other keys are refused by name |
 
 ## The keys
 
@@ -71,6 +72,23 @@ The length of a `key_exchange` is not checked per group here (32 bytes for X2551
 
 Joining messages (`handshake`): an empty fragment is `decode_error`; a message whose header says more than the limit given to `MessageReader::new` is `decode_error`, judged as soon as its four header bytes are there, before any of its body is stored; a whole message that was not taken before more bytes were fed is `internal_error` (a fault of the caller). The reader holds at most `4 + max_len + 2^14` bytes. `at_boundary` is what a caller asks when a record of another type arrives or the keys change: section 5.1 forbids a message that spans either.
 
+Certificates and keys (`pem`), as `openssl`, `certbot` and Let's Encrypt write them:
+
+| Input | Answer |
+|---|---|
+| Text between blocks (`Bag Attributes`, `subject=`), CRLF line ends, other blocks in the same file (a key next to the chain), an `EC PARAMETERS` block before the key | Read; the text and the other blocks are skipped |
+| A block that is not closed, begins inside another, ends with another label, or has a label that is empty, over 64 bytes, has spaces at its ends or holds `-----` | `BadBlock`, even when the block is not one that was asked for |
+| A body that is not strict base64 (a space, a tab, an empty line, `-` or `_`, padding in the wrong place, bits left over in the last character, no characters) | `BadBase64` |
+| A block of more than 2^24 bytes decoded | `TooBig`, judged from its length before it is decoded |
+| A `CERTIFICATE` that is not one DER `SEQUENCE` with nothing after it; no `CERTIFICATE` block at all | `BadDer`; `NoBlock` |
+| An `ENCRYPTED PRIVATE KEY`, or a block with an old-style `Proc-Type: 4,ENCRYPTED` header | `Encrypted` |
+| `RSA PRIVATE KEY`, an RSA, Ed25519, X25519, DSA, P-384 or P-521 key in PKCS#8 or SEC1, any other curve or a curve written out in full | `Unsupported`, with the name of what was found |
+| More than one private key; no private key | `BadBlock`; `NoBlock` |
+| A key that is not 32 bytes, has the wrong version, or any DER that has a length in the long form where the short one fits, a leading zero in a length, an indefinite length, a tag of several bytes or bytes left over | `BadDer`, with the part that went wrong |
+| A private number that is 0 or at least the order of the curve | `KeyOutOfRange` |
+
+An error never holds a byte of a key, and `PemError` implements `Display`. The private key of `pem` is read into ordinary memory (the PEM text, the decoded bytes and the `SigningKey`, which is `Clone`) and none of it is wiped when it is dropped; nothing here claims otherwise.
+
 ## The messages that a server writes
 
 Each `write_*` returns the whole message with its header, ready for records and for the transcript hash. The writers refuse, with `internal_error`, a value that does not fit its field (a session id echo over 32 bytes, an empty certificate, a context over 255 bytes, a signature over 65,535 bytes, a list that does not fit its length). The extension order is fixed (`server` module doc) so the same input gives the same bytes. `certificate_verify_input(server, transcript_hash)` gives the bytes that the signature covers (section 4.5.2). The HelloRetryRequest `random` is the constant of section 4.2.3.
@@ -94,6 +112,7 @@ The reader is written so that a grammar like [`rattle/examples/http`](../../ratt
 - **Negotiation.** One test for each refusal of the table in `negotiate.rs` (version, cookie, missing extensions, suite, group, signature algorithm, ALPN in four cases, share length, retry), the second hello with each field changed and with each change that 4.2.2 allows, the hellos of OpenSSL and curl and of RFC 8448 (`negotiate_hellos.rs`), and a hello with its lists in another order.
 - **The connection.** `connection_tests.rs` has a client of its own, built from the formats and the key schedule, so it tests this code against the rest of the crate only; it runs the whole handshake and 20,000 bytes of data each way in pieces of 1, 100, 16,384 and 1 MiB bytes, and one test for each refusal in the table of `connection.rs`. `connection_openssl.rs` starts `openssl s_client` and connects over the loopback address: the whole handshake with a certificate that OpenSSL made, one line out and back, the client's `close_notify`; and again with `-groups P-256:X25519`, where OpenSSL sends a share for P-256 first and must answer a HelloRetryRequest. Both runs have OpenSSL send a KeyUpdate that asks for nothing (`k`) and one that asks for an answer (`K`), and read the lines that come back under the new keys. It prints why it skipped, and passes, where there is no `openssl` program.
 - **The record layer.** One test goes through all 256 outer types in each of the three read states (no keys, keys and nothing opened yet, keys and a record opened) with the window of `change_cipher_spec` open and closed, against a table written out in the test, and counts the calls of `open`. The two recorded OpenSSL sessions are pushed through the layer in pieces of 1, 7 and 1000 bytes and whole (same events), with a plain `change_cipher_spec` put in front of each record: taken from the first hello to the Finished message and refused elsewhere. The others cover the sizes at the edge (the input never holds more than 16,645 bytes, a bad header is refused with its five bytes), a Certificate over three records, every way a key change can fall inside a message, the plain alert, and the cutting and rollback of what is written.
+- **PEM.** The data of `pem_fixtures.rs` is made by OpenSSL 3.5.7 (an EC key as SEC1 and as PKCS#8, one with the `EC PARAMETERS` block, encrypted ones, Ed25519, RSA, P-384, a certificate signed by a test CA, an RSA certificate); the key must be the one whose number OpenSSL prints and whose public key is in the certificate. Strict base64 against the vectors of RFC 4648 section 10 and for every length with random bytes; every cut of a certificate file; each rule of the DER reader with one changed byte; every byte of the two key forms changed in two ways, and 13,500 random changes of the texts, none of which may panic. The object identifiers of the other algorithms that an error names are checked one by one, since there is no fixture for each.
 - **The HelloRetryRequest constant** is compared with SHA-256 of "HelloRetryRequest" from the `crypto` crate, and `schedule` uses `crypto` for everything it hashes.
 
 `stack/controls.py` plants a bug for each guard (a limit moved by one, a check removed, a type table changed, a field left out) and requires that exactly the named test fails.
@@ -103,7 +122,7 @@ The reader is written so that a grammar like [`rattle/examples/http`](../../ratt
 - A grammar and proofs (above), and nothing in AnTT.
 - A cookie in the connection (the next pull request), and the choice of a cipher suite (there is one).
 - PSK, 0-RTT and resumption (so no binder key, no `exp master`, no `res master`), exporters, SHA-384 and AES-GCM suites.
-- Timing (checked by no machine) and the wiping of keys. A Wycheproof run.
+- Timing (checked by no machine) and the wiping of keys (the PEM text and its decoded bytes are ordinary memory). A Wycheproof run.
 - Reading `pre_shared_key`, `psk_key_exchange_modes` and `early_data` inside, and `signature_algorithms_cert`.
 - A TLS 1.2 or older hello is read only as far as `offers_tls13` needs, and refused where it has a field that is out of range.
 - Real hellos of browsers: only OpenSSL and curl are recorded here. Chrome's hello (GREASE, its own order, `encrypted_client_hello`, padding) is imitated in the tests by hand-made extensions of unknown types, not recorded.

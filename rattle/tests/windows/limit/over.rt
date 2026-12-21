@@ -1,0 +1,13 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A static of 2048 MiB of zeros, which takes almost nothing in the file and 2048 MiB in memory. `build.sh` links it for
+//! Windows, where the image has to stay under 2 GiB.
+
+#![dialect(Rust)]
+
+static ZEROS: [[u8; 1 << 20]; 2048] = [[0; 1 << 20]; 2048];
+
+fn main() -> u8 {
+    ZEROS[2047][5]
+}

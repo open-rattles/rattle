@@ -1,0 +1,13 @@
+# Each project rule and the gate that fails when it is broken. A rule with no
+# gate is advice, not a rule.
+# Enforced by: check_project_yaml.py (shape); each gate listed here runs in CI
+schema: enforcement-v1
+document: ENFORCEMENT
+purpose: "Each project rule and the gate that fails when it is broken. A rule with no gate is advice, not a rule."
+enforced_by: "check_project_yaml.py (shape); each gate listed here runs in CI"
+row_shapes:
+  rules: [id, rule, gate]
+rules:
+  - id: yaml-shape
+    rule: Root YAML documents follow their templates
+    gate: check_project_yaml.py in .github/workflows/ci.yml

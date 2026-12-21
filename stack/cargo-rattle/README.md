@@ -10,6 +10,10 @@ author and a user run outside Bazel:
 $ cargo rattle pack [FOLDER]    # make NAME-VERSION.zip; print its sha256
 $ cargo rattle add URL          # download, check sha256, write the dependency entry
 $ cargo rattle proof-status     # render the verdict table: what proved what
+$ cargo rattle metadata [FOLDER] # the package and its dependencies, as JSON
+$ cargo rattle tree [FOLDER]     # print the dependency graph, as cargo tree does
+$ cargo rattle lock [FOLDER]     # write Rattle.lock.json; --locked checks that it is current
+$ cargo rattle vendor [PATH]     # copy every dependency's source into the repo, as cargo vendor does
 $ cargo rattle publish [FOLDER] # check a package against the index's rules; print its entry
 $ cargo rattle yank NAME VERSION REASON   # the entry that yanks a version (or --undo)
 ```
@@ -20,6 +24,21 @@ The name follows Cargo's rule for extra commands: any program named
 `cargo-NAME` on `PATH` runs as `cargo NAME`. Put `stack/cargo-rattle/cargo-rattle`
 on `PATH` (or link it into `~/.cargo/bin`), then run `cargo rattle add URL`.
 Without Cargo, run `cargo-rattle add URL` directly; both forms do the same.
+
+**On Windows**, `cargo rattle` does not find the script. On Windows, Cargo looks
+on `PATH` (and in `~/.cargo/bin`) for a file named `cargo-rattle.exe`, and only
+for that: a `cargo-rattle.cmd`, `.bat` or `.py`, or the bare script, is not
+found (`find_external_subcommand` in Cargo's `src/bin/cargo/main.rs`). This
+folder ships no binary, so run the script with Python 3.11 or later:
+
+```console
+> python path\to\cargo-rattle add URL
+> py -3 path\to\cargo-rattle pack
+```
+
+The first argument `rattle` that Cargo adds is optional, so these are the same
+commands as `cargo rattle add URL` and `cargo rattle pack`. `add` takes
+`file:///C:/dir/pkg.zip` as well as `https://` URLs.
 
 A package is a `.zip` of source files with a manifest, `Rattle.json`, at the
 root of its one top folder. Nothing in it runs when it is fetched.
@@ -79,10 +98,218 @@ license, repository); the manifest's keys; the names in the archive (V5: one top
 folder, no `..`, no Windows device or Bazel file name, depth and length); the host of
 the URL against `hosts.txt`; the name against `reserved.txt` and, for a folder index,
 against the other names (V2); that the version is new, and that you are an owner of an
-existing package; that each `requires` exists and is not yanked. What only the bot
+existing package; that each `requires` exists and is not yanked (but a manifest with `requires`, or a
+`deps` entry naming a crate of another package, is refused for now: `crates.bzl` refuses
+both until step 3 of the RFC for packages, so no one could build the package). What only the bot
 can check is left to it, and `publish` says so: the contents of the zip beyond its
 names, a name's likeness to others when the index is an address, and what the URL
 serves for the bot.
+
+## Metadata
+
+`cargo rattle metadata [FOLDER]` prints one line of JSON about the package or program in
+`FOLDER` (default: `.`), the way `cargo metadata --format-version 1` does for Cargo. It
+reads local files only and never opens a connection. `--pretty` indents the JSON.
+
+```console
+$ cargo rattle metadata --pretty
+{
+  "format_version": 1,
+  "root": {"manifest_path": "/work/app/Rattle.json", "package": null,
+           "dependencies": [{"name": "http", "req": "0.1.0", "found": true, "compatible": true}]},
+  "packages": [
+    {"name": "http", "version": "0.1.0",
+     "source": {"kind": "url", "url": "https://.../http-0.1.0.zip", "sha256": "932c..."},
+     "status": "not-fetched", "local_path": null, "crates": null, "dependencies": null}
+  ],
+  "problems": []
+}
+```
+
+- `format_version` is 1. A field is added without a new number; a field is renamed or
+  dropped only with a new one.
+- `root.package` is the folder's own `name`, `version`, `crates`, `rattle` and `requires`
+  when its manifest has them (a package, or a `rattle.toml` that `pack` can turn into
+  one), and `null` for a program that only lists `packages`. `root.dependencies` are the
+  names in `requires`; with no `requires`, every package in `packages`.
+- `packages` is the program's `packages`, sorted by name: `name`, `version` and `source`
+  (`url` and `sha256`, or the `path` as written) are exactly the entry. The RFC says that
+  `packages` is the lock file, so the dependency graph is one list, and each package's
+  `dependencies` name the others by `requires`, with `found` (the name is in `packages`)
+  and `compatible` (the listed version meets the requirement by the RFC's rule: same first
+  number, or same first two when it is 0; `null` when a version is not three numbers).
+- **A package's own manifest is not in its entry, only in the archive.** So the command
+  does not download: `status` says what it could read. `path`: the folder's `Rattle.json`
+  was read. `archive`: an archive was found here (a `file:///` URL, or `NAME-VERSION.zip`
+  in the folder of `--archives DIR`), its sha256 is the entry's, and its manifest was
+  read; `local_path` is that file. `not-fetched`: no archive here, so `crates` and
+  `dependencies` are `null` (unknown, not empty). `sha256-mismatch`: an archive was there
+  with another hash, and it is not read. `unreadable`: the archive, folder or entry is
+  broken, or its manifest names another package or version. `problems` says what.
+- There is no flag to download. `pack` and `add` already tell you the hash; Bazel fetches
+  and checks the archives at build time.
+
+## Tree
+
+`cargo rattle tree [FOLDER]` draws the dependency graph that `metadata` reads, with the
+lines of `cargo tree`. It takes the same `FOLDER` and `--archives DIR`, reads local files
+only, and never downloads.
+
+```console
+$ cargo rattle tree --archives ~/.cache/rattle
+app v1.2.3 (/work/app)
+├── http v0.1.0
+│   ├── ascii v0.2.1 (manifest not available: not fetched)
+│   └── core v0.1.0
+└── web v0.2.0
+    └── core v0.1.0 (*)
+
+(*) package tree already displayed
+```
+
+- The roots are the same as `metadata`'s `root.dependencies`; each package's children are
+  its `requires`, in name order. A package that was opened above is marked `(*)` and not
+  opened again, as `cargo tree` does; a cycle ends at that mark. A package with no
+  dependencies is never marked.
+- A package whose own manifest is not on this machine is a leaf, and the line says why:
+  `(manifest not available: not fetched)`, or the archive's hash is wrong, or it can't be
+  read. That leaf does not mean that it has no dependencies. Put the archive in the
+  `--archives` folder as `NAME-VERSION.zip` to open it.
+- `(needs 0.2.0)` after a package means that the listed version does not meet the
+  requirement, and `NAME (not in packages)` that a requirement names no listed package.
+  Bazel stops the build on both; `tree` shows them.
+- `--charset ascii` draws with `|--` and `` `-- ``. Without it, the boxes are used when the
+  output can show them, and ascii when it cannot (some Windows consoles).
+
+## Lock
+
+`packages` in `Rattle.json` already pins each package by version and sha256, and a build
+reads nothing else (the RFC for packages: "`Rattle.json` is the lock file as well"). It
+cannot hold more, because `crates.bzl` refuses every other key. What it lacks is what only
+the archives say: which packages each one `requires`. `cargo rattle lock [FOLDER]` writes
+that into `Rattle.lock.json` beside the manifest, so that the dependency graph, and the
+check that it is met, need no archive. **A build never reads the lock file**, so a wrong
+one cannot change a build; it can only make `--locked` refuse.
+
+```console
+$ cargo rattle lock
+cargo rattle: wrote Rattle.lock.json (2 package(s))
+$ cat Rattle.lock.json
+{
+  "format_version": 1,
+  "requires": {},
+  "packages": [
+    {
+      "name": "core",
+      "version": "0.1.0",
+      "source": {
+        "kind": "url",
+        "url": "https://example.org/core-0.1.0.zip",
+        "sha256": "4c99..."
+      },
+      "requires": {}
+    },
+    {
+      "name": "http",
+      "version": "0.1.0",
+      "source": {
+        "kind": "url",
+        "url": "https://example.org/http-0.1.0.zip",
+        "sha256": "7592..."
+      },
+      "requires": {
+        "core": "0.1.0"
+      }
+    }
+  ]
+}
+$ cargo rattle lock --locked
+cargo rattle: Rattle.lock.json is up to date
+```
+
+- **When it is written.** Only by `lock`, as `cargo generate-lockfile` does; `add` does not
+  touch it, so after an `add`, `lock --locked` says what is new and `lock` writes it.
+  The file is JSON because the manifest is, and sorted, so that a second run writes
+  nothing (`unchanged`).
+- **What it holds.** `packages`: each package of the manifest, by name, with `version`,
+  `source` (`{"kind": "url", "url", "sha256"}` or `{"kind": "path", "path"}`, as the entry
+  has it) and `requires` (name to least version, from the package's own manifest). Top
+  level `requires` is the program's own, when its manifest has one.
+- **What `lock` checks.** Each archive is taken as `vendor` takes it (a `file:///` url, else
+  `--archives DIR`, else a download; `--offline` allows none) and its sha256 has to be the
+  entry's. Then every `requires`, the program's and each package's, has to be met the way
+  the build meets it: the package is in `packages`, with the same first number (or first two
+  if that is 0) and at least the version asked. If any package fails, nothing is written and
+  every failure is listed.
+- **`--locked`** writes and downloads nothing. It fails unless the lock file is the one that
+  `lock` would write from the manifest: a package added, removed, with another version,
+  url, sha256 or `path`, another `requires` of the program, or a lock file that is missing,
+  not JSON or not of `format_version` 1. For a package whose archive is not on this
+  machine it takes `requires` from the lock, which is safe because the sha256 fixes the
+  archive, and the sha256 is compared. An archive that is here (a `file:///` url,
+  `--archives`) or a `path` folder is read, and has to agree.
+- **`--offline`** (on `lock`): no download. An archive that is not here is answered by the
+  old lock file if that has the same version and sha256, else it is an error naming the
+  package.
+- **Not done.** `update` (taking newer versions) and `audit`; `--locked` on commands other
+  than `lock` and `vendor`; reading the lock file in Bazel, which would change `crates.bzl`.
+  Workspaces and feature flags are not part of this.
+
+## Vendor
+
+`cargo rattle vendor [PATH]` copies the source of every package in the `packages` of
+`Rattle.json` into `PATH` (default: `vendor`), one folder for each package, so that a build
+needs no network. It does what `cargo vendor` does: the folder is written, the messages go
+to stderr, and what to change in the build goes to stdout.
+
+```console
+$ cargo rattle vendor
+cargo rattle: vendored core 0.1.0
+cargo rattle: vendored http 0.1.0
+{
+  "packages": {
+    "core": {"version": "0.1.0", "path": "vendor/core"},
+    "http": {"version": "0.1.0", "path": "vendor/http"}
+  }
+}
+cargo rattle: vendored 2 package(s) into /work/app/vendor; put the `packages` printed on
+stdout in place of the one in Rattle.json, and the build needs no network
+```
+
+- **Using it.** Cargo prints a source replacement for `.cargo/config.toml`. Rattle has no
+  such file: `crates.bzl` already builds a package from a `path`, so the printed `packages`
+  names each vendored folder by `path` (from the folder of `Rattle.json`), and you put it in
+  place of the `packages` of `Rattle.json`. Bazel then fetches nothing. `path` entries are
+  printed as they were.
+- **What is checked, before anything is written.** Each archive must have the entry's
+  `sha256` (a mismatch is refused, and so is a wrong archive in `--archives`, which is not
+  replaced by a download), and it must pass the rules `publish` applies: one top folder
+  `NAME-VERSION`, names that no system reads differently, no link, a manifest with that name
+  and version. All packages are checked and unpacked in a scratch folder first, and the
+  command lists every package that failed. If one did, the vendor folder is not touched.
+- **Where an archive comes from.** A `file:///` url; else `NAME-VERSION.zip` in `--archives
+  DIR`; else a download from the `https://` url, as `add` does. `--offline` allows no
+  download, and a missing archive is then an error that names the package.
+- **`.cargo-checksum.json`.** Each vendored folder gets the file that `cargo vendor` writes:
+  `{"files": {"src/lib.rt": "<sha256>", ...}, "package": "<sha256 of the archive>"}`, with
+  the sha256 of every file in the folder (without this file) and that of the archive. It
+  marks the folder as written by `vendor`: only such a folder is ever replaced or removed.
+  The build ignores it (`crates.bzl` reads only a crate's `src`, `specs`, `lemmas` and
+  `proofs` folders).
+- **A second run** makes the folder match the program. A folder whose files, and whose
+  `package`, are the archive's is `unchanged` and not written; one that differs (an edit, a
+  new version) is `updated`, and gets exactly the archive's files. A folder with that file
+  that no entry names, and no `path` entry points into, is `removed`, as `cargo vendor`
+  deletes what it did not write; `--no-delete` keeps it. Anything without the file is never
+  touched: if `PATH/NAME` exists without it (a folder or a file of yours, `vendor .` next to
+  a `src/` folder), that is an error, it is listed with the others, and nothing is written.
+  Running it again on the `packages` it printed removes nothing.
+- **`--locked` and `--frozen`.** `--locked` refuses, before anything is written, unless
+  `Rattle.lock.json` agrees with `Rattle.json` (see Lock). `--frozen` is `--locked` and
+  `--offline`.
+- **Not done.** `--versioned-dirs` (a program lists one version of a package, so the
+  folders are named by package), `--sync` and `--respect-source-config` have nothing to
+  act on yet.
 
 ## Design notes
 
@@ -101,14 +328,52 @@ serves for the bot.
   manifest has to be believed.
 - **32 MiB cap** mirrors `crates.bzl`'s `MOST_BYTES`: a package is source
   code, not a binary distribution.
-- **`pack` is reproducible.** The manifest's entry has a fixed time, so packing an
-  unchanged folder twice gives the same sha256 (the files carry their own times).
-  That is what lets `publish --submit` check an upload against a second packing.
+- **`pack` is reproducible.** Every entry has a fixed time and mode, the system that
+  made it is always Unix, the entries are in the order of their names, and the files
+  are stored, not deflated (a zlib build changes deflate's bytes). So the same files
+  give the same sha256 whatever their times, whatever the system's order of a folder
+  and whatever machine or Python packs: anyone can pack a commit and compare the hash
+  with the index's, and `publish --submit` can check an upload against a second
+  packing. The 32 MiB cap is on the archive as stored.
 - **The rules are copied, not imported.** `stack/` programs do not read `.github/`,
   so the index rules in `cargo-rattle` are a copy of the validator's, and the tests
   hold both to the validator's own vectors (`tests/fixtures/index_build.json`) and,
   when the validator is in the tree, to its verdict on every entry that `publish` and
   `yank` print.
+
+## Running tests
+
+```console
+$ cargo rattle test [FILTER] [--target LABEL] [--no-run] [-- BAZEL-ARGS]
+```
+
+Rattle has one way to run a crate's tests: the Bazel rule `rattle_test`
+(`rattle/bazel/rules.bzl`), which runs each `#[test]` in a process of its own. `test`
+finds the `rattle_test` targets of the Bazel module that you are in (it looks for a
+`MODULE.bazel` upward from the current folder, and lists the targets with `bazel query`,
+leaving out those tagged `manual`) and runs `bazel test` on them. It proves and runs
+nothing itself. Install Bazelisk as `bazel`, or name the program in `$BAZEL`.
+
+It behaves like `cargo test` where Rattle lets it:
+
+- **FILTER** keeps the test targets whose label contains it. This is not Cargo's rule:
+  Cargo filters single tests by name, and Rattle's harness has no way to run one test
+  alone, so the smallest unit is a target. `--target LABEL` names a target directly.
+- **`--no-run`** runs `bazel build` on the targets, so they are compiled (and proved,
+  for a proved crate), and no test runs.
+- **The summary line** is `test result: ok. N passed; M failed; K ignored; T test
+  targets`, summed from the targets' `test.log` files. Bazel's own output comes first.
+- **The exit status** is 0 when every test passed and 101, as for `cargo test`, when a
+  test failed or Bazel could not finish. A refusal (no module, no target) is 1, as for
+  the other commands.
+- **After `--`** the arguments go to Bazel: `cargo rattle test -- --define checked=off`.
+
+Checked once for real, on 2026-12-21: with Bazel 9.3.1 and a compiler built from commit
+441618f2, `cargo rattle test stack_test` in `rattle/` ran `//tests/runner/stack:stack_test` and
+`//compiler/base/stack/tests:stack_tests_run`, and printed `test result: ok. 6 passed`.
+
+The `stack/` crates are not in a Bazel module of their own: `stack/test.sh` (rustc) and
+`stack/rattle.sh` (the Rattle compiler, unproved) run those.
 
 ## Tests
 
@@ -121,12 +386,19 @@ rules, malformed archives, a missing manifest, a checksum mismatch, and
 $ python3 -m unittest discover -s tests -v
 ```
 
+`tests/test_test_command.py` covers `test`: the targets it picks, the filter, `--no-run`,
+the summary line and the exit statuses, against a fake `run_bazel` that records its
+calls (no test starts Bazel or the compiler).
+
 `tests/test_publish.py` covers `publish`, `yank` and `unyank`: each rule of the
 index that an entry can break has a package that breaks it and is refused with the
 validator's code (`license-form`, `name-reserved`, `url-host`, `requires-yanked`,
 `zip-name-windows`, ...), a good package gives the exact line, and nothing reaches
 `gh` or the network without `--submit` (both are replaced by fakes that record their
-calls; no test opens a connection). `tests/fixtures/` holds copies of the index's
+calls; no test opens a connection). `tests/test_metadata.py` covers `metadata`: each status, the format, the reading of
+`requires`, and that no connection opens. `tests/test_lock.py` covers `lock`: what the file holds, a second run, each refused
+requirement, `--offline`, every way that `--locked` can disagree, and `vendor --locked`. `tests/test_tree.py` covers `tree`: the drawing,
+the `(*)` mark, a cycle, the leaf for a missing manifest, and both charsets. `tests/fixtures/` holds copies of the index's
 first files (see `NOTE.txt` there).
 
 ## Status

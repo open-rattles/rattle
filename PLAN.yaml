@@ -1,6 +1,6 @@
 schema: plan
 document: PLAN
-# The goals being worked on now. ROADMAP.md is the full map; TODO.yaml is the open work.
+# The goals being worked on now. ROADMAP.yaml is the full map; TODO.yaml is the open work.
 objective: Proved Rattle code that runs on every current platform, with a Rust-like standard web stack.
 goals:
   - issue: 272

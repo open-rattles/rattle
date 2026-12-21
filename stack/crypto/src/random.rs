@@ -12,9 +12,15 @@
 //!   plan names. Stable Rust's `std` has no call for the kernel's generator (`getrandom(2)` and
 //!   `getentropy(3)` need `unsafe` and `libc`, and `std::hash::RandomState` is not a promise of
 //!   random keys), and this crate has no `unsafe` and no dependency.
-//! * **Any other system (Windows): [`Error::Unsupported`], always.** Windows has `ProcessPrng` in
-//!   `bcryptprimitives.dll`, which needs an `extern` declaration and so `unsafe` in plain Rust.
-//!   Faking a source for the sake of running there is the one thing this module must not do.
+//! * **Windows: `ProcessPrng` of `bcryptprimitives.dll`**, the call that Rust's own `std` takes its
+//!   random keys from (the page says Windows 8 or later; the stack's `WSAPoll` code needs Windows 10). It needs an
+//!   `extern` declaration and so `unsafe` in plain Rust, so the declaration and its one call live in the
+//!   crate `foreign` (module `prng`), and this crate keeps no `unsafe`. One call fills the whole
+//!   buffer: there is no short fill to join and no interrupt to retry. An empty buffer is `Ok` at once
+//!   with no call. A result of 0 (the page says it always returns TRUE, so none is expected) is
+//!   `Error::Read(Other)`, with the buffer zeroed as for every error.
+//! * **Any other system: [`Error::Unsupported`], always.** Faking a source for the sake of running there
+//!   is the one thing this module must not do.
 //!
 //! How it gets there when the crate is compiled with the Rattle compiler (step 10 of the plan, no
 //! change to callers): Rattle's `std` has `os::linux::getrandom` (a contract and a hand proof,
@@ -22,7 +28,7 @@
 //! `rattle/library/std/src/os/windows/bcryptprimitives.rt` (the page says: Windows 8 or later,
 //! "always returns TRUE", so it has no error to report). `fill` then becomes a loop over
 //! `getrandom` on Linux (which can return fewer bytes than asked for, like `read`, so the same
-//! loop as below) and one call of `ProcessPrng` on Windows. `getrandom` without flags waits until
+//! loop as below) and, on Windows, the same one call of `ProcessPrng` without `foreign`. `getrandom` without flags waits until
 //! the kernel's pool is ready, which `/dev/urandom` does not (below), so that port also removes the
 //! early-boot caveat.
 //!
@@ -82,7 +88,7 @@ use std::io::Read;
 /// Why no random bytes were made. Every case leaves `buf` all zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
-    /// This system has no source here (any that is not Unix). Nothing was tried.
+    /// This system has no source here (any that is neither Unix nor Windows). Nothing was tried.
     Unsupported,
     /// `/dev/urandom` could not be opened. The kind is what `open` said.
     Open(ErrorKind),
@@ -120,10 +126,30 @@ pub fn fill(buf: &mut [u8]) -> Result<(), Error> {
     {
         fill_from_path(std::path::Path::new(DEVICE), buf)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        fill_with(foreign::prng::process_prng, buf)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         buf.fill(0);
         Err(Error::Unsupported)
+    }
+}
+
+/// The Windows way, with the call as a parameter so that a test on any system can stand in for it:
+/// `prng` fills all of its buffer and says whether it succeeded. It is called once, and not at all for
+/// an empty buffer. When it says no, `buf` is zeroed and the error is `Read(Other)`.
+#[cfg(any(windows, test))]
+fn fill_with<F: FnOnce(&mut [u8]) -> bool>(prng: F, buf: &mut [u8]) -> Result<(), Error> {
+    if buf.is_empty() {
+        return Ok(());
+    }
+    if prng(buf) {
+        Ok(())
+    } else {
+        buf.fill(0);
+        Err(Error::Read(ErrorKind::Other))
     }
 }
 
@@ -418,7 +444,25 @@ mod tests {
         assert_eq!(buf, [0u8; 8]);
     }
 
-    #[cfg(unix)]
+    #[test]
+    fn the_windows_call_is_made_once_not_for_nothing_and_a_no_leaves_zeros() {
+        // A call that fills the buffer with 7s and says yes: once, for the whole buffer.
+        let mut calls = 0;
+        let mut buf = [0xAAu8; 40];
+        let result = fill_with(|b| { calls += 1; b.fill(7); true }, &mut buf);
+        assert_eq!((result, calls, buf), (Ok(()), 1, [7u8; 40]));
+        // An empty buffer needs no call: this one would fail it.
+        let mut calls = 0;
+        assert_eq!(fill_with(|_| { calls += 1; false }, &mut []), Ok(()));
+        assert_eq!(calls, 0);
+        // A call that spoils the buffer and says no: an error, nothing of the call is left, one call only.
+        let mut calls = 0;
+        let mut buf = [0xAAu8; 16];
+        let result = fill_with(|b| { calls += 1; b.fill(0xEE); false }, &mut buf);
+        assert_eq!((result, calls, buf), (Err(Error::Read(ErrorKind::Other)), 1, [0u8; 16]));
+    }
+
+    #[cfg(any(unix, windows))]
     #[test]
     fn the_real_source_gives_fresh_bytes_for_every_size_and_past_one_read_of_the_kernel() {
         for len in [0usize, 1, 2, 31, 32, 33, 255, 256, 257, 4095, 4096, 4097, 70_000] {
@@ -438,7 +482,7 @@ mod tests {
         assert_ne!(a, b, "two 32-byte fills were equal (chance 2^-256)");
         assert_ne!(a, [0u8; 32]);
         assert_eq!(array::<0>(), Ok([0u8; 0]));
-        // random(4): one read gives at most 32 MB, so 33 MiB takes at least two reads.
+        // On Unix, random(4): one read gives at most 32 MB, so 33 MiB takes at least two reads.
         let len = 33 << 20;
         let mut buf = vec![0u8; len];
         assert_eq!(fill(&mut buf), Ok(()));
@@ -451,7 +495,7 @@ mod tests {
         assert!(ones.abs_diff(4_194_304) < 8_700, "{ones} one bits in a MiB");
     }
 
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     #[test]
     fn without_a_source_it_fails_and_leaves_zeros() {
         let mut buf = [0xAAu8; 16];

@@ -1,0 +1,13 @@
+# Every file or wire format the project reads or writes, and its version.
+# Enforced by: check_project_yaml.py (shape); a round-trip test per format
+schema: formats-v1
+document: FORMATS
+purpose: "Every file or wire format the project reads or writes, and its version."
+enforced_by: "check_project_yaml.py (shape); a round-trip test per format"
+row_shapes:
+  formats: [id, used_for, version, test]
+formats:
+  - id: note-file
+    used_for: One note on disk
+    version: "1"
+    test: "src/store/tests.rt::a_note_reads_back_as_written"

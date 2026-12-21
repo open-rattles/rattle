@@ -632,7 +632,14 @@ fn remap_the_why<T: Types>(why: &mut Why<T>, back: &[FunctionId]) {
     let home = |id: FunctionId| back.get(id.0 as usize).copied().unwrap_or(id);
     match why {
         Why::ArgumentOfACallAtNoRecord { call, .. } => call.of = home(call.of),
-        Why::NotStructural { call, .. } => call.of = home(call.of),
+        Why::NotStructural { call, columns, .. } => {
+            call.of = home(call.of);
+            for column in columns {
+                if let Some(barred_by) = &mut column.barred_by {
+                    barred_by.of = home(barred_by.of);
+                }
+            }
+        }
         Why::NoBelow { call, .. } => call.of = home(call.of),
         Why::CallHasNoHead { call, .. } => call.of = home(call.of),
         Why::CallDiffers { call, .. } => call.of = home(call.of),

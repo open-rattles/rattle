@@ -20,7 +20,7 @@ Read first:
 |---|---|
 | `OPTIMIZE.yaml` | Earlier rulings. A recorded ruling is settled unless you bring new evidence; open ones come before new work |
 | `MISTAKES.yaml` | Past mistakes and the checks that stop them |
-| `TODO.yaml`, `ROADMAP.md` | Planned work the structure must allow |
+| `TODO.yaml`, `ROADMAP.yaml` | Planned work the structure must allow |
 | `reviews/` | Full reports earlier rulings cite |
 | The area's README and tests | Current contracts |
 

@@ -11,15 +11,28 @@ here=$(cd "$(dirname "$0")" && pwd)
 compiler=$(realpath "$1"); lib=$(realpath "$2"); out=$(realpath -m "$3"); linker=$(realpath "$4")
 libs=core,os,access,heap,global,alloc,std
 options=(); for name in ${libs//,/ }; do options+=(--interface "$lib/$name.interface" --codegen-interface "$lib/$name.codegen-interface"); done
-# The six functions that the runtime calls, in the order of their slots, and the first instruction of its `_start` (and rsp, -16).
-imports=kernel32.dll!ExitProcess,kernel32.dll!GetStdHandle,kernel32.dll!WriteFile,kernel32.dll!VirtualAlloc,kernel32.dll!VirtualFree,kernel32.dll!SetErrorMode
+# The runtime's own 13 functions are in every program (`check_mapped.py` names them). `--uses` is the rest, what the
+# code of the program reaches in `std`'s Windows layer, in any order: `println!` and the panic message use the
+# console, a file, a pipe or a socket (so `ws2_32.dll` as well), `process::exit` uses `ExitProcess`, and the clock and
+# the timers of `sleep` and `park_timeout` use the rest. `exit_code` prints nothing and imports no more than the runtime.
+k=kernel32.dll!; w=ws2_32.dll!
+printing=${k}GetConsoleMode,${k}WriteConsoleW,${k}GetFileType,${w}WSAGetLastError,${w}send,${w}sendto,${w}getsockopt
+timing=${k}Sleep,${k}WaitForSingleObject,${k}QueryPerformanceCounter,${k}QueryPerformanceFrequency
+timing=$timing,${k}GetSystemTimePreciseAsFileTime,${k}CreateWaitableTimerExW,${k}SetWaitableTimerEx
 entry=4883e4f0
 mkdir -p "$out"
 for source in "$here"/src/*.rt; do
   name=$(basename "$source" .rt)
   "$compiler" object --library-crates $libs --crate-name app --output "$out/$name.object" --baseline "${options[@]}" "$source"
   "$linker" link --unproved --target x86_64-windows --library-crates $libs --crate-name app --output "$out/$name.exe" "$out/$name.object" "$lib"/*.object
-  python3 -B "$here/check_mapped.py" "$out/$name.exe" --imports "$imports" --entry "$entry"
+  case $name in
+    exit_code|main_threads) uses="";;
+    exit_threads|memory|pingpong|threads) uses=$printing,${k}ExitProcess;;
+    park_timeout) uses=$printing,$timing;;
+    *) uses=$printing;;
+  esac
+  python3 -B "$here/check_mapped.py" "$out/$name.exe" --uses "$uses" --entry "$entry"
+  if [ "$name" = threads ]; then python3 -B "$here/check_shim.py" "$out/$name.exe"; fi
 done
 
 # A section whose size is an exact multiple of 4,096 bytes gets a page of padding in the file and in memory, and the next section starts
@@ -43,11 +56,11 @@ done
   { echo "FAIL: no length of PAD makes .rdata exactly full"; exit 1; }
 probe $high > /dev/null
 cp "$exact/main.exe" "$out/exact.exe"
-python3 -B "$here/check_mapped.py" "$out/exact.exe" --imports "$imports" --entry "$entry"
+python3 -B "$here/check_mapped.py" "$out/exact.exe" --uses "$printing" --entry "$entry"
 echo "OK   exact.exe: the constants are $base bytes, $((base / 4096)) pages exactly (PAD is $high bytes)"
 
-# A Windows executable has no foreign code, so `--image` is refused. So is any other target, a link with no `--unproved`, and a step that is
-# not a link. And the compiler's own `link` refuses the Windows target and names `link_windows`, which is the only program that does it.
+# An `--image` has to be a DLL for x86-64 (`image/` links against one), so a program is refused. So is any other target, a link with no
+# `--unproved`, and a step that is not a link. And the compiler's own `link` refuses the Windows target and names `link_windows`, which is the only program that does it.
 refused() {
   local program=$1 message=$2; shift 2
   if "$program" "$@" 2> "$out/refused.stderr"; then
@@ -57,9 +70,24 @@ refused() {
   echo "OK   refused: $*"
 }
 link_args=(link --library-crates $libs --crate-name app --output "$out/refused.exe")
-refused "$linker" "takes no \`--target x86_64-windows\`" "${link_args[@]}" --unproved --target x86_64-windows --image "$out/hello.object" "$out/hello.object" "$lib"/*.object
+refused "$linker" "is a PE file but not a DLL" "${link_args[@]}" --unproved --target x86_64-windows --image "$out/hello.exe" "$out/hello.object" "$lib"/*.object
 refused "$linker" "unknown target \`x86_64-macos\`" "${link_args[@]}" --unproved --target x86_64-macos "$out/hello.object" "$lib"/*.object
 refused "$linker" "needs \`--unproved\`" "${link_args[@]}" --target x86_64-windows "$out/hello.object" "$lib"/*.object
 refused "$linker" "does one step" object --library-crates $libs --crate-name app --output "$out/refused.object" --baseline --target x86_64-windows "$here/src/hello.rt"
 refused "$linker" "does one step" "${link_args[@]}" --unproved "$out/hello.object" "$lib"/*.object
 refused "$compiler" "is done by the program \`link_windows\`" "${link_args[@]}" --unproved --target x86_64-windows "$out/hello.object" "$lib"/*.object
+
+# The Windows loader refuses an image of 2 GiB or more (`MAX_IMAGE_BYTES` in `backend/windows/src/image.rt`), and says only "is not a
+# valid Win32 application". So the linker refuses it, and says why. A static of zeros is nearly free in the file and counts in full in memory,
+# which makes both programs small to write. The image also holds the program's tables (256 MiB with the default `--table-space`, measured:
+# a program of 64 MiB of statics has an image of 320 MiB): `under` is 1500 MiB of statics and links, `over` is 2048 MiB and does not.
+limit="$out/limit"; mkdir -p "$limit"
+for name in under over; do
+  "$compiler" object --library-crates $libs --crate-name app --output "$limit/$name.object" --baseline "${options[@]}" "$here/limit/$name.rt"
+done
+"$linker" link --unproved --target x86_64-windows --library-crates $libs --crate-name app --output "$limit/under.exe" "$limit/under.object" "$lib"/*.object
+python3 -B "$here/check_mapped.py" "$limit/under.exe" --uses "$printing" --entry "$entry"
+echo "OK   under.exe: 1500 MiB of statics link"
+rm -f "$limit/over.exe"
+refused "$linker" "takes 2 GiB or more of memory" link --unproved --target x86_64-windows --library-crates $libs --crate-name app --output "$limit/over.exe" "$limit/over.object" "$lib"/*.object
+[ ! -e "$limit/over.exe" ] || { echo "FAIL: the refused link left a file"; exit 1; }

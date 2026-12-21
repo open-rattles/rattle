@@ -145,7 +145,7 @@ pub from Rattle.core.crate.invariants.Num {𝓁} use
     num-elementary-lanes-two-in_eights, num-elementary-lanes-two-filled_in,
     num-elementary-powi-power_of32, num-elementary-powi-power_of64
 pub from Rattle.core.crate.invariants.Panicking {𝓁} use
-    panicking-append, panicking-append_number, panicking-bytes_of
+    panicking-append, panicking-append_number, panicking-append_decimal, panicking-bytes_of
 pub from Rattle.core.crate.invariants.Powers {𝓁} use
     num-signed-powers-impl-i8-checked_pow, num-signed-powers-impl-i16-checked_pow,
     num-signed-powers-impl-i32-checked_pow, num-signed-powers-impl-i64-checked_pow,

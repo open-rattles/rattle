@@ -1,0 +1,52 @@
+# Every feature your project has or owes, one row each, next to what the
+# reference you compare with has for it (another app, a spec, an older
+# version). Append-only: change a row's state in place, never delete a row.
+# "No" is the only open state and this file is its only ledger; do not copy a
+# No row into TODO.yaml. Flip No to Yes only when the whole feature works and
+# a test proves it; partial work stays No with a reason. The owner states need
+# the owner's own words in owner_decision. Keep row_count and the counts equal
+# to the rows; see .github/scripts/functionality_checklist.py in the Open
+# Rattle repository for a checker you can copy.
+schema: functionality-checklist-v1
+document: FUNCTIONALITY-CHECKLIST
+enforced_by: "a functionality_checklist.py --check in CI keeps the counts and states honest"
+row_shapes:
+  rows: [id, area, feature, rust, openrattle]
+meta:
+  implementation_column: openrattle
+  reference_column: rust
+  allowed_states:
+    - "Yes"
+    - "No"
+    - "Owner don't need it"
+    - "Owner added function"
+    - "Owner override"
+    - "Others"
+  sole_open_state: "No"
+  areas: [notes, search]
+  row_count: 2
+  openrattle_state_counts:
+    "Yes": 1
+    "No": 1
+    "Owner don't need it": 0
+    "Owner added function": 0
+    "Owner override": 0
+    "Others": 0
+rows:
+  - id: notes-create
+    area: notes
+    feature: "Create a note with a title and a body"
+    rust: "A plain text editor saves a new file"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [src/api/routes.rt, src/store/save.rt]
+    test_file: src/api/tests.rt
+    test_name: a_new_note_is_listed
+    achieved_at: "2026-11-05"
+  - id: search-body
+    area: search
+    feature: "Find a note by a word in its body"
+    rust: "A plain text editor searches inside files"
+    openrattle: "No"
+    issue: 12
+    reason: "Only titles are searched today"

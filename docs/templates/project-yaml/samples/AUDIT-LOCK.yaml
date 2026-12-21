@@ -1,0 +1,9 @@
+# Release readiness. Set status to ready only when a release audit passed for
+# the exact commit being released.
+schema: audit-lock
+document: AUDIT-LOCK
+enforced_by: "the release workflow refuses to publish unless status is ready for the tagged commit"
+release_readiness:
+  status: ready
+  commit: 4f1c2a9
+  audited_by: the maintainers, 2026-12-01 (receipt audit-2026-12-01 in AUDIT-EVIDENCE.yaml)

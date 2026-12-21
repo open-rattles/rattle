@@ -1,0 +1,63 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// Two threads wake each other: a lock and a condition variable hold whose turn it is, and each side waits until it is
+// its own, takes it and hands it on, 2,000 times. Then eight threads count 20,000 times each under one lock. A wake
+// that is lost leaves a thread waiting for ever, which is a hang (the test run's time limit kills it); a wrong turn
+// or a lost increment is the wrong count.
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+
+const TURNS: u32 = 2_000;
+
+fn main() {
+    let pair = Arc::new((Mutex::new(0u32), Condvar::new()));
+    let other = pair.clone();
+    let handle = thread::spawn(move || {
+        let mut taken = 0u32;
+        while taken < TURNS {
+            let mut turn = other.0.lock();
+            while *turn != 1 {
+                turn = other.1.wait(turn);
+            }
+            *turn = 0;
+            taken += 1;
+            other.1.notify_all();
+        }
+        taken
+    });
+    let mut mine = 0u32;
+    while mine < TURNS {
+        let mut turn = pair.0.lock();
+        while *turn != 0 {
+            turn = pair.1.wait(turn);
+        }
+        *turn = 1;
+        mine += 1;
+        pair.1.notify_all();
+    }
+    let theirs = handle.join();
+    if mine != TURNS || theirs != TURNS {
+        println!("pingpong WRONG {} {}", mine, theirs);
+        std::process::exit(1);
+    }
+
+    let total = Arc::new(Mutex::new(0u64));
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let total = total.clone();
+        handles.push(thread::spawn(move || {
+            for _ in 0..20_000 {
+                *total.lock() += 1;
+            }
+        }));
+    }
+    for handle in handles {
+        handle.join();
+    }
+    if *total.lock() != 160_000 {
+        println!("pingpong WRONG count {}", *total.lock());
+        std::process::exit(2);
+    }
+    println!("pingpong ok");
+}
