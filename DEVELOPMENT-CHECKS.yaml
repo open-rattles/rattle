@@ -21,6 +21,7 @@ scripts:
   fork_table.py: Rebuilds the site's fork comparison table.
   free_ports.py: Refuses a test port taken from a dropped listener.
   functionality_checklist.py: Keeps FUNCTIONALITY-CHECKLIST.yaml honest.
+  indexnow.py: Tells search engines through IndexNow that the published site changed; never fails a publish.
   md_links.py: Fails a Markdown link to a repo file that is not there.
   mistakes.py: Fails a MISTAKES.yaml lesson whose guard does not exist.
   naming.py: Enforces NAMING.yaml (Rust or plain names only).
