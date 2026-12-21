@@ -49,9 +49,9 @@ meta:
   areas: [language, compiler, proofs, library, tooling, frontend, backend, cloud, platform, compute]
   columns: id / area / feature / rust / openrattle / origin / evidence / test_file / test_name / issue / reason / owner_decision / achieved_at
   checker: python3 -B .github/scripts/functionality_checklist.py --check
-  row_count: 346
+  row_count: 347
   openrattle_state_counts:
-    "Yes": 233
+    "Yes": 234
     "No": 107
     "Owner don't need it": 4
     "Owner added function": 1
@@ -1595,6 +1595,18 @@ rows:
     evidence: [stack/jobs/src/queue.rs, stack/jobs/src/cron.rs, stack/jobs/src/schedule.rs]
     test_file: stack/jobs/src/tests.rs
     test_name: a_queue_retries_failures_with_doubling_waits_and_shuts_down_gracefully
+    achieved_at: 2026-12-20
+  - id: backend-no-panic-handlers
+    area: backend
+    feature: "A handler that fails answers 500 without a panic, and a scan keeps handler code free of what panics"
+    rust: "clippy::unwrap_used and indexing_slicing, the no-panic crate, tower's CatchPanicLayer"
+    openrattle: "Yes"
+    issue: 69
+    origin: fork
+    evidence: [stack/no-panic, stack/server/src/fallible.rs]
+    test_file: stack/no-panic/src/tests.rs
+    test_name: a_test_only_item_in_the_middle_hides_only_itself
+    reason: "A program built with Rattle aborts on a panic, so catch_unwind and CatchPanicLayer cannot be had; server::fallible gives the same 500 without one, and no-panic is a lint (it does not find overflow or a panic in a callee), not a proof."
     achieved_at: 2026-12-20
 
   # ------------------------------------------------------------------
