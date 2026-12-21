@@ -311,6 +311,61 @@ stdout in place of the one in Rattle.json, and the build needs no network
   folders are named by package), `--sync` and `--respect-source-config` have nothing to
   act on yet.
 
+## Update
+
+```console
+$ cargo rattle update [NAME...] [--precise VERSION] [--recursive] [--dry-run] [--manifest-path FILE] [--index INDEX]
+```
+
+`update` takes newer versions of the packages in the `packages` of `Rattle.json` and
+writes `Rattle.lock.json` again. `Rattle.json` is the lock that a build reads (the RFC
+for packages: "`Rattle.json` is the lock file as well"), so the entries that move are
+rewritten there: `version`, `url` and `sha256`, as the index's record gives them. Every
+other key stays, and the file is written as `add` writes it (two-space indent). What a
+version requires is read from the index, whose records hold `requires` from the archive's
+own manifest, so no archive is downloaded.
+
+```console
+$ cargo rattle update
+cargo rattle: adding ascii 0.2.0
+cargo rattle: updating http 0.1.0 -> 0.1.1
+cargo rattle: wrote Rattle.json
+cargo rattle: wrote Rattle.lock.json (2 package(s))
+```
+
+It follows `cargo update` where it can:
+
+- **The bounds** are those of the RFC: a version is within them when it is compatible with
+  the one in the entry, which is the same first number, or the same first two while the
+  first is 0, and not older. Without `NAME`, every package goes to the newest such version
+  that is not yanked. A newer version outside the bounds is named, and left to you: change
+  `requires` and the entry by hand, as for a breaking update in Cargo.
+- **With `NAME`**, only those packages move. Another package moves only when a package that
+  moves needs it (a `requires` that its version does not meet), and then to the least
+  version that meets it, as the RFC's minimal version selection says, not the newest. A
+  package that nobody lists yet is added the same way. Cargo does the same: "Its transitive
+  dependencies are updated only if SPEC cannot be updated without them."
+- **`--recursive`** moves what `NAME` needs to its newest too.
+- **`--precise VERSION`** sets one package to one version, newer or older, within the
+  bounds. A yanked version is allowed, with a warning, as in Cargo.
+- **`--dry-run`** prints what would change and writes nothing.
+- **A version is skipped** when what it requires cannot be had within the bounds (a
+  package that is fixed, a first number that would change, or a package that the index
+  lacks). The next older version is tried. If nothing fits, `update` refuses, names the
+  requirement, and writes nothing.
+
+Where it differs, and why:
+
+- It never removes an entry. Cargo drops a package that nothing needs from `Cargo.lock`,
+  but a program that lists no `requires` needs all of its `packages`, so here the entry
+  stays and a note names it.
+- A `path` package, a package that the index does not have, and an entry whose `sha256` is
+  not the index's for its version are left as they are, and the line says why. `cargo rattle audit`
+  (planned in the RFC) is for the last one.
+- A yanked version that is locked is kept and never moved to another yanked one.
+- There is no `--workspace`, `--locked`, `--offline` or `--frozen`: a `Rattle.json` is one
+  program, and `--index` may be a folder, which needs no network.
+
 ## Design notes
 
 - **Package names are crate names.** `crates.bzl` accepts lowercase letters
@@ -389,6 +444,10 @@ $ python3 -m unittest discover -s tests -v
 `tests/test_test_command.py` covers `test`: the targets it picks, the filter, `--no-run`,
 the summary line and the exit statuses, against a fake `run_bazel` that records its
 calls (no test starts Bazel or the compiler).
+
+`tests/test_update.py` covers `update`: the bounds, yanked versions, what a version
+requires, `--precise`, `--recursive` and `--dry-run`, and that a refusal writes nothing. The index
+is a folder that each test fills.
 
 `tests/test_publish.py` covers `publish`, `yank` and `unyank`: each rule of the
 index that an entry can break has a package that breaks it and is refused with the
