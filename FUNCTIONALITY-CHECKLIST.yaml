@@ -1424,13 +1424,13 @@ rows:
     achieved_at: 2026-12-20
   - id: server-example-app
     area: backend
-    feature: "An example app: a page and a JSON API from the whole stack"
+    feature: "An example app: accounts, a page and a JSON API from the whole stack"
     rust: "axum examples"
     openrattle: "Yes"
     origin: fork
-    evidence: [stack/notes/src/lib.rs, stack/notes/src/main.rs]
+    evidence: [stack/notes/src/lib.rs, stack/notes/src/store.rs, stack/notes/src/main.rs]
     test_file: stack/notes/src/tests.rs
-    test_name: a_note_added_through_the_api_is_listed_and_shown
+    test_name: a_person_signs_up_and_keeps_notes_through_the_api
     achieved_at: 2026-12-20
   - id: server-keep-alive
     area: backend

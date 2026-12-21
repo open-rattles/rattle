@@ -16,3 +16,6 @@ output. It needs the compiler's objects of `std` for Windows, which `../build_ch
 limit on committed memory of a job object (the two thread tests that release memory), and `table_space` is passed to the link.
 `ulimit -s` and `ulimit -n` have no Windows equivalent; `deep_join` and `large_swap` pass without them, and `no_descriptors`
 uses up the handles of the process instead (about 16.7 million, 8 seconds).
+
+The larger suite, `tests/programs` and `tests/library`, is run the same way by [`../programs`](../programs/README.md), with this folder's
+`run.ps1` and `compare.py`.

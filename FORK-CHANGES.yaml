@@ -118,7 +118,7 @@ files:
   - {"path": "antt/docs/layout.md", "change": "edited", "why": "Describe the memory limit on Windows and macOS; `antt-elab` links `antt-process-sys` on Windows (#16)"}
   - {"path": "antt/docs/packaging.md", "change": "edited", "why": "What `antt-process-sys` asks on Windows and macOS, and of an open folder (#16)"}
   - {"path": "antt/crates/antt/tests/cli_flags.rs", "change": "edited", "why": "A test for `antt help NAME` with no such command (#130)"}
-  - {"path": "antt/README.md", "change": "edited", "why": "The `Bag` example in the form `antt fmt` writes (#135)"}
+  - {"path": "antt/README.md", "change": "edited", "why": "The `Bag` example in the form `antt fmt` writes (#135); A Downloads section for the release archives of antt"}
   - {"path": "antt/docs/images/example-dark.svg", "change": "edited", "why": "The `Bag` example in the form `antt fmt` writes (#135)"}
   - {"path": "antt/docs/images/example-light.svg", "change": "edited", "why": "The `Bag` example in the form `antt fmt` writes (#135)"}
   - {"path": "antt/docs/primer/src/Snippets.antt", "change": "edited", "why": "Drop three unused imports (#132)"}
@@ -328,20 +328,40 @@ files:
   - {"path": "rattle/compiler/backend/codegen/optimizing/passes/vector/proofs/Answers/Body/Memory/Joined.antt", "change": "edited", "why": "Answer `body-memory-joined-lanes_at-{b,c,d}-requires` by hand: `grind` no longer closes them since #217"}
   - {"path": "rattle/examples/zlib/benchmark/run.sh", "change": "edited", "why": "(#648)"}
   - {"path": "rattle/examples/zlib/benchmark/report.js", "change": "edited", "why": "Group the 11 Canterbury files from one archive as a single source when computing benchmark leads; see also #649"}
-  - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "Declare the modules `host`, `paths` and `windows_link`, which spell a source root for a Windows program (#291) and link one (#291)"}
-  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "Spell the source roots of the command line for a Windows program before parsing it (#291)"}
+  - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "Declare the modules `host`, `paths` and `windows_link`, which spell a source root for a Windows program (#291) and link one (#291); it lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "Spell the source roots of the command line for a Windows program before parsing it (#291); it lists `x86_64-windows` beside `x86_64-linux` (#291)"}
   - {"path": "rattle/compiler/driver/tests/BUILD.bazel", "change": "edited", "why": "The driver's tests depend on `//compiler/cli`, to test the spelling of source roots (#291)"}
   - {"path": "antt/tools/recursion-audit/allowed.txt", "change": "edited", "why": "Excuse `antt_matches::rec::together::one_part`, whose recursion through `together` is three levels at most: a part of a cut `mutual` block is not cut again"}
   - {"path": "rattle/NOTICE", "change": "edited", "why": "Name what is ported from or follows Rust's standard library for Windows: the four twins of `std::path`, the command-line parser, and the splitting and joining of path lists in `std::env` (#294)"}
   - {"path": "rattle/library/std/generate-linux.sh", "change": "edited", "why": "After it writes `src/os/linux.rt`, run the seam generator, so that the Windows twins `os/linux.windows.rt` and `intrinsics.windows.rt` are written in the same step (#294)"}
-  - {"path": "rattle/compiler/backend/codegen/src/lib.rt", "change": "edited", "why": "Modules `fills`, `program` and `system_calls` are public, for `compiler/backend/windows` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/src/lib.rt", "change": "edited", "why": "Modules `fills`, `program` and `system_calls` are public, for `compiler/backend/windows` (#294); it lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/bodies/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/build/assembled/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/build/beside/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/build/lanes/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/build/objects/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/build/specializing/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/build/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/codegen/common/assembly/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/codegen/quick/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/link/versions/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/passes/atomics/pass/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/passes/optimize/apply/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/passes/optimize/rewrite/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/passes/optimize/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/passes/prune/pass/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/passes/quick-specialize/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/passes/statics/pass/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/driver/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/proving/prover/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
   - {"path": "rattle/third_party/rust/compiler/cli/sparse/src/lib.rt", "change": "edited", "why": "It lists `x86_64-windows` beside `x86_64-linux` (#291)"}
   - {"path": "rattle/compiler/backend/codegen/src/program.rt", "change": "edited", "why": "`declare_main` and `byte_routines` are public, for `compiler/backend/windows` (#294)"}
   - {"path": "rattle/compiler/backend/codegen/src/fills.rt", "change": "edited", "why": "`unproved`, `check_short` and `holders` are public, for `compiler/backend/windows` (#294)"}
   - {"path": "rattle/compiler/backend/codegen/src/system_calls.rt", "change": "edited", "why": "`in_objects` is public, for `compiler/backend/windows` (#294)"}
   - {"path": "rattle/compiler/backend/link/src/lib.rt", "change": "edited", "why": "Modules `contents`, `elf`, `layout`, `parts`, `reach`, `section` and `stubs` are public, for `compiler/backend/windows` (#294); it lists `x86_64-windows` beside `x86_64-linux` (#291)"}
   - {"path": "rattle/compiler/backend/link/src/parts.rt", "change": "edited", "why": "The fields of `Parts` are public, for `compiler/backend/windows` (#294)"}
-  - {"path": "rattle/compiler/backend/runtime/src/lib.rt", "change": "edited", "why": "Module `inputs`, and `at`, `routine`, `settings`, `table_bytes`, `breakpoint`, `ud2` and the thread helpers `fill_in_pointers`, `load_locals_size` and `record_settings` are public, for `compiler/backend/windows` (#294)"}
+  - {"path": "rattle/compiler/backend/runtime/src/lib.rt", "change": "edited", "why": "Module `inputs`, and `at`, `routine`, `settings`, `table_bytes`, `breakpoint`, `ud2` and the thread helpers `fill_in_pointers`, `load_locals_size` and `record_settings` are public, for `compiler/backend/windows` (#294); it lists `x86_64-windows` beside `x86_64-linux` (#291)"}
   - {"path": "rattle/compiler/backend/runtime/src/fills.rt", "change": "edited", "why": "`make_tables` is public, for `compiler/backend/windows` (#294)"}
   - {"path": "rattle/compiler/backend/runtime/src/wanted.rt", "change": "edited", "why": "`Calls::has` is public, for `compiler/backend/windows` (#294)"}
   - {"path": "rattle/compiler/cli/src/stored.rt", "change": "edited", "why": "`load_crossings`, `load_reached` and `load_whole` are public, for `compiler/cli/link_windows` (#294)"}
@@ -522,4 +542,14 @@ files:
   - {"path": "rattle/library/core/proofs/Invariants.antt", "change": "edited", "why": "The proofs that #917's bounds messages need"}
   - {"path": "rattle/library/core/proofs/Numbers/Operators/Indices.antt", "change": "edited", "why": "The proofs that #917's bounds messages need"}
   - {"path": "rattle/examples/chunks/README.md", "change": "edited", "why": "Document the chunk specs, proofs, test limits and unproved termination of `between`"}
-  - {"path": "antt/README.md", "change": "edited", "why": "A Downloads section for the release archives of antt"}
+  - {"path": "rattle/compiler/resolve/src/headers/type_definition/repr.rt", "change": "edited", "why": "`repr(C)` on an enum whose variants have no fields: an `i32` tag (#229)"}
+  - {"path": "rattle/tests/language/tags/src/main.rt", "change": "edited", "why": "Test `repr(C)` and `repr(C, u8)` enums without fields (#229)"}
+  - {"path": "rattle/compiler/resolve/src/macros/whereabouts.rt", "change": "edited", "why": "Carry each `include_bytes!` file's bytes to expansion and write them as a `b\"...\"` literal (#231)"}
+  - {"path": "rattle/compiler/syntax/expand/src/splice.rt", "change": "edited", "why": "The `Bytes` question that `include_bytes!` asks (#231)"}
+  - {"path": "rattle/compiler/syntax/expand/src/splice/eager.rt", "change": "edited", "why": "Expand `include_bytes!` eagerly into a `b\"...\"` literal with `\\xNN` escapes (#231)"}
+  - {"path": "rattle/compiler/syntax/expand/src/writers.rt", "change": "edited", "why": "Name `include_bytes` as a built-in macro (#231)"}
+  - {"path": "rattle/library/core/src/prelude.rt", "change": "edited", "why": "Export `include_bytes!` from the prelude (#231)"}
+  - {"path": "rattle/library/std/src/lib.rt", "change": "edited", "why": "Re-export `include_bytes!` (#231)"}
+  - {"path": "rattle/library/third_party/rust/core/src/macros.rt", "change": "edited", "why": "Declare the built-in `include_bytes!` (#231)"}
+  - {"path": "rattle/tests/dialect/scopes/src/literals.rs", "change": "edited", "why": "Test `include_bytes!` on bytes that are not text (#231)"}
+  - {"path": "rattle/tests/unproved/sessions.sh", "change": "edited", "why": "Test an incremental rebuild after an included byte file changes (#231)"}
