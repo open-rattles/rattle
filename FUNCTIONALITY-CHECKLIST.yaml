@@ -51,8 +51,8 @@ meta:
   checker: python3 -B .github/scripts/functionality_checklist.py --check
   row_count: 351
   openrattle_state_counts:
-    "Yes": 242
-    "No": 100
+    "Yes": 243
+    "No": 99
     "Owner don't need it": 7
     "Owner added function": 1
     "Owner override": 0
@@ -1913,9 +1913,13 @@ rows:
     area: compute
     feature: "PyTorch operators written in Rattle (torch.library)"
     rust: "tch-rs"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 303
-    reason: "CPU example in rattle/examples/pytorch needs test_ops.py run against the joined Rattle library on x86-64 Linux."
+    origin: fork
+    evidence: [rattle/examples/pytorch/src/kernel.rs, rattle/examples/pytorch/rattle_ops.py]
+    test_file: rattle/examples/pytorch/test_ops.py
+    test_name: test_autograd_and_dispatch
+    achieved_at: 2026-12-22
   - id: lang-modules-visibility
     area: language
     feature: "Modules, use paths, glob imports and pub(crate) visibility"
