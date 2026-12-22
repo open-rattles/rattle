@@ -8,7 +8,7 @@ use crate::kernel;
 use crate::module::Module;
 use crate::names::Names;
 use base::ItemId;
-use foreign::{Abi, Crossing, Role};
+use foreign::{Abi, Crossing, Role, KERNEL_PREFIX};
 use limits::CompilationConfig;
 use mir::{Constant, Declaration};
 use mir_library::{Bodies, Declared, Library};
@@ -94,7 +94,9 @@ fn kernels_of(declarations: &[Declared]) -> Result<Vec<(String, ItemId)>, String
         let (Role::Entry, Some(symbol)) = (crossing.role(), crossing.symbol()) else {
             continue;
         };
+        // A `#[kernel]` has the prefix in the host's symbol only.
         let symbol = symbol.as_str();
+        let symbol = symbol.strip_prefix(KERNEL_PREFIX).unwrap_or(symbol);
         if crossing.abi() != Abi::C {
             return Err(refused(symbol, "it is `extern \"win64\"`, and a kernel is `extern \"C\"`"));
         }

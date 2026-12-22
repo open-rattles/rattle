@@ -105,7 +105,7 @@ rattle bodies --crate-name app --output app.bodies ... app.rt
 emit_ptx --crate-name app --output app.ptx app.bodies core.bodies
 ```
 
-A kernel is a `#[kernel] fn` of the first crate that returns nothing. `#[kernel]` exports a function under its own name with the C ABI, as `#[unsafe(no_mangle)] extern "C"` does, which makes a kernel too. Two kernels of a crate can't have one name. It takes numbers, bools and pointers, and a launch passes them in the order of the source. A pointer that the host passes has to lead to the device's memory. The module is for PTX 8.0 and `sm_70`, which drivers compile for that and every later GPU.
+A kernel is a `#[kernel] fn` of the first crate that returns nothing. `#[kernel]` makes a kernel with that name, with the C ABI, as `#[unsafe(no_mangle)] extern "C"` does, which makes a kernel too. In a program for the host, the symbol of a `#[kernel]` function has `rattle_kernel_` before the name, so that safe code can't take the place of a function of the C library. Two kernels of a crate can't have one name. It takes numbers, bools and pointers, and a launch passes them in the order of the source. A pointer that the host passes has to lead to the device's memory. The module is for PTX 8.0 and `sm_70`, which drivers compile for that and every later GPU.
 
 A thread learns its place in a launch from foreign functions that the crate declares, each as `safe fn NAME() -> u32` in an `unsafe extern "C"` block. The names are `rattle_gpu_thread_index_x`, `rattle_gpu_block_dim_x`, `rattle_gpu_block_index_x` and `rattle_gpu_grid_dim_x`, and the same for `y` and `z`. The threads of a block can share memory and wait for each other, and all threads can use atomic operations, through foreign functions too:
 
@@ -115,7 +115,7 @@ A thread learns its place in a launch from foreign functions that the crate decl
 
 The atomic operations are PTX's defaults: relaxed, and seen by all blocks. So they order nothing else.
 
-A kernel may call functions of any crate, and use structs, enums and arrays. An array that is indexed by a number that only the launch knows lies in the thread's own memory, at most 64 KiB of it, as do the structs in it. `emit_ptx` refuses a kernel that needs more, and says why: an enum that would have to lie there, recursion, a `dyn` or a function pointer, the heap, a static, the atomics of `core`, a vector, a 128-bit integer, saturating arithmetic, a signed division that wraps, the remainder of two floats, `round`, `minimum` and `maximum`. A panic stops the launch with an error. Threads that write what others use race, and nothing checks that.
+A kernel may call functions of any crate, and use structs, enums and arrays. An array that is indexed by a number that only the launch knows lies in the thread's own memory, as do the structs in it: each function may have at most 64 KiB of these, and 64 KiB more of variables that have an address. `emit_ptx` refuses a kernel that needs more. It also refuses, and says why: an enum that would have to lie there, recursion, a `dyn` or a function pointer, the heap, a static, the atomics of `core`, a vector, a 128-bit integer, saturating arithmetic, a signed division that wraps, the remainder of two floats, `round`, `minimum` and `maximum`. A panic stops the launch with an error. Threads that write what others use race, and nothing checks that.
 
 An operation gives the same bits as on the CPU, except for which NaN comes out where that is left open. `tests/ptx/run.py` compares the two on a GPU, which no CI job has.
 
