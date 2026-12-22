@@ -1,6 +1,6 @@
 //! Each host's file, refused values and stable output.
 
-use crate::{cloud_run, fly, kubernetes, App, DeployError};
+use crate::{cloud_run, container_apps, fly, kubernetes, App, DeployError};
 
 fn notes() -> App {
     App::new("notes", "ghcr.io/openrattleorg/notes:1.0").unwrap()
@@ -102,4 +102,57 @@ fn yaml_values_stay_strings_whatever_they_look_like() {
         assert!(run.contains(&format!("cloud.googleapis.com/location: \"{region}\"\n")), "{run}");
         assert_eq!(kube.matches(&format!(": \"{name}\"\n")).count(), 7, "{kube}");
     }
+}
+
+#[test]
+fn an_azure_app_is_written_as_the_command_reads_it() {
+    let yaml = container_apps::app_yaml(&notes().port(9000).unwrap().instances(0, 5).unwrap()).unwrap();
+    assert_eq!(
+        yaml,
+        "properties:
+  configuration:
+    ingress:
+      external: true
+      targetPort: 9000
+  template:
+    containers:
+    - name: \"notes\"
+      image: \"ghcr.io/openrattleorg/notes:1.0\"
+      env:
+      - name: \"PORT\"
+        value: \"9000\"
+      resources:
+        cpu: 0.25
+        memory: \"0.5Gi\"
+      probes:
+      - type: Startup
+        httpGet:
+          path: \"/health\"
+          port: 9000
+        periodSeconds: 3
+        failureThreshold: 10
+      - type: Liveness
+        httpGet:
+          path: \"/health\"
+          port: 9000
+        periodSeconds: 15
+    scale:
+      minReplicas: 0
+      maxReplicas: 5
+"
+    );
+}
+
+#[test]
+fn azure_gets_one_of_its_sizes_and_no_more_than_it_gives() {
+    let sizes = [(1, "0.25", "0.5Gi"), (513, "0.50", "1.0Gi"), (1536, "0.75", "1.5Gi"), (2048, "1.00", "2.0Gi")];
+    for (mb, cpu, memory) in sizes.into_iter().chain([(8192, "4.00", "8.0Gi")]) {
+        let yaml = container_apps::app_yaml(&notes().memory_mb(mb).unwrap()).unwrap();
+        assert!(yaml.contains(&format!("cpu: {cpu}\n        memory: \"{memory}\"")), "{mb}: {yaml}");
+    }
+    let big = notes().memory_mb(8193).unwrap();
+    assert_eq!(container_apps::app_yaml(&big), Err(DeployError::BadNumber("memory")));
+    let many = notes().instances(1, 1001).unwrap();
+    assert_eq!(container_apps::app_yaml(&many), Err(DeployError::BadNumber("instances")));
+    assert!(container_apps::app_yaml(&notes().instances(1, 1000).unwrap()).is_ok());
 }

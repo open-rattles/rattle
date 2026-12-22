@@ -1,12 +1,13 @@
 # deploy
 
-Deploy files for common container hosts, written from one description of the app: Fly.io's `fly.toml`, a Cloud Run service and a Kubernetes Deployment with its Service. Pair it with the image from [`cloud`](../cloud/README.md). Tracking: [#286](https://github.com/openrattleorg/rattle/issues/286).
+Deploy files for common container hosts, written from one description of the app: Fly.io's `fly.toml`, a Cloud Run service, an Azure Container Apps app and a Kubernetes Deployment with its Service. Pair it with the image from [`cloud`](../cloud/README.md). Tracking: [#286](https://github.com/openrattleorg/rattle/issues/286).
 
 ```sh
 stack/test.sh deploy                       # builds $STACK_OUT/deploy too
 $STACK_OUT/deploy fly notes ghcr.io/you/notes:1.0 > fly.toml && fly deploy
 $STACK_OUT/deploy cloud-run notes ghcr.io/you/notes:1.0 > service.yaml && gcloud run services replace service.yaml
 $STACK_OUT/deploy kubernetes notes ghcr.io/you/notes:1.0 | kubectl apply -f -
+$STACK_OUT/deploy container-apps notes ghcr.io/you/notes:1.0 > app.yaml && az containerapp create --name notes --resource-group GROUP --environment ENVIRONMENT --yaml app.yaml
 ```
 
 From code, set more than the defaults (port 8080, `/health`, 256 MB, one to three instances):

@@ -3,9 +3,10 @@
 //! `deploy`: deploy files for common container hosts, written from one
 //! description of the app. See issue #286.
 //!
-//! Owns: `App`, its checks (`app`), and the three writers: Fly.io's
-//! `fly.toml` (`fly`), a Cloud Run service (`cloud_run`) and a Kubernetes
-//! Deployment with its Service (`kubernetes`). Never absorbs: building or
+//! Owns: `App`, its checks (`app`), and the four writers: Fly.io's
+//! `fly.toml` (`fly`), a Cloud Run service (`cloud_run`), an Azure Container
+//! Apps app (`container_apps`) and a Kubernetes Deployment with its Service
+//! (`kubernetes`). Never absorbs: building or
 //! pushing the image (`cloud/Containerfile`), calling a host's API, or
 //! secrets (the host keeps them; a file here never holds one).
 //!
@@ -19,6 +20,7 @@
 
 mod app;
 pub mod cloud_run;
+pub mod container_apps;
 pub mod fly;
 pub mod kubernetes;
 
