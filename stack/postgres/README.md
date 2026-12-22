@@ -1,6 +1,6 @@
 # postgres
 
-A blocking PostgreSQL client for the Rattle back end, on `std::net`. It connects, signs in with SCRAM-SHA-256, runs statements through the extended query protocol and ends the session in order. Every decision lives in pure modules with no I/O (`message`, `frontend`, `scram`, `login`, `exchange`, `row`, `param`, `reuse`), so they can be proved; what remains in `lib.rs` is a small amount of trusted I/O (the socket, the deadlines, the system's random bytes on Unix). Tracking: [#282](https://github.com/openrattleorg/rattle/issues/282).
+A blocking PostgreSQL client for the Rattle back end, on `std::net`. It connects, signs in with SCRAM-SHA-256, runs statements through the extended query protocol and ends the session in order. Every decision lives in pure modules with no I/O (`message`, `frontend`, `scram`, `login`, `exchange`, `row`, `param`, `value`, `reuse`), so they can be proved; what remains in `lib.rs` is a small amount of trusted I/O (the socket, the deadlines, the system's random bytes on Unix). Tracking: [#282](https://github.com/openrattleorg/rattle/issues/282).
 
 **There is no TLS yet ([#271](https://github.com/openrattleorg/rattle/issues/271)).** Everything, the password proof included, crosses the network readable, so use it on a private network, never across the internet. Because of that, a server that asks for a clear-text or an MD5 password is refused with an error that says why, and the password is never sent.
 
@@ -27,12 +27,68 @@ db.close()?;
 |---|---|
 | `Connection::connect` | Start-up (protocol 3.0, `client_encoding=UTF8`), then sign in. One deadline, `connect_timeout`, covers connecting and signing in |
 | `query`, `execute` | `Parse`, `Bind`, `Describe`, `Execute`, `Sync` in one write. The SQL is one statement with `$1`, `$2`, ...; the values are sent in `Bind`, each with its own length, in text format. There is no function that builds SQL from values, and a NUL byte in the SQL is refused. `execute` returns the count from the command tag |
-| `ToParam` | Strings, `bool`, the integer types, `&T` and `Option<T>` (`None` is NULL). A bare NULL has no type for the server to guess: write `$1::int` |
-| `Rows`, `Row` | Columns (name and type OID), rows, the command tag. `Row::get` gives `Option<&[u8]>` (`None` is NULL), `get_text`, `get_i32`, `get_i64` and `get_bool` read it and say `BadValue` when it does not fit |
+| `ToParam` | Strings, `bool`, the integer types, `f64`, `Bytea`, `Date`, `TimestampTz`, `Vec<T>` (a one-dimensional array), `&T` and `Option<T>` (`None` is NULL). A bare NULL has no type for the server to guess: write `$1::int` |
+| `Rows`, `Row` | Columns (name and type OID), rows, the command tag. `Row::get` gives `Option<&[u8]>` (`None` is NULL), `get_text`, `get_i32`, `get_i64` and `get_bool` read it and say `BadValue` when it does not fit; `value` adds `get_f64`, `get_bytea`, `get_date`, `get_timestamptz` and `get_array` |
 | `transaction` | `BEGIN`, and a guard that `ROLLBACK`s when dropped. `commit` says `RolledBack` when the transaction had failed and the server rolled it back instead. One inside another is refused |
+| `migrate` | Schema migrations: an ordered list of (version, name, SQL) from the caller, a `schema_migrations` table recording each applied one with the SHA-256 of its SQL, one transaction per migration and its record, and an advisory lock so two processes do not migrate at once (see below) |
 | `close` | `Terminate`; a dropped connection sends it too |
 | `Pool` | Connections kept for reuse, with a size limit and a wait limit (see below) |
 | `Error` | `Connect`, `Timeout`, `Io`, `Protocol`, `TooLarge`, `Unsupported`, `Auth`, `Server` (with the SQLSTATE, message, detail, hint and position), `BadRequest`, `NoColumn`, `BadValue`, `RolledBack`, `Unusable` |
+
+## Text conversions
+
+Beyond plain text, the `value` module converts `f64`, `bytea`, `date`,
+`timestamptz` and one-dimensional arrays, as parameters (`ToParam`) and from
+rows (the `Row` getters). The formats are PostgreSQL's own text output, so
+what the client sends is what the server reads back and what it reads is what
+the server wrote; malformed text is `Error::BadValue`, which leaves the
+connection usable.
+
+- `f64` (`float8`): Rust's own text form of the value, which reads back the
+  same value but never uses exponent notation (a large value is written out
+  in full decimal), with `NaN`, `Infinity` and `-Infinity` for the
+  non-finite values. `row.get_f64(i)` reads it. Reading refuses text that
+  overflows to an infinity (PostgreSQL's float8 input reports it out of
+  range); only the spellings of an infinity itself read as one.
+- `bytea`: the hex format, `\x` and two lowercase hex digits per byte (the
+  server's default `bytea_output`); the escape format is refused. `Bytea` is
+  the type; `row.get_bytea(i)` reads it.
+- `date`: the ISO output `YYYY-MM-DD`, with ` BC` for a year before 1 AD and
+  `infinity`/`-infinity`. The year stays in PostgreSQL's range, 4713 BC to
+  5874897 AD, and the day must exist; `Date::new` checks both.
+  `row.get_date(i)` reads it.
+- `timestamptz`: `YYYY-MM-DD HH:MM:SS`, an optional fraction of one to six
+  digits (the server removes trailing zeros) scaled to microseconds, then
+  the UTC offset `+HH`, `+HH:MM` or `+HH:MM:SS` (`-` for west) — the civil
+  time in the session's time zone with its offset (`+05:30` is 19800
+  seconds) — plus `infinity`/`-infinity`. Only AD dates are read: a ` BC`
+  value is refused, and the year stays in 1 to 294276 AD — the AD part of
+  PostgreSQL's `timestamptz` range, which the docs give as 4713 BC to 294276
+  AD (below `date`'s 5874897 AD). `TimestampTz` keeps the
+  civil time and the offset as printed; `row.get_timestamptz(i)` reads it.
+  `TimestampTz::from_unix_micros(i64)` builds the instant `micros`
+  microseconds after 1970-01-01 00:00:00 UTC (offset zero, if in range), and
+  `unix_micros()` gives them back (`None` for the infinities and for an
+  instant past `i64::MAX` microseconds after 1970, which the top of
+  PostgreSQL's range is); both use integer arithmetic only.
+- Arrays: `{e1,e2,...}` (`{}` is empty), a NULL element is the unquoted word
+  `NULL` in any letter case, and an element is double-quoted when it is empty,
+  contains `{}`, `,`, `"`, `\` or white space, or is the word `NULL`; a
+  backslash escapes the next character inside quotes and in unquoted
+  elements alike. `Vec<T>` is a parameter for the scalar types `T` (each
+  element's own text form, `None` a NULL element; a `Vec` of arrays is not a
+  parameter) and `row.get_array::<T>(i)` reads a `Vec<Option<T>>` (the outer
+  `None` is SQL NULL, each inner `None` a NULL element). Only one dimension:
+  a nested `{` is refused, an empty unquoted element (`{a,}`, `{,}`) is
+  refused (the server never writes one — it quotes an empty string as
+  `""`), and the reader refuses an element type that is itself an array.
+
+`Date` and `TimestampTz` keep their fields private (`DateDay` and `CivilTime`
+have no public fields): a caller builds one only through the checked
+constructor (`Date::new`, `TimestampTz::new`), and reads the fields through
+getters (`year()`, `month()`, `day()`, and for `TimestampTz` also `hour()`,
+`minute()`, `second()`, `microsecond()`, `offset_seconds()`), so a day that
+does not exist or a year the server refuses cannot be constructed.
 
 ## A pool of connections
 
@@ -68,6 +124,26 @@ What it promises:
 - Bad settings (a size of 0, a time of zero) are an error from `Pool::new`, not a panic.
 
 The module doc of `pool` cites the rules of r2d2, Go's `database/sql` and deadpool that these follow, and lists each property with its test. The decisions (what to do next, keep or close, too old or not) are in `reuse`, with no I/O and a clock that is a parameter.
+
+## Schema migrations
+
+`migrate` (module `migrate`) applies an ordered list of migrations that the caller gives it:
+
+```rust
+use postgres::migrate::{migrate, Migration};
+
+let migrations = [
+    Migration { version: 1, name: "create_users", sql: "CREATE TABLE users (id BIGINT PRIMARY KEY, name TEXT)" },
+    Migration { version: 2, name: "index_users_name", sql: "CREATE INDEX users_name ON users (name)" },
+];
+let applied = migrate(&mut db, &migrations)?;   // the versions it applied, in order
+```
+
+- The list is a version, a name and one statement of SQL each. Versions must be strictly increasing; an empty name or SQL, or a duplicated or out-of-order version, is refused before anything is sent.
+- Each applied migration is recorded in a `schema_migrations` table (created if needed) together with the SHA-256 of its SQL text (`crypto::sha256`, as lower-case hex, with `\r\n` read as `\n`). The migration and its record run in one transaction: if either fails, both are rolled back.
+- An advisory lock (`pg_advisory_lock`) keeps two processes from migrating at once. It is released explicitly when the connection is usable, and by the session ending otherwise.
+- It refuses to run when the connection is already inside a transaction, when an applied migration's SQL text changed (the stored hash no longer matches), when the database has a version the list lacks, or when a version that was not applied is older than one that was. Migrations already applied with an unchanged text are skipped.
+- The migration SQL runs as written, with no values bound to it; the record's values travel in `Bind`, never inside the SQL.
 
 ## Signing in
 
@@ -112,7 +188,7 @@ Looking up a host name has no deadline (`std` cannot bound it); an address needs
 
 ## Not here yet
 
-TLS, COPY (refused, and the connection becomes unusable), notifications (`LISTEN`/`NOTIFY` messages are ignored safely, never delivered), binary formats, cancelling a statement, prepared statements that live beyond one call, `Parse` with parameter types, sending several statements in one call, float, bytea, date and array conversions, the other authentication methods (Kerberos, GSS, SSPI, clear-text, MD5).
+TLS, COPY (refused, and the connection becomes unusable), notifications (`LISTEN`/`NOTIFY` messages are ignored safely, never delivered), binary formats, cancelling a statement, prepared statements that live beyond one call, `Parse` with parameter types, sending several statements in one call, the other authentication methods (Kerberos, GSS, SSPI, clear-text, MD5).
 
 ```sh
 stack/test.sh postgres
