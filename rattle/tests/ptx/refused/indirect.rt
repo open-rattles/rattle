@@ -1,0 +1,20 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A call through a function pointer.
+
+#![targets("x86_64-linux", "x86_64-windows")]
+
+fn double(value: u32) -> u32 {
+    value.wrapping_mul(2)
+}
+
+fn triple(value: u32) -> u32 {
+    value.wrapping_mul(3)
+}
+
+#[kernel]
+pub unsafe fn indirect(out: *mut u32, which: u32) {
+    let chosen: fn(u32) -> u32 = if which == 0 { double } else { triple };
+    unsafe { *out = chosen(21) };
+}

@@ -1,0 +1,10 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_library")
+
+# What a `#[kernel]` is written with. Nothing in this crate is proved, and only kernels may use it (see src/lib.rt).
+rattle_library(
+    name = "gpu",
+    proved = False,
+)

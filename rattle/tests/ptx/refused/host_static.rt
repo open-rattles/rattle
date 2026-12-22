@@ -1,0 +1,13 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A static of the host.
+
+#![targets("x86_64-linux", "x86_64-windows")]
+
+static TABLE: [u32; 4] = [1, 2, 3, 4];
+
+#[kernel]
+pub unsafe fn host_static(out: *mut *const u32) {
+    unsafe { *out = TABLE.as_ptr() };
+}

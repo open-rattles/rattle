@@ -1,0 +1,36 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A call through a trait object.
+
+#![targets("x86_64-linux", "x86_64-windows")]
+
+pub trait Doubles {
+    fn double(&self, value: u32) -> u32;
+}
+
+#[derive(Drop)]
+pub struct Twice;
+
+impl Doubles for Twice {
+    fn double(&self, value: u32) -> u32 {
+        value.wrapping_mul(2)
+    }
+}
+
+#[derive(Drop)]
+pub struct Thrice;
+
+impl Doubles for Thrice {
+    fn double(&self, value: u32) -> u32 {
+        value.wrapping_mul(3)
+    }
+}
+
+/// Which code runs is known only at the launch.
+#[kernel]
+pub unsafe fn dynamic(out: *mut u32, which: u32) {
+    let (twice, thrice) = (Twice, Thrice);
+    let object: &dyn Doubles = if which == 0 { &twice } else { &thrice };
+    unsafe { *out = object.double(21) };
+}

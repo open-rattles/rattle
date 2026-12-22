@@ -1,0 +1,10 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A host's pointer is not the device's.
+
+#![targets("x86_64-linux", "x86_64-windows")]
+
+pub fn pointer(numbers: *mut f32) -> gpu::DevicePtr<f32> {
+    gpu::DevicePtr { address: numbers }
+}
