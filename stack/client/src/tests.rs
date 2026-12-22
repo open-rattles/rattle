@@ -754,3 +754,4 @@ fn looking_up_a_host_has_the_deadline_too() {
 }
 mod websocket;
 mod pool;
+mod proxy;

@@ -2,7 +2,8 @@
 //!
 //! Owns: `send`, which connects, writes one request and reads the answer,
 //! and `open`, which gives the head and leaves the body to be read as it
-//! arrives (a stream of events).
+//! arrives (a stream of events). `send_via` and `open_via` do the same
+//! through a forward proxy (`proxy`), with the target in absolute-form.
 //! `websocket::connect` opens a WebSocket over the same connecting code.
 //! `pool::Pool` keeps idle connections and sends over them, reusing a
 //! connection only when the answer was read whole, is HTTP/1.1, neither
@@ -22,7 +23,8 @@
 //!
 //! Everything it decides is in the pure modules: `url` reads a URL,
 //! `request` writes the request bytes, `response` reads the head and finds the
-//! end of the body; chunks are decoded by `http::chunked`. What stays here is trusted I/O.
+//! end of the body, `proxy` holds a forward proxy address; chunks are decoded
+//! by `http::chunked`. What stays here is trusted I/O.
 //!
 //! The properties it keeps, tested in `tests.rs`: the answer is the same
 //! whether bytes arrive all at once or one at a time; a body that ends early
@@ -39,11 +41,13 @@
 //! them today; contracts come when a file is renamed to `.rt`.
 
 pub mod pool;
+pub mod proxy;
 pub mod request;
 pub mod response;
 pub mod url;
 pub mod websocket;
 
+use proxy::Proxy;
 use request::Request;
 use url::Url;
 use http::chunked::Decoder;
@@ -111,19 +115,33 @@ pub enum Error {
 
 /// Sends `request` and reads the final answer.
 pub fn send(request: &Request, options: &Options) -> Result<Response, Error> {
+    send_via(request, None, options)
+}
+
+/// `send` through `proxy`, when there is one: connects to the proxy and
+/// writes the target in absolute-form.
+pub fn send_via(request: &Request, proxy: Option<&Proxy>, options: &Options) -> Result<Response, Error> {
     let deadline = Instant::now().checked_add(options.timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
-    let stream = connect(request.url(), deadline)?;
+    let stream = match proxy {
+        Some(p) => connect_to(p.host(), p.port(), deadline)?,
+        None => connect(request.url(), deadline)?,
+    };
     let mut within = Within { stream, deadline };
     // A server may answer, with 413 say, and close before it has read the
     // whole body. The writing fails then, but the answer is there to read.
-    let written = within.write_all(&request.to_bytes()).map_err(failure);
+    let written = within.write_all(&request.write_to(proxy)).map_err(failure);
     let answer = receive(&mut within, request.method(), options);
     if answer.is_err() { written.and(answer) } else { answer }
 }
 
 /// Connects to the host of `url` by `deadline`, trying each address.
 fn connect(url: &Url, deadline: Instant) -> Result<TcpStream, Error> {
-    let (host, port) = (url.host.clone(), url.port);
+    connect_to(&url.host, url.port, deadline)
+}
+
+/// Connects to `host`:`port` by `deadline`, trying each address.
+fn connect_to(host: &str, port: u16, deadline: Instant) -> Result<TcpStream, Error> {
+    let host = host.to_string();
     let mut addresses = resolve(deadline, move || (host.as_str(), port).to_socket_addrs().map(Iterator::collect))?.into_iter();
     let mut failed = io::ErrorKind::NotFound;
     loop {
@@ -192,10 +210,19 @@ impl Read for Body {
 /// read of the body waits at most that long. A chunked answer is refused:
 /// ask for a stream that is written until the connection closes.
 pub fn open(request: &Request, options: &Options) -> Result<Opened, Error> {
+    open_via(request, None, options)
+}
+
+/// `open` through `proxy`, when there is one: connects to the proxy and
+/// writes the target in absolute-form.
+pub fn open_via(request: &Request, proxy: Option<&Proxy>, options: &Options) -> Result<Opened, Error> {
     let deadline = Instant::now().checked_add(options.timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
-    let stream = connect(request.url(), deadline)?;
+    let stream = match proxy {
+        Some(p) => connect_to(p.host(), p.port(), deadline)?,
+        None => connect(request.url(), deadline)?,
+    };
     let mut within = Within { stream, deadline };
-    within.write_all(&request.to_bytes()).map_err(failure)?;
+    within.write_all(&request.write_to(proxy)).map_err(failure)?;
     let (head, _, early) = read_head(&mut within, options)?;
     let (stream, left) = match framing(request.method(), &head, options)? {
         Framing::None => (None, Some(0)),
