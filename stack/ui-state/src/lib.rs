@@ -20,6 +20,7 @@ pub mod events;
 pub mod files;
 pub mod forms;
 pub mod globals;
+pub mod i18n;
 pub mod keyed;
 pub mod layouts;
 pub mod lifecycle;
@@ -35,12 +36,15 @@ pub mod resource;
 pub mod router;
 pub mod runtime;
 pub mod selector;
+pub mod shortcuts;
 pub mod signals;
 pub mod sorted;
 pub mod stores;
 pub mod suspense;
 pub mod testing;
+pub mod timers;
 pub mod transfer;
+pub mod window;
 
 #[cfg(test)]
 mod tests;
