@@ -34,7 +34,7 @@ const answer = (status, body) => ({
   json: async () => JSON.parse(typeof body === "string" ? body : JSON.stringify(body)),
 });
 const repo = (f) => ({
-  full_name: f.name, fork: true, stargazers_count: f.stars, forks_count: f.forks ?? 0,
+  full_name: f.name, fork: !f.outside, stargazers_count: f.stars, forks_count: f.forks ?? 0,
   pushed_at: f.pushed_at, created_at: "2026-12-01T00:00:00Z", default_branch: f.branch ?? "main",
 });
 const github = (path, run) => {
@@ -56,10 +56,12 @@ const github = (path, run) => {
     const all = [...w.upstream.people, ...own];
     return answer(200, all.slice((m[2] - 1) * 100, m[2] * 100));
   }
-  if ((m = path.match(/^\/repos\/([^/]+\/[^/]+)\/compare\/main\.\.\.([^:]+):([^:]+):([^?]+)\?per_page=100&page=(\d+)$/))) {
-    // another fork against our main: its own commits, written by its own people in turn
-    if (m[1] !== w.ours.name) return answer(500, "measured against " + m[1]);
-    const f = find(`${m[2]}/${m[3]}`);
+  if ((m = path.match(/^\/repos\/([^/]+\/[^/]+)\/compare\/(?:main\.\.\.([^:]+):([^:]+):|[0-9a-f]{40}\.\.\.)([^?:]+)\?per_page=100&page=(\d+)$/))) {
+    // another fork against our main, or a repository that is no fork inside itself: its own commits, written by its own
+    // people in turn
+    if (m[2] && m[1] !== w.ours.name) return answer(500, "measured against " + m[1]);
+    const f = find(m[2] ? `${m[2]}/${m[3]}` : m[1]);
+    if (f && !f.outside !== Boolean(m[2])) return answer(404, { message: "Not Found" }); // no compare across networks
     if (!f || (f.branch ?? "main") !== m[4]) return answer(404, { message: "Not Found" });
     const all = Array.from({ length: f.ahead }, (_, i) => {
       const p = f.people[i % f.people.length];
@@ -75,7 +77,7 @@ const github = (path, run) => {
     return answer(200, { ahead_by: f.ahead, behind_by: 0, total_commits: f.ahead, commits: [] });
   }
   if ((m = path.match(/^\/repos\/[^/]+\/[^/]+\/forks\?sort=oldest&per_page=(\d+)&page=(\d+)$/))) {
-    const all = [w.ours, ...forks].map(repo);
+    const all = [w.ours, ...forks.filter((f) => !f.outside)].map(repo);
     return answer(200, all.slice((m[2] - 1) * m[1], m[2] * m[1]));
   }
   if (path.startsWith("/search/issues?")) {
@@ -221,8 +223,8 @@ class Collect(unittest.TestCase):
     def test_a_quiet_run_spends_few_calls(self):
         got = play(world(SMALL), runs=6, token="tok")
         last = got["runs"][-1]
-        # us, the two tracked forks, one sweep page, one search: nothing is measured again
-        self.assertEqual(len(last["asked"]), 5)
+        # us, the two tracked forks, the one that is no fork, one sweep page, one search: nothing is measured again
+        self.assertEqual(len(last["asked"]), 6)
         self.assertFalse([a for a in last["asked"] if "/compare/" in a["url"] or "/contributors" in a["url"]])
 
     def test_new_commits_a_gone_fork_and_a_new_leader_show_up(self):
@@ -253,6 +255,26 @@ class Collect(unittest.TestCase):
         self.assertEqual(play(many, runs=3, token="tok")["stored"]["forks"]["rows"][1],
                          {"name": "big/rattle", "ahead": 250, "contributors": 7, "stars": 0})
         self.assertNotIn("Z@q", json.dumps(got["stored"]))  # no email address is kept
+
+    def test_a_repository_that_is_no_fork_on_github_is_counted_inside_itself(self):
+        # GitHub's list of forks lacks it, and no compare reaches it from our main: the job knows its name and the
+        # commit its own work is counted from.
+        kin = "rattle-foundation/rattle"
+        w = world([dict(f) for f in SMALL] + [fork(kin, 250, ("a", "b", "c"), stars=11, outside=True)])
+        got = play(w, runs=9, token="tok", changes=[
+            {"at": 5, "name": OURS, "set": {"ahead": 1029, "pushed_at": "2026-12-20T12:20:00Z"}},
+            {"at": 7, "name": kin, "set": {"ahead": 260, "pushed_at": "2026-12-20T12:30:00Z"}}])
+        self.assertTrue(all(r["ok"] for r in got["runs"]), [r["reason"] for r in got["runs"]])
+        rows = lambda i: got["runs"][i]["wrote"]["forks"]["rows"]
+        self.assertEqual(rows(4)[:2], [{"name": OURS, "ahead": 1028, "contributors": 22, "stars": 24},
+                                       {"name": kin, "ahead": 250, "contributors": 3, "stars": 11}])
+        compared = lambda i: [a["url"] for a in got["runs"][i]["asked"] if f"/{kin}/compare/" in a["url"]]
+        self.assertFalse(compared(5) + compared(6))  # a commit of ours changes nothing for it
+        self.assertTrue(compared(7))
+        self.assertEqual(rows(8)[1]["ahead"], 260)
+        # gone, it leaves the table and stops nothing
+        without = play(world(SMALL), runs=3, token="tok")
+        self.assertNotIn(kin, [r["name"] for r in without["stored"]["forks"]["rows"]])
 
     def test_a_github_failure_writes_nothing_and_keeps_the_last_file(self):
         good = play(world(SMALL), runs=3, token="tok")["stored"]

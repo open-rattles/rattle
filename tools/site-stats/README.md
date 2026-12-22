@@ -72,6 +72,8 @@ GitHub starts a timed workflow late, and in December 2026 ran this one every thr
 
 For Open Rattle, commits ahead is GitHub's `ahead_by` for upstream's default branch against ours, and contributors are the people with commits on ours who have none on upstream's, bots left out. Every other fork is measured against our main instead: a fork that merged our work would otherwise be credited with our commits and our people. Ours holds every upstream commit, so what is left is the fork's own work: its `ahead_by` against our main, and the distinct authors of those commits (an account, else an email held only for the count), bots left out.
 
+A repository that carries Rattle on without being a fork on GitHub is in no list of forks, and GitHub compares no commit across from ours to it. Such a repository is one line in `OUTSIDE` (`src/stats.js`, and the same line in `.github/scripts/fork_table.py`): its name and the commit that its own work is counted from. That commit's parents are the last commits it shares with our main, which `git merge-base --is-ancestor PARENT main` shows. When we take work from it later, or it takes ours, the line needs a newer commit.
+
 ## The support tables
 
 A pull request that finishes a feature sets its row in `FUNCTIONALITY-CHECKLIST.yaml` to `Yes` and names its test, which CI checks. Nothing else is needed: the next run after the merge makes every support table again, and the README and the page both show the feature as done. The README's text changes only when a table is added, renamed or removed, and CI fails (`support_matrix.py --check`) until it is made again. If the tables cannot be made, the numbers are still pushed and the run fails.

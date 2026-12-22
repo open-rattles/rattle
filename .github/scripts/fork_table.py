@@ -36,6 +36,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 UPSTREAM = "anthropics/rattle"
 OURS = "openrattleorg/rattle"
+# Repositories that carry Rattle on but are no fork on GitHub, each with the commit its own work is counted from: the
+# commit's parents are the last commits it shares with our main. tools/site-stats/src/stats.js has the same list.
+OUTSIDE = {"rattle-foundation/rattle": "7496cf850870bc1eed63213f7cfb502f10c04598"}
 START, END = "<!-- forks:start -->", "<!-- forks:end -->"
 STATS_START, STATS_END = "<!-- stats:start -->", "<!-- stats:end -->"
 TOP = 10
@@ -109,6 +112,21 @@ def measure(fork, upstream_pushed, ours):
         return None
     return {"name": fork["full_name"], "ahead": len(commits),
             "contributors": len(authors(commits)), "stars": fork["stargazers_count"]}
+
+
+def measure_outside(name, base, ours):
+    """The same for a repository that is no fork on GitHub, compared inside itself with the commit `base`, or None if it
+    is gone or has nothing new."""
+    try:
+        repo = gh(f"repos/{name}")
+        pages = gh_pages(f"repos/{name}/compare/{base}...{repo['default_branch']}?per_page=100")
+    except subprocess.CalledProcessError:
+        return None
+    commits = [c for page in pages for c in page["commits"] if c["sha"] not in ours]
+    if not commits:
+        return None
+    return {"name": repo["full_name"], "ahead": len(commits),
+            "contributors": len(authors(commits)), "stars": repo["stargazers_count"]}
 
 
 def own_commits(repo):
@@ -205,6 +223,7 @@ def main(argv):
     commits = own_commits(repo)
     shas = {c["sha"] for c in commits}
     others = [r for f in forks if f["full_name"] != OURS and (r := measure(f, up["pushed_at"], shas))]
+    others += [r for name, base in OUTSIDE.items() if (r := measure_outside(name, base, shas))]
     rows = rank([measure_ours(repo, commits)] + others)[:TOP]
     bad = problems(rows)
     for msg in bad:

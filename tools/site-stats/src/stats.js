@@ -18,6 +18,12 @@
 
 export const OURS = "openrattleorg/rattle";
 export const UPSTREAM = "anthropics/rattle";
+// Repositories that carry Rattle on but are no fork on GitHub, so the list of forks lacks them and GitHub compares no
+// commit across from our repository to theirs. Each is measured inside itself, from the commit named here: its parents
+// are the last commits it shares with our main. .github/scripts/fork_table.py has the same list.
+export const OUTSIDE = {
+  "rattle-foundation/rattle": "7496cf850870bc1eed63213f7cfb502f10c04598",
+};
 export const VERSION = 1;
 export const LIMITS = {
   withToken: 38, // GitHub calls a run with a token
@@ -192,7 +198,8 @@ const writers = (commits, logins, names, path) => {
 // upstream, with upstream's own authors taken off. Every other fork is
 // measured against our main: one that merged our work would otherwise be
 // credited with our commits and our contributors, and ours holds every
-// upstream commit, so what is left is the fork's own work. Returns "gone"
+// upstream commit, so what is left is the fork's own work. A repository in
+// OUTSIDE is measured from the commit named there. Returns "gone"
 // when the fork or its branch no longer exists, false when there was no
 // room to finish, true when the entry is now measured.
 const measure = async (gh, state, name, entry) => {
@@ -225,7 +232,9 @@ const measure = async (gh, state, name, entry) => {
   let ahead = 0;
   for (let page = 1; page <= LIMITS.people; page += 1) {
     if (gh.core < 1) return false;
-    const path = `/repos/${OURS}/compare/${mine.branch}...${owner}:${repo}:${entry.branch}?per_page=100&page=${page}`;
+    const range = Object.hasOwn(OUTSIDE, name) ? `/repos/${name}/compare/${OUTSIDE[name]}...${entry.branch}`
+      : `/repos/${OURS}/compare/${mine.branch}...${owner}:${repo}:${entry.branch}`;
+    const path = `${range}?per_page=100&page=${page}`;
     const cmp = await gh.get(path, { gone: true });
     if (cmp === undefined) return "gone";
     need(isObject(cmp) && isCount(cmp.ahead_by) && Array.isArray(cmp.commits) && cmp.commits.length <= 100, path);
@@ -240,10 +249,11 @@ const measure = async (gh, state, name, entry) => {
   return true;
 };
 
-// Measured since it, and what it is measured against, last moved.
+// Measured since it, and what it is measured against, last moved. What a
+// repository in OUTSIDE is measured against never moves.
 const clean = (state, entry, name) =>
   entry.ahead !== null && entry.measured === entry.pushed_at && state.upstream !== null &&
-  entry.base === (name === OURS ? state.upstream.pushed_at : state.tracked[OURS]?.pushed_at);
+  (Object.hasOwn(OUTSIDE, name) || entry.base === (name === OURS ? state.upstream.pushed_at : state.tracked[OURS]?.pushed_at));
 
 // Keeps ours and the best LIMITS.tracked - 1 others.
 const trim = (state) => {
@@ -265,7 +275,7 @@ const refresh = async (gh, state, name, now) => {
   const entry = state.tracked[name];
   const path = `/repos/${name}`;
   const repo = await gh.get(path, { gone: true });
-  if (repo === undefined || (isObject(repo) && repo.fork !== true)) {
+  if (repo === undefined || (isObject(repo) && repo.fork !== true && !Object.hasOwn(OUTSIDE, name))) {
     delete state.tracked[name];
     return;
   }
@@ -321,6 +331,20 @@ const drain = async (gh, state, now) => {
   }
 };
 
+// Puts the repositories that no sweep finds into the queue, as each sweep begins. False when no call is left for it.
+const queueOutside = async (gh, state) => {
+  for (const name of Object.keys(OUTSIDE)) {
+    if (state.tracked[name] || state.queue.some((q) => q.name === name)) continue;
+    if (gh.core < 1) return false;
+    const path = `/repos/${name}`;
+    const repo = await gh.get(path, { gone: true });
+    if (repo === undefined || (isObject(repo) && repo.full_name !== name)) continue; // gone, or moved: the line is old
+    need(isObject(repo) && isBranch(repo.default_branch) && isStamp(repo.pushed_at) && isCount(repo.stargazers_count), path);
+    state.queue.push({ name, branch: repo.default_branch, pushed_at: repo.pushed_at, stars: repo.stargazers_count });
+  }
+  return true;
+};
+
 // The sweep over every fork of upstream, oldest first so the pages do not
 // shift as new forks arrive. A fork joins the queue when it was pushed
 // after the last sweep began (the first sweep: after upstream's last push,
@@ -329,7 +353,10 @@ const sweep = async (gh, state, now) => {
   const s = state.sweep;
   for (let n = 0; n < LIMITS.sweepPages; n += 1) {
     if (gh.core < 1 || state.queue.length > LIMITS.queue - LIMITS.perPage) return;
-    if (s.started === null) s.started = now;
+    if (s.started === null) {
+      if (!(await queueOutside(gh, state)) || gh.core < 1) return;
+      s.started = now;
+    }
     const since = s.since ?? state.upstream.pushed_at;
     const path = `/repos/${UPSTREAM}/forks?sort=oldest&per_page=${LIMITS.perPage}&page=${s.page}`;
     const list = await gh.get(path);

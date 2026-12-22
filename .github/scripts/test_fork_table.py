@@ -53,6 +53,27 @@ class ForkTable(unittest.TestCase):
         self.assertIsNone(none)
         self.assertTrue(all(p.startswith(f"repos/{ft.UPSTREAM}/compare/main...") for p in asked), asked)
 
+    def test_a_repository_that_is_no_fork_is_compared_inside_itself(self):
+        asked = []
+        commit = lambda sha, login: {"sha": sha, "author": {"login": login, "type": "User"}, "commit": {"author": {"email": "e"}}}
+        repo = {"full_name": "k/rattle", "default_branch": "main", "stargazers_count": 11}
+        real, one = ft.gh_pages, ft.gh
+        ft.gh = lambda path: repo
+        ft.gh_pages = lambda path: asked.append(path) or [{"commits": [commit("o1", "us")]}, {"commits": [commit("k1", "kay"), commit("k2", "kay")]}]
+        try:
+            got = ft.measure_outside("k/rattle", "a" * 40, {"o1"})
+            none = ft.measure_outside("k/rattle", "a" * 40, {"o1", "k1", "k2"})
+        finally:
+            ft.gh_pages, ft.gh = real, one
+        self.assertEqual(got, {"name": "k/rattle", "ahead": 2, "contributors": 1, "stars": 11})
+        self.assertIsNone(none)
+        self.assertEqual(set(asked), {f"repos/k/rattle/compare/{'a' * 40}...main?per_page=100"})
+
+    def test_the_page_and_the_job_know_the_same_repositories(self):
+        job = (ft.ROOT / "tools/site-stats/src/stats.js").read_text(encoding="utf-8")
+        block = re.search(r"export const OUTSIDE = \{\n(.*?)\n\};", job, re.S).group(1)
+        self.assertEqual(dict(re.findall(r'"([^"]+)": "([0-9a-f]{40})",', block)), ft.OUTSIDE)
+
     def test_ours_are_our_commits_less_upstreams_with_no_compare_across_networks(self):
         # Works the same once our repository is no longer a fork: no compare between the two is asked.
         asked = []
