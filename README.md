@@ -108,7 +108,7 @@ Platforms down, capabilities across. Each cell shows how many of its features wo
 | **Google TPU** | 🟡 0&nbsp;of&nbsp;1 <sub>features · via StableHLO · [#24]</sub> | 🟡 0&nbsp;of&nbsp;8 <sub>features · [#24]</sub> |
 | **AWS Trainium / Inferentia** | 🟡 0&nbsp;of&nbsp;1 <sub>features · via StableHLO · [#24]</sub> | 🟡 0&nbsp;of&nbsp;8 <sub>features · [#24]</sub> |
 | **Python** | 🟡 0&nbsp;of&nbsp;1 <sub>features · wheels · [#26]</sub> | 🟡 0&nbsp;of&nbsp;8 <sub>features · the Rattle code · [#26]</sub> |
-| **PyTorch** | 🟡 0&nbsp;of&nbsp;1 <sub>features · torch.library operators · [#26]</sub> | 🟡 0&nbsp;of&nbsp;8 <sub>features · the operator · [#26]</sub> |
+| **PyTorch** | 🟢 1&nbsp;of&nbsp;1 <sub>features · torch.library operators · [#26]</sub> | 🟡 0&nbsp;of&nbsp;8 <sub>features · the operator · [#26]</sub> |
 
 **Across the stack**
 

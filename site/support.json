@@ -77,7 +77,7 @@
           ["dev", "via StableHLO", 24, {"rows": ["compute-tpu-trainium"]}],
           ["dev", "via StableHLO", 24, {"rows": ["compute-tpu-trainium"]}],
           ["dev", "wheels", 26, {"rows": ["python-extension"]}],
-          ["dev", "torch.library operators", 26, {"rows": ["python-pytorch-ops"]}]]},
+          ["yes", "torch.library operators", 26, {"rows": ["python-pytorch-ops"]}]]},
         {"capability": "Proofs reach", "cells": [
           ["dev", "the kernel", 22, {"areas": ["proofs"]}],
           ["dev", "", 22, {"areas": ["proofs"]}],
