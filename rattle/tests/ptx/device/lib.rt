@@ -1,0 +1,39 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The kernels of the end-to-end test, written with `gpu`.
+
+#![targets("x86_64-linux", "x86_64-windows")]
+
+use gpu::{DevicePtr, DeviceSlice};
+
+/// Adds two arrays.
+///
+/// # Safety
+///
+/// Each pointer leads to `n` numbers in the device's memory, and nothing else uses those of `out`.
+#[kernel]
+pub unsafe fn vector_add(a: DevicePtr<f32>, b: DevicePtr<f32>, out: DevicePtr<f32>, n: u32) {
+    let index = gpu::index_x();
+    if index < n {
+        let at = index as usize;
+        unsafe { out.write(at, a.read(at) + b.read(at)) };
+    }
+}
+
+/// `y = a * x + y`, through slices, which leave the indices past the end alone.
+///
+/// # Safety
+///
+/// Each pointer leads to `n` numbers in the device's memory, and nothing else uses those of `y`.
+#[kernel]
+pub unsafe fn saxpy(a: f32, x: DevicePtr<f32>, y: DevicePtr<f32>, n: u32) {
+    let x = unsafe { DeviceSlice::new(x, n) };
+    let y = unsafe { DeviceSlice::new(y, n) };
+    let index = gpu::index_x();
+    if let Some(value) = x.get(index) {
+        if let Some(old) = y.get(index) {
+            unsafe { y.set(index, a * value + old) };
+        }
+    }
+}

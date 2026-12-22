@@ -1,0 +1,245 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a `#[kernel]` is written with: its thread's place in the launch, the barrier of its block, and pointers into the
+//! device's memory that are not pointers of the host.
+//!
+//! **Nothing here is proved.** `emit_ptx` knows the functions declared below by name and writes each as one PTX
+//! instruction. A crate that uses this one is only for a GPU: it cannot be linked into a program of the host.
+//!
+//! A kernel takes its arrays as [`DevicePtr`]s. Nothing makes one from a pointer or a reference of the host, so the
+//! compiler refuses to hand a kernel a host's memory from Rattle. A launch gives it the address of a buffer of the
+//! device.
+
+#![targets("x86_64-linux", "x86_64-windows")]
+
+unsafe extern "C" {
+    safe fn rattle_gpu_thread_index_x() -> u32;
+    safe fn rattle_gpu_thread_index_y() -> u32;
+    safe fn rattle_gpu_thread_index_z() -> u32;
+    safe fn rattle_gpu_block_dim_x() -> u32;
+    safe fn rattle_gpu_block_dim_y() -> u32;
+    safe fn rattle_gpu_block_dim_z() -> u32;
+    safe fn rattle_gpu_block_index_x() -> u32;
+    safe fn rattle_gpu_block_index_y() -> u32;
+    safe fn rattle_gpu_block_index_z() -> u32;
+    safe fn rattle_gpu_grid_dim_x() -> u32;
+    safe fn rattle_gpu_grid_dim_y() -> u32;
+    safe fn rattle_gpu_grid_dim_z() -> u32;
+    safe fn rattle_gpu_sync_threads();
+}
+
+/// This thread's number in its block, along x.
+#[inline]
+pub fn thread_index_x() -> u32 {
+    rattle_gpu_thread_index_x()
+}
+
+/// This thread's number in its block, along y.
+#[inline]
+pub fn thread_index_y() -> u32 {
+    rattle_gpu_thread_index_y()
+}
+
+/// This thread's number in its block, along z.
+#[inline]
+pub fn thread_index_z() -> u32 {
+    rattle_gpu_thread_index_z()
+}
+
+/// The threads of a block along x.
+#[inline]
+pub fn block_dim_x() -> u32 {
+    rattle_gpu_block_dim_x()
+}
+
+/// The threads of a block along y.
+#[inline]
+pub fn block_dim_y() -> u32 {
+    rattle_gpu_block_dim_y()
+}
+
+/// The threads of a block along z.
+#[inline]
+pub fn block_dim_z() -> u32 {
+    rattle_gpu_block_dim_z()
+}
+
+/// This block's number in the grid, along x.
+#[inline]
+pub fn block_index_x() -> u32 {
+    rattle_gpu_block_index_x()
+}
+
+/// This block's number in the grid, along y.
+#[inline]
+pub fn block_index_y() -> u32 {
+    rattle_gpu_block_index_y()
+}
+
+/// This block's number in the grid, along z.
+#[inline]
+pub fn block_index_z() -> u32 {
+    rattle_gpu_block_index_z()
+}
+
+/// The blocks of the grid along x.
+#[inline]
+pub fn grid_dim_x() -> u32 {
+    rattle_gpu_grid_dim_x()
+}
+
+/// The blocks of the grid along y.
+#[inline]
+pub fn grid_dim_y() -> u32 {
+    rattle_gpu_grid_dim_y()
+}
+
+/// The blocks of the grid along z.
+#[inline]
+pub fn grid_dim_z() -> u32 {
+    rattle_gpu_grid_dim_z()
+}
+
+/// This thread's number among all the threads of a launch, along x. It wraps past `u32::MAX`.
+#[inline]
+pub fn index_x() -> u32 {
+    block_index_x().wrapping_mul(block_dim_x()).wrapping_add(thread_index_x())
+}
+
+/// Waits until every thread of the block is here. All of them have to reach the same call, or the launch hangs or does
+/// worse.
+#[inline]
+pub fn sync_threads() {
+    rattle_gpu_sync_threads()
+}
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// A number that a kernel reads and writes in the device's memory.
+pub trait DeviceElement: Copy + sealed::Sealed {}
+
+impl sealed::Sealed for u8 {}
+impl DeviceElement for u8 {}
+impl sealed::Sealed for i8 {}
+impl DeviceElement for i8 {}
+impl sealed::Sealed for u16 {}
+impl DeviceElement for u16 {}
+impl sealed::Sealed for i16 {}
+impl DeviceElement for i16 {}
+impl sealed::Sealed for u32 {}
+impl DeviceElement for u32 {}
+impl sealed::Sealed for i32 {}
+impl DeviceElement for i32 {}
+impl sealed::Sealed for u64 {}
+impl DeviceElement for u64 {}
+impl sealed::Sealed for i64 {}
+impl DeviceElement for i64 {}
+impl sealed::Sealed for f32 {}
+impl DeviceElement for f32 {}
+impl sealed::Sealed for f64 {}
+impl DeviceElement for f64 {}
+
+/// The address of numbers in the device's memory. A kernel gets one as a parameter; no other code can make one.
+#[repr(C)]
+pub struct DevicePtr<T> {
+    address: *mut T,
+}
+
+impl<T> Clone for DevicePtr<T> {
+    #[inline]
+    fn clone(&self) -> DevicePtr<T> {
+        *self
+    }
+}
+
+impl<T> Copy for DevicePtr<T> {}
+
+impl<T: DeviceElement> DevicePtr<T> {
+    /// The number `index` places on.
+    ///
+    /// # Safety
+    ///
+    /// The memory holds more than `index` numbers from here, and no thread writes this one at the same time.
+    #[inline]
+    pub unsafe fn read(self, index: usize) -> T {
+        unsafe { *self.address.add(index) }
+    }
+
+    /// Writes the number `index` places on.
+    ///
+    /// # Safety
+    ///
+    /// The memory holds more than `index` numbers from here, and no other thread reads or writes this one at the same
+    /// time.
+    #[inline]
+    pub unsafe fn write(self, index: usize, value: T) {
+        unsafe { *self.address.add(index) = value }
+    }
+}
+
+/// Numbers in the device's memory and how many there are, so that an index past them is not used.
+pub struct DeviceSlice<T> {
+    start: DevicePtr<T>,
+    length: u32,
+}
+
+impl<T> Clone for DeviceSlice<T> {
+    #[inline]
+    fn clone(&self) -> DeviceSlice<T> {
+        *self
+    }
+}
+
+impl<T> Copy for DeviceSlice<T> {}
+
+impl<T: DeviceElement> DeviceSlice<T> {
+    /// The `length` numbers from `start`.
+    ///
+    /// # Safety
+    ///
+    /// The memory holds `length` numbers from `start`, for as long as the slice is used.
+    #[inline]
+    pub unsafe fn new(start: DevicePtr<T>, length: u32) -> DeviceSlice<T> {
+        DeviceSlice { start, length }
+    }
+
+    #[inline]
+    pub fn len(self) -> u32 {
+        self.length
+    }
+
+    #[inline]
+    pub fn is_empty(self) -> bool {
+        self.length == 0
+    }
+
+    /// The number at `index`, or `None` past the end. A thread that writes it at the same time breaks what `set` asks.
+    #[inline]
+    pub fn get(self, index: u32) -> Option<T> {
+        if index < self.length {
+            // SAFETY: `new` was told that the memory holds `length` numbers.
+            Some(unsafe { self.start.read(index as usize) })
+        } else {
+            None
+        }
+    }
+
+    /// Writes the number at `index` and says whether there is one.
+    ///
+    /// # Safety
+    ///
+    /// No other thread reads or writes this number at the same time.
+    #[inline]
+    pub unsafe fn set(self, index: u32, value: T) -> bool {
+        if index < self.length {
+            // SAFETY: `new` was told that the memory holds `length` numbers, and the caller answers for the threads.
+            unsafe { self.start.write(index as usize, value) };
+            true
+        } else {
+            false
+        }
+    }
+}

@@ -1,0 +1,14 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A static of each thread of the host.
+
+#![targets("x86_64-linux", "x86_64-windows")]
+
+#[thread_local]
+static COUNT: u32 = 0;
+
+#[kernel]
+pub unsafe fn thread_local(out: *mut u32) {
+    unsafe { *out = COUNT };
+}
