@@ -395,3 +395,10 @@ fn a_final_answer_with_its_body_arrives_during_the_wait() {
     // The body was never sent: the server read only the head.
     assert!(server.join().unwrap().ends_with(b"\r\n\r\n"));
 }
+
+#[test]
+fn a_pooled_request_does_not_ask_for_100_continue() {
+    let request = Request::new("POST", "http://h/").unwrap().body(b"x").expect_continue();
+    assert!(!String::from_utf8(request.to_bytes_keep_alive()).unwrap().contains("Expect"));
+    assert!(String::from_utf8(request.to_bytes()).unwrap().contains("Expect: 100-continue\r\n"));
+}

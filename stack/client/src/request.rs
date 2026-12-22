@@ -7,8 +7,9 @@
 //! or a field value with a control byte (CR, LF, NUL, ...), is refused when
 //! it is given, and `Host`, `Content-Length`, `Transfer-Encoding` and
 //! `Connection` are written by this module and never taken from the caller;
-//! `Content-Length` is the body's real length; every request says
-//! `Connection: close`. A request that opts into `Expect: 100-continue`
+//! `Content-Length` is the body's real length; `to_bytes` says
+//! `Connection: close`, while `to_bytes_keep_alive` leaves the connection
+//! open (HTTP/1.1 defaults to persistent, RFC 9112 section 9.3). A request that opts into `Expect: 100-continue`
 //! (RFC 9110 section 10.1.1) writes the field and can give its head and
 //! body separately, so `lib.rs` can send the head first and wait for the
 //! interim answer before the body.
@@ -72,6 +73,11 @@ impl Request {
         &self.method
     }
 
+    /// Whether the request carries a body.
+    pub fn has_body(&self) -> bool {
+        !self.body.is_empty()
+    }
+
     pub fn url(&self) -> &Url {
         &self.url
     }
@@ -84,26 +90,45 @@ impl Request {
     /// The request line, fields and blank line, without the body. A request
     /// that opted into `Expect: 100-continue` says so here.
     pub fn head_bytes(&self) -> Vec<u8> {
+        self.head(true, true)
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.write(true, true)
+    }
+
+    /// The request bytes for a connection the pool keeps open: the same
+    /// request, but without `Connection: close` (RFC 9112 section 9.3:
+    /// HTTP/1.1 defaults to a persistent connection). It never asks for
+    /// `100 Continue`: the pool sends the body at once.
+    pub fn to_bytes_keep_alive(&self) -> Vec<u8> {
+        self.write(false, false)
+    }
+
+    fn write(&self, close: bool, expect: bool) -> Vec<u8> {
+        let mut bytes = self.head(close, expect);
+        bytes.extend_from_slice(&self.body);
+        bytes
+    }
+
+    fn head(&self, close: bool, expect: bool) -> Vec<u8> {
         let mut out = format!("{} {} HTTP/1.1\r\nHost: {}\r\n", self.method, self.url.target, self.url.authority());
         for (name, value) in &self.headers {
             out.push_str(&format!("{name}: {value}\r\n"));
         }
         // RFC 9110 section 10.1.1: never for a request without content.
-        if self.expect_continue && !self.body.is_empty() {
+        if expect && self.expect_continue && !self.body.is_empty() {
             out.push_str("Expect: 100-continue\r\n");
         }
         // RFC 9110 section 8.6: POST and PUT say so even when the body is empty.
         if !self.body.is_empty() || self.method == "POST" || self.method == "PUT" {
             out.push_str(&format!("Content-Length: {}\r\n", self.body.len()));
         }
-        out.push_str("Connection: close\r\n\r\n");
+        if close {
+            out.push_str("Connection: close\r\n");
+        }
+        out.push_str("\r\n");
         out.into_bytes()
-    }
-
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = self.head_bytes();
-        bytes.extend_from_slice(&self.body);
-        bytes
     }
 }
 

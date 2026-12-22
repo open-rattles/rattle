@@ -106,6 +106,13 @@ fn a_new_app_bundles_cleanly_with_its_pages_on_the_hashed_assets() {
     let sheet = fs::read_to_string(bundled.out.join("assets").join(bundled.manifest.get("style.css").unwrap())).unwrap();
     assert!(sheet.len() < source.len() && !sheet.contains('\n'), "not minified:\n{sheet}");
     assert_eq!(assets::css::minify(source.as_bytes()).as_deref(), Some(sheet.as_bytes()));
+    // So are the scripts.
+    for name in ["app.js", "label.js"] {
+        let source = fs::read(app.join("assets").join(name)).unwrap();
+        let script = fs::read(bundled.out.join("assets").join(bundled.manifest.get(name).unwrap())).unwrap();
+        assert_eq!(assets::js::minify(&source).as_deref(), Some(script.as_slice()), "{name} is not minified");
+        assert!(script.len() < source.len(), "{name} is no smaller");
+    }
     // label.js is only imported by app.js: the import map sends it on.
     let map = html.find("<script type=\"importmap\">").expect("no import map");
     assert!(html[map..].contains(&format!("\"/assets/label.js\":\"/assets/{}\"", bundled.manifest.get("label.js").unwrap())));
@@ -220,6 +227,19 @@ fn comments_declarations_and_script_text_are_left_alone() {
     assert!(out.ends_with("<script src=\"assets/app.111.js\"></script>"), "{out}");
     assert!(out.contains("<!-- <img src=\"assets/gone.png\"> -->"));
     assert!(out.contains("'<img src=\"assets/gone.png\">'"));
+
+    // Only a delimited end tag ends the text: `</scripture>` does not.
+    let script = "<script>const x = '</scripture><img src=\"assets/gone.png\">';</script>";
+    assert_eq!(page::rewrite(script, hashes, None).unwrap(), script);
+
+    let style = "<style>p::before { content: '</styleguide><a href=\"assets/gone.css\">'; }</style>";
+    assert_eq!(page::rewrite(style, hashes, None).unwrap(), style);
+
+    for end in ["</script>", "</script >", "</script/>", "</ScRiPt>"] {
+        let html = format!("<script>1</scripture><img src=\"assets/gone.png\">;2{end}<img src=\"assets/app.js\">");
+        let expected = format!("<script>1</scripture><img src=\"assets/gone.png\">;2{end}<img src=\"assets/app.111.js\">");
+        assert_eq!(page::rewrite(&html, hashes, None).unwrap(), expected, "{end}");
+    }
 }
 
 #[test]
