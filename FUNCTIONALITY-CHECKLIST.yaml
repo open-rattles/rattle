@@ -1747,6 +1747,7 @@ rows:
     rust: "Tier 1"
     openrattle: "No"
     issue: 21
+    reason: "`bootstrap`, the compiler without its optimizer and prover, builds itself and `rattle` there, to the same bytes as on a Mac (rattle/bootstrap/linux-arm64/check_host.py). `rattle` itself needs AnTT's library for Linux and has not been tested there. An x86-64 Linux VM runs everything."
   - id: platform-compiler-macos
     area: platform
     feature: "The Rattle compiler runs on macOS on Apple silicon"
