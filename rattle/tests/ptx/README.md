@@ -42,4 +42,4 @@ The driver compiles the PTX, with an optimizer of its own. If a kernel is right 
 
 - Races. Nothing looks for threads that write what others use, or for a barrier that not all of them reach.
 - Atomic operations, shared memory and barriers in random kernels. Only `run.py` and `programs.py` have them.
-- What `emit_ptx` refuses. The generator avoids three things that it refused when this was written: `checked_mul` and `overflowing_mul`, a reference to a constant (`x.cmp(&5)`), and a larger table of constants (one of 64 numbers).
+- What `emit_ptx` refuses. The generator avoids three things that it refused when this was written: `checked_mul` and `overflowing_mul`, a reference to a constant (`x.cmp(&5)`), and a larger table of constants (one of 64 numbers). It also never writes anything that may panic, such as an `assert!` or an `unwrap`.
