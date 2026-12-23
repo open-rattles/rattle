@@ -158,6 +158,31 @@ CONTROLS = [
     (G, "            if j.get(\"runner_name\") or j.get(\"steps\"):\n                return \"red\"\n",
         "            if j.get(\"runner_name\") and not j.get(\"steps\"):\n                return \"red\"\n",
      "test_automerge_gate", "test_a_job_cut_off_by_its_time_limit_is_red"),
+    # The bot waits for the whole run, which ends hours after ci-ok (MISTAKES.yaml verdict-waits-for-whole-run).
+    (G, "        if not finished(run) and not (gate and finished(gate[0])):\n", "        if not finished(run):\n",
+     "test_automerge_gate", "test_a_running_run_with_ci_ok_done_decides_main"),
+    # A ci-ok that is still running is taken for a verdict.
+    (G, "        if not finished(run) and not (gate and finished(gate[0])):\n", "        if not finished(run) and not gate:\n",
+     "test_automerge_gate", "test_a_run_whose_ci_ok_is_still_to_come_says_nothing"),
+    # A run that is still going ends the search for one with a verdict.
+    (G, "any(finished(r) and says_something(r, repo) for r in got)", "any(says_something(r, repo) for r in got)",
+     "test_automerge_gate", "test_a_page_with_only_a_running_run_is_read_past"),
+    # A check run that a re-run replaced still counts (MISTAKES.yaml stale-duplicate-check-counts).
+    (G, '    for r in sorted(runs, key=lambda r: r["id"]):\n', '    for r in runs:\n',
+     "test_automerge_gate", "test_an_older_cancelled_run_of_a_check_is_superseded"),
+    # GitHub's late `mergeable` flag holds the PR (MISTAKES.yaml lazy-api-field-read-as-fact).
+    (G, '            or pr.get("mergeable") is False:\n', '            or pr.get("mergeable") is not True:\n',
+     "test_automerge_gate", "test_an_unknown_mergeable_flag_is_not_a_hold"),
+    # A commit with no account passes as the author's (MISTAKES.yaml unknown-identity-passes).
+    (G, "        if cid not in allowed:", "        if cid is not None and cid not in allowed:",
+     "test_automerge_gate", "test_a_commit_with_no_account_is_held"),
+    # `sorry` holds every kind of file (MISTAKES.yaml soundness-regex-on-all-files).
+    (G, '(path.endswith(".lean") and SORRY.search(line))', "SORRY.search(line)",
+     "test_automerge_gate", "test_sorry_in_a_python_comment_is_not_an_axiom"),
+    # The rule for axioms and --unproved reads Lean files only.
+    (G, 'if not is_md and (AXIOM.search(line) or (path.endswith(".lean") and SORRY.search(line))):',
+     'if path.endswith(".lean") and (AXIOM.search(line) or SORRY.search(line)):',
+     "test_automerge_gate", ("test_axiom_is_held", "test_an_unproved_switch_in_a_script_is_held")),
     # The bot tells its own checklist branch that a first contribution waits for a maintainer
     # (MISTAKES.yaml bot-greets-its-own-branch).
     ("scripts/automerge_bot.py", "        if own_branch(raw):\n", "        if False:\n",

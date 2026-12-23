@@ -36,7 +36,8 @@ REASONS = {
     "objection": "it carries the `hold` label or a review asks for changes",
     "threads": "a review conversation is still open: resolve it, or a maintainer will",
     "author": "the author is blocked or is a bot",
-    "identity": "a commit is authored by someone other than the PR's author",
+    "identity": "a commit is authored by someone other than the PR's author, or by an email "
+                "that belongs to no GitHub account (set git config user.email to your GitHub address)",
     "owned": "it touches a path with an owner in .github/CODEOWNERS (the trusted base, CI, tools, site or a root file)",
     "mode": "it adds, removes or changes the mode of a symlink, submodule or executable file",
     "build-file": "it changes a build, dependency or toolchain file",
@@ -88,7 +89,9 @@ GENERATED = {RECONCILE_FILE}
 
 LINK = re.compile(r"https?://([A-Za-z0-9.-]+)")
 OPAQUE = re.compile(r"[A-Za-z0-9+/=_-]{120,}")
-AXIOM = re.compile(r"^\s*(pub\s+)?axiom\b|\"axioms\"|--unproved|\bsorry\b")
+AXIOM = re.compile(r"^\s*(pub\s+)?axiom\b|\"axioms\"|--unproved")
+# Only Lean knows `sorry`; in a script or a lesson it is an English word.
+SORRY = re.compile(r"\bsorry\b")
 MAX_LINE = 500
 
 
@@ -175,10 +178,15 @@ def says_something(run, repo):
             and run.get("conclusion") not in ("cancelled", "skipped"))
 
 
-def main_runs(page_of, repo, pages=5):
-    """Finished runs of main, newest first, read until one says something.
+def finished(thing):
+    """A run or a job that GitHub no longer runs. Old records carry no status."""
+    return thing.get("status", "completed") == "completed"
 
-    page_of(n) is page n of the finished runs. Pushes to main share one
+
+def main_runs(page_of, repo, pages=5):
+    """Runs of main, newest first, read until a finished one says something.
+
+    page_of(n) is page n of the runs, in any state. Pushes to main share one
     group, so a push that is still waiting when the next one comes ends
     cancelled; on a busy day one page can hold nothing else, and stopping
     there would call main red though a finished run lies on the next page.
@@ -187,7 +195,7 @@ def main_runs(page_of, repo, pages=5):
     for n in range(1, pages + 1):
         got = page_of(n)
         runs += got
-        if not got or any(says_something(r, repo) for r in got):
+        if not got or any(finished(r) and says_something(r, repo) for r in got):
             break
     return runs
 
@@ -232,11 +240,15 @@ def main_verdict(runs, repo, jobs_of):
     main_red(), and a push to main is judged from that commit
     (ci_queue.py passed_base()).
 
-    runs: finished workflow runs newest first; jobs_of(run_id) lists a run's
-    jobs. A cancelled run says nothing, and neither does one that failed only
-    because a machine never came (verdict()): the run before it decides, and
-    ci_slots.py pump starts another run on main. A real failure is red until
-    a later run passes.
+    runs: workflow runs newest first, in any state; jobs_of(run_id) lists a
+    run's jobs. The verdict is there as soon as ci-ok has finished: advisory
+    jobs can keep the run itself open for hours after that. A run whose ci-ok
+    is still to come says nothing yet. A cancelled run says nothing, and
+    neither does one that failed only because a machine never came
+    (verdict()): the run before it decides, and ci_slots.py pump starts
+    another run on main. A real failure is red until a later run passes. With
+    no verdict in the newest VERDICT_READS runs that could have one the answer
+    is (None, None).
     """
     reads = 0
     for run in runs:
@@ -246,7 +258,10 @@ def main_verdict(runs, repo, jobs_of):
             break
         reads += 1
         jobs = jobs_of(run["id"])
-        if not any(j.get("name") == "ci-ok" for j in jobs):
+        gate = [j for j in jobs if j.get("name") == "ci-ok"]
+        if not finished(run) and not (gate and finished(gate[0])):
+            continue
+        if not gate:
             return ("green" if run.get("conclusion") == "success" else "red"), run.get("head_sha")
         said = verdict(jobs)
         if said is not None:
@@ -459,9 +474,25 @@ def file_reasons(f, ctx):
         for m in LINK.finditer(line):
             if m.group(1).lower().rstrip(".") not in ctx["known_hosts"]:
                 out.add("link")
-        if not is_md and AXIOM.search(line):
+        if not is_md and (AXIOM.search(line) or (path.endswith(".lean") and SORRY.search(line))):
             out.add("axiom")
     return out
+
+
+def newest_checks(runs):
+    """The newest check run per (app, name): a re-run replaces the run before it.
+
+    A commit keeps every check run it ever had, so a cancelled run that a
+    re-run replaced would hold the PR for ever. Ids rise with time; a newer
+    failing run still holds. A newer green run may replace an older red one
+    because only a change under .github/ can add a job with the same name,
+    and such a change is held as `owned`.
+    """
+    newest = {}
+    for r in sorted(runs, key=lambda r: r["id"]):
+        newest[((r.get("app") or {}).get("slug"), r["name"])] = r
+    return [{"name": r["name"], "status": r["status"], "conclusion": r.get("conclusion"),
+             "app": (r.get("app") or {}).get("slug")} for r in newest.values()]
 
 
 def checks_reasons(checks):
@@ -507,7 +538,10 @@ def judge(pr, files, checks, ctx):
     if not policy["enabled"] or ctx.get("switch") != "on":
         reasons.add("off")
     if pr.get("draft") or pr.get("state") != "open" or pr.get("base_ref") != "main" \
-            or pr.get("mergeable") is not True:
+            or pr.get("mergeable") is False:
+        # GitHub works `mergeable` out late and leaves it null for minutes on
+        # a busy base; collect() makes the real merge and fails on a conflict,
+        # so null says nothing.
         reasons.add("state")
     labels = {x.lower() for x in pr.get("labels", [])}
     if "hold" in labels or pr.get("changes_requested"):
@@ -539,7 +573,7 @@ def judge(pr, files, checks, ctx):
         reasons.add("author")
     allowed = {pr.get("author_id")} | set(policy["fixup_author_ids"])
     for cid in pr.get("commit_author_ids", []):
-        if cid is not None and cid not in allowed:
+        if cid not in allowed:  # None: no GitHub account behind the commit
             reasons.add("identity")
     if len(files) > policy["max_files"] or pr.get("commits", 0) > policy["max_commits"]:
         reasons.add("size")
