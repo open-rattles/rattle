@@ -36,8 +36,14 @@ pub const MAX_ROWS: usize = 10_000_000;
 pub struct Table {
     pub columns: Vec<ColumnDef>,
     pub rows: Vec<Vec<Value>>,
-    /// A primary key's value to its row. It is empty for a table with no key.
+    /// A primary key's value to its row position. Empty without a key.
     key_index: HashMap<Value, usize>,
+    /// The same keys in order to a stable row slot, for range lookups.
+    key_order: BTreeMap<Value, usize>,
+    /// Each row's stable slot, parallel to `rows`.
+    row_slots: Vec<usize>,
+    /// The current row position of each slot. A deleted row leaves its slot unused.
+    row_at: Vec<usize>,
 }
 
 impl Table {
@@ -47,23 +53,34 @@ impl Table {
 
     /// An empty table. It cannot have a key to look up yet.
     pub(crate) fn empty(columns: Vec<ColumnDef>) -> Table {
-        Table { columns, rows: Vec::new(), key_index: HashMap::new() }
+        Table { columns, rows: Vec::new(), key_index: HashMap::new(), key_order: BTreeMap::new(), row_slots: Vec::new(), row_at: Vec::new() }
     }
 
     /// A table before check has validated it and reindex has built its key map.
     pub(crate) fn from_parts(columns: Vec<ColumnDef>, rows: Vec<Vec<Value>>) -> Table {
-        Table { columns, rows, key_index: HashMap::new() }
+        Table { columns, rows, key_index: HashMap::new(), key_order: BTreeMap::new(), row_slots: Vec::new(), row_at: Vec::new() }
     }
 
     fn primary_key_column(&self) -> Option<usize> {
         self.columns.iter().position(|c| c.primary_key)
     }
 
+    /// Gives the rows fresh slots 0..n, before any key points at them.
+    pub(crate) fn reset_slots(&mut self) {
+        let len = self.rows.len();
+        self.row_slots = (0..len).collect();
+        self.row_at = (0..len).collect();
+    }
+
     pub(crate) fn reindex(&mut self) {
         self.key_index.clear();
+        self.key_order.clear();
+        self.reset_slots();
         if let Some(pk) = self.primary_key_column() {
             for (at, row) in self.rows.iter().enumerate() {
-                self.key_index.insert(row[pk].clone(), at);
+                let key = row[pk].clone();
+                self.key_order.insert(key.clone(), at);
+                self.key_index.insert(key, at);
             }
         }
     }
@@ -127,10 +144,14 @@ impl Table {
     /// Appends rows that check_added accepted and records their keys.
     fn append(&mut self, added: Vec<Vec<Value>>) {
         let start = self.rows.len();
+        let first_slot = self.row_at.len();
+        self.row_slots.extend(first_slot..first_slot + added.len());
+        self.row_at.extend(start..start + added.len());
         if let Some(pk) = self.primary_key_column() {
             let keys: Vec<Value> = added.iter().map(|row| row[pk].clone()).collect();
             self.rows.extend(added);
             for (offset, key) in keys.into_iter().enumerate() {
+                self.key_order.insert(key.clone(), first_slot + offset);
                 self.key_index.insert(key, start + offset);
             }
         } else {
@@ -156,9 +177,11 @@ impl Table {
         };
         let old_keys: Vec<Value> = updates.iter().map(|(at, _)| self.rows[*at][pk].clone()).collect();
         let new_keys: Vec<Value> = updates.iter().map(|(_, row)| row[pk].clone()).collect();
+        let slots: Vec<usize> = updates.iter().map(|(at, _)| self.row_slots[*at]).collect();
         // Remove every old key first, so moving or swapping keys is allowed.
         for key in &old_keys {
             self.key_index.remove(key);
+            self.key_order.remove(key);
         }
         let mut seen: BTreeSet<&Value> = BTreeSet::new();
         let mut conflict: Option<String> = None;
@@ -168,15 +191,21 @@ impl Table {
                 break;
             }
         }
+        if conflict.is_some() {
+            for (i, key) in old_keys.iter().enumerate() {
+                self.key_order.insert(key.clone(), slots[i]);
+            }
+        }
         if let Some(error) = conflict {
             for (i, key) in old_keys.into_iter().enumerate() {
                 self.key_index.insert(key, updates[i].0);
             }
             return Err(error);
         }
-        for ((at, row), key) in updates.into_iter().zip(new_keys) {
+        for (((at, row), key), slot) in updates.into_iter().zip(new_keys).zip(slots) {
             self.rows[at] = row;
-            self.key_index.insert(key, at);
+            self.key_index.insert(key.clone(), at);
+            self.key_order.insert(key, slot);
         }
         Ok(changed)
     }
@@ -192,16 +221,20 @@ impl Table {
                 at += 1;
                 kept
             });
+            self.reset_slots();
             return changed;
         };
         let mut new_position = vec![0usize; self.rows.len()];
         let mut next = 0usize;
-        for (old_at, (row, kept)) in self.rows.iter().zip(keep).enumerate() {
+        for (old_at, kept) in keep.iter().enumerate() {
             if *kept {
                 new_position[old_at] = next;
+                let slot = self.row_slots[old_at];
+                self.row_at[slot] = next;
                 next += 1;
             } else {
-                self.key_index.remove(&row[pk]);
+                self.key_index.remove(&self.rows[old_at][pk]);
+                self.key_order.remove(&self.rows[old_at][pk]);
             }
         }
         for position in self.key_index.values_mut() {
@@ -209,6 +242,12 @@ impl Table {
         }
         let mut at = 0usize;
         self.rows.retain(|_| {
+            let kept = keep[at];
+            at += 1;
+            kept
+        });
+        let mut at = 0usize;
+        self.row_slots.retain(|_| {
             let kept = keep[at];
             at += 1;
             kept
@@ -558,34 +597,85 @@ fn keeps(filter: &Option<Expr>, table: &Table, scope: Scope, params: &[Value]) -
     }
 }
 
-/// If the filter is exactly `primary_key = constant`, the index gives the
-/// only row it can keep. `None` means the filter is not that shape and the
-/// caller must scan. The inner `None` means the key is NULL, so no row can
-/// match. A mismatched constant type is left to the normal evaluator, which
-/// reports the same type error it always did.
-fn primary_key_lookup(table: &Table, filter: &Option<Expr>, params: &[Value]) -> Option<Option<usize>> {
-    let Expr::Binary(Op::Eq, a, b) = filter.as_ref()? else { return None };
-    let pk = table.primary_key_column()?;
-    let (column, constant) = match (&**a, &**b) {
-        (Expr::Column(name), other) => (name, other),
-        (other, Expr::Column(name)) => (name, other),
-        _ => return None,
+/// What the primary-key index can say about the rows a filter may keep.
+enum PkMatch {
+    /// Not a shape the index can plan: read the filter as usual.
+    Scan,
+    /// The comparison is NULL, so no row can match.
+    None,
+    /// Only these row positions can match, in row order. The caller still
+    /// evaluates the filter, which also keeps the usual errors intact.
+    Rows(Vec<usize>),
+}
+
+fn flip_comparison(op: Op) -> Op {
+    match op {
+        Op::Lt => Op::Gt,
+        Op::Le => Op::Ge,
+        Op::Gt => Op::Lt,
+        Op::Ge => Op::Le,
+        Op::Eq => Op::Eq,
+        _ => unreachable!("primary_key_match only flips comparisons"),
+    }
+}
+
+fn primary_key_range(table: &Table, op: Op, value: &Value) -> Vec<usize> {
+    let mut rows = Vec::new();
+    match op {
+        Op::Lt => rows.extend(table.key_order.range(..value.clone()).map(|(_, &slot)| table.row_at[slot])),
+        Op::Le => rows.extend(table.key_order.range(..=value.clone()).map(|(_, &slot)| table.row_at[slot])),
+        Op::Gt => rows.extend(
+            table
+                .key_order
+                .range((std::ops::Bound::Excluded(value.clone()), std::ops::Bound::Unbounded))
+                .filter_map(|(_, &slot)| table.row_at.get(slot).copied()),
+        ),
+        Op::Ge => rows.extend(table.key_order.range(value.clone()..).filter_map(|(_, &slot)| table.row_at.get(slot).copied())),
+        _ => unreachable!("primary_key_range takes a comparison"),
+    }
+    // The index yields key order. The engine returns rows in table order.
+    rows.sort_unstable();
+    rows
+}
+
+/// Plans a WHERE filter of the form `primary_key <op> constant` (or with the
+/// sides swapped), for `=`, `<`, `<=`, `>` and `>=`. Anything else stays a
+/// scan. A mismatched constant type also stays a scan, so the evaluator reports
+/// the same type error it always did. The returned row list is always sorted.
+fn primary_key_match(table: &Table, filter: &Option<Expr>, params: &[Value]) -> PkMatch {
+    let Some(Expr::Binary(op, a, b)) = filter.as_ref() else { return PkMatch::Scan };
+    if !matches!(*op, Op::Eq | Op::Lt | Op::Le | Op::Gt | Op::Ge) {
+        return PkMatch::Scan;
+    }
+    let Some(pk) = table.primary_key_column() else { return PkMatch::Scan };
+    let (column, constant, flipped) = match (&**a, &**b) {
+        (Expr::Column(name), other) => (name, other, false),
+        (other, Expr::Column(name)) => (name, other, true),
+        _ => return PkMatch::Scan,
     };
-    if table.column(column).ok()? != pk {
-        return None;
+    if table.column(column).ok() != Some(pk) {
+        return PkMatch::Scan;
     }
     let value = match constant {
         Expr::Value(value) => value.clone(),
-        Expr::Param(at) => params.get(*at)?.clone(),
-        _ => return None,
+        Expr::Param(at) => match params.get(*at) {
+            Some(value) => value.clone(),
+            None => return PkMatch::Scan,
+        },
+        _ => return PkMatch::Scan,
     };
     if value == Value::Null {
-        return Some(None);
+        return PkMatch::None;
     }
     if !value.fits(table.columns[pk].ty) {
-        return None;
+        return PkMatch::Scan;
     }
-    Some(table.key_index.get(&value).copied())
+    let op = if flipped { flip_comparison(*op) } else { *op };
+    if op == Op::Eq {
+        PkMatch::Rows(table.key_index.get(&value).copied().into_iter().collect())
+    } else {
+        PkMatch::Rows(primary_key_range(table, op, &value))
+    }
 }
 
 /// Whether `expr` is true on `row` of `table`: the `ON` of a join.
@@ -697,9 +787,8 @@ pub fn run(tables: &mut Tables, statement: &Statement, params: &[Value]) -> Resu
             let table = tables.get(name).ok_or_else(|| format!("no table {name}"))?;
             let targets: Vec<(usize, &Expr)> = set.iter().map(|(n, e)| Ok((table.column(n)?, e))).collect::<Result<_, String>>()?;
             let mut updates: Vec<(usize, Vec<Value>)> = Vec::new();
-            let candidate = primary_key_lookup(table, filter, params);
-            if let Some(at) = candidate {
-                if let Some(i) = at {
+            {
+                let stage = |i: usize, updates: &mut Vec<(usize, Vec<Value>)>| -> Result<(), String> {
                     let old = &table.rows[i];
                     if keeps(filter, table, Scope::Row(&old[..]), params)? {
                         let mut new = old.clone();
@@ -708,15 +797,19 @@ pub fn run(tables: &mut Tables, statement: &Statement, params: &[Value]) -> Resu
                         }
                         updates.push((i, new));
                     }
-                }
-            } else {
-                for (i, old) in table.rows.iter().enumerate() {
-                    if keeps(filter, table, Scope::Row(&old[..]), params)? {
-                        let mut new = old.clone();
-                        for (target, expr) in &targets {
-                            new[*target] = eval(expr, table, Scope::Row(&old[..]), params)?;
+                    Ok(())
+                };
+                match primary_key_match(table, filter, params) {
+                    PkMatch::None => {}
+                    PkMatch::Rows(indices) => {
+                        for i in indices {
+                            stage(i, &mut updates)?;
                         }
-                        updates.push((i, new));
+                    }
+                    PkMatch::Scan => {
+                        for i in 0..table.rows.len() {
+                            stage(i, &mut updates)?;
+                        }
                     }
                 }
             }
@@ -726,14 +819,16 @@ pub fn run(tables: &mut Tables, statement: &Statement, params: &[Value]) -> Resu
         }
         Statement::Delete { table: name, filter } => {
             let table = tables.get(name).ok_or_else(|| format!("no table {name}"))?;
-            let keep = match primary_key_lookup(table, filter, params) {
-                Some(None) => return Ok(Output::default()),
-                Some(Some(i)) => {
+            let keep = match primary_key_match(table, filter, params) {
+                PkMatch::None => return Ok(Output::default()),
+                PkMatch::Rows(indices) => {
                     let mut keep = vec![true; table.rows.len()];
-                    keep[i] = !keeps(filter, table, Scope::Row(&table.rows[i][..]), params)?;
+                    for i in indices {
+                        keep[i] = !keeps(filter, table, Scope::Row(&table.rows[i][..]), params)?;
+                    }
                     keep
                 }
-                None => {
+                PkMatch::Scan => {
                     let mut keep = Vec::with_capacity(table.rows.len());
                     for row in &table.rows {
                         keep.push(!keeps(filter, table, Scope::Row(&row[..]), params)?);
@@ -778,22 +873,24 @@ pub fn select(tables: &Tables, statement: &Statement, params: &[Value]) -> Resul
                 || (having.is_some() && picks.iter().any(|p| *p == Pick::Count));
             let bound_filter = if grouped { filter.as_ref().map(|expr| bind_expr(expr, table)).transpose()? } else { None };
             let bound = if grouped { Some(BoundExprs::bind(&exprs, table)?) } else { None };
-            let pk_hit = if joins.is_empty() { primary_key_lookup(table, filter, params) } else { None };
+            let pk_match = if joins.is_empty() { primary_key_match(table, filter, params) } else { PkMatch::Scan };
             let mut rows: Vec<&[Value]> = Vec::new();
-            match pk_hit {
-                Some(Some(at)) => {
-                    let row: &[Value] = &table.rows[at];
-                    let keep = if grouped {
-                        keeps_bound(bound_filter.as_ref(), Scope::Row(row), params)?
-                    } else {
-                        keeps(filter, table, Scope::Row(row), params)?
-                    };
-                    if keep {
-                        rows.push(row);
+            match pk_match {
+                PkMatch::Rows(indices) => {
+                    for at in indices {
+                        let row: &[Value] = &table.rows[at];
+                        let keep = if grouped {
+                            keeps_bound(bound_filter.as_ref(), Scope::Row(row), params)?
+                        } else {
+                            keeps(filter, table, Scope::Row(row), params)?
+                        };
+                        if keep {
+                            rows.push(row);
+                        }
                     }
                 }
-                Some(None) => {}
-                None => {
+                PkMatch::None => {}
+                PkMatch::Scan => {
                     for row in &table.rows {
                         let row: &[Value] = row;
                         let keep = if grouped {

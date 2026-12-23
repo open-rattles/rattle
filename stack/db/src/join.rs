@@ -211,6 +211,7 @@ pub fn joined(
         out.rows = rows;
     }
     exprs.each().try_for_each(|expr| resolve(expr, &sources, true))?;
+    out.reset_slots();
     Ok(out)
 }
 
