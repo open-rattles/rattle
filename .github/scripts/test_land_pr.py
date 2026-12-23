@@ -92,6 +92,7 @@ echo "$*" >> "$GH_LOG"
 case "$*" in
   *headRefName*) echo "OPEN openrattleorg rattle topic" ;;
   *mergeCommit*) git rev-parse origin/main ;;
+  *commits/*/pulls) echo '[]' ;;
   *actions/jobs/*/rerun*) : > "$GH_LOG.again" ;;
   *check-runs*) sha=${2#*commits/}; sha=${sha%%/*}; name=${2#*check_name=}; name=${name%%&*}
     case "$GREEN" in *"$sha"*|all) end=success ;; *) end=failure ;; esac
@@ -126,7 +127,11 @@ class Landing(unittest.TestCase):
         for name in re.findall(r"\.github/scripts/(\w+\.py)", LAND.read_text()):
             self.put(f".github/scripts/{name}", "")
         self.put("tools/maintainer/land-pr.sh", LAND.read_text())
-        shutil.copy2(MAINTAINER / "ci_ok.py", self.work / "tools/maintainer/ci_ok.py")
+        for name in ("ci_ok.py", "owner_audit.py"):
+            shutil.copy2(MAINTAINER / name, self.work / "tools/maintainer" / name)
+        # What the audit of new landings judges by.
+        shutil.copy2(Path(__file__).with_name("trusted_base.py"), self.work / ".github/scripts/trusted_base.py")
+        self.put(".github/CODEOWNERS", "* @o @openrattleorg/core-maintainers\n/MAINTAINERS @o\n")
         for name in ("FUNCTIONALITY-CHECKLIST.yaml", "REDTEST-CHECKLIST.yaml", "a"):
             self.put(name, "1\n")
         self.git("remote", "add", "origin", "https://github.com/openrattleorg/rattle.git")
@@ -205,6 +210,18 @@ class Landing(unittest.TestCase):
         said = [n for n, c in enumerate(self.calls) if f"statuses/{self.reviewed}" in c and "context=owner-approved" in c]
         self.assertEqual(len(said), 1, self.calls)
         self.assertLess(said[0], self.calls.index(merges[0]))
+
+    def test_a_landing_stops_when_somebody_else_landed_the_owners_paths(self):
+        before = self.git("rev-parse", "main")
+        self.put("MAINTAINERS", "Core maintainers: @mallory\n")
+        self.commit("not the owner's")
+        self.git("push", "-q", "origin", "main")
+        self.git("reset", "-q", "--hard", before)
+        out, merges = self.land(green="all")
+        self.assertEqual((merges, out.returncode), ([], 1), out.stderr)
+        self.assertIn("somebody else landed the owner's paths", out.stderr)
+        # The owner's checkout has not taken it in.
+        self.assertEqual(self.git("rev-parse", "main"), before)
 
     def test_a_red_trusted_base_is_started_once_more_and_never_merged(self):
         out, merges = self.land(green="all", TRUSTED="failure")

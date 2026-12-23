@@ -170,8 +170,10 @@ def fill(template, context):
     return re.sub(r"\$\{\{(.*?)\}\}", lambda m: shown(Expression(m[1], context).value()), template)
 
 
-def group_of(text, context):
-    """(group, cancels a run in progress) of a workflow for one event."""
+def group_of(text, context, job=None):
+    """(group, cancels a run in progress) of a workflow, or of one job in it, for one event."""
+    if job:
+        text = f"jobs:\n  {job}:\n{jobs(text)[job]}"
     group, cancel = concurrency(text)
     return fill(group, context), fill(cancel, context) == "true"
 
@@ -703,7 +705,10 @@ class Workflows(unittest.TestCase):
     def test_every_workflow_that_can_pile_up_has_a_group(self):
         for name, on in self.on.items():
             if set(on) & {"push", "pull_request", "schedule", "workflow_run"}:
-                self.assertIsNotNone(concurrency(self.texts[name]), f"{name} has no concurrency group")
+                each = jobs(self.texts[name]).values()
+                self.assertTrue(concurrency(self.texts[name])
+                                or all(re.search(r"^    concurrency:\n      group: .", body, re.M) for body in each),
+                                f"{name} has no concurrency group, at the top or on every job")
 
     def test_the_required_checks_always_report(self):
         # Never a path filter on the workflow of a required check: the check

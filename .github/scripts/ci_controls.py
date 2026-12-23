@@ -33,6 +33,7 @@ ANTT = "workflows/antt.yml"
 CLOSED = "workflows/pr-closed.yml"
 SWEEP = "workflows/ci-sweep.yml"
 S = "scripts/ci_slots.py"
+AUDIT = "../tools/maintainer/owner_audit.py"
 
 CONTROLS = [
     # A control whose bug fills the memory took the CI machine with it, and its log (HTTP/3, 23 Dec 2026).
@@ -315,6 +316,23 @@ CONTROLS = [
     (CLOSED, "  group: antt-pr-${{ github.event.pull_request.number }}\n",
         "  group: antt-${{ github.ref }}\n",
      "test_pr_closed", "test_each_group_is_stopped"),
+    # The gate checks out the PR's head, so the PR's own trusted_base.py judges it.
+    ("workflows/trusted-base.yml", "          ref: ${{ steps.pr.outputs.base }}\n",
+     "          ref: ${{ github.event.pull_request.head.sha || steps.pr.outputs.base }}\n",
+     "test_trusted_base", "test_the_gate_runs_the_bases_script_on_the_prs_data"),
+    # The audit judges a landing by the CODEOWNERS it brought, so one that opens the owner's paths hides itself.
+    (AUDIT, '        owners = git("show", f"{sha}^1:{OWNERS}")\n', '        owners = git("show", f"{sha}:{OWNERS}")\n',
+     "test_owner_audit", "test_a_landing_cannot_hide_itself_with_its_own_codeowners"),
+    # The audit lets anyone with merge rights land the owner's paths.
+    (AUDIT, "        if merger not in may:\n", "        if not merger:\n",
+     "test_owner_audit", ("test_a_core_maintainer_landing_an_owner_path_is_reported",
+                          "test_a_landing_cannot_hide_itself_with_its_own_codeowners",
+                          "test_a_landing_cannot_hide_itself_with_its_own_rules",
+                          "test_a_change_to_the_audit_is_the_owners_whatever_codeowners_says",
+                          "test_an_owner_path_moved_away_is_reported")),
+    # A landing takes main in before it reads what landed there, so it finds nothing new.
+    ("../tools/maintainer/land-pr.sh", 'python3 -I -B "$audit" main origin/main || {', 'python3 -I -B "$audit" origin/main origin/main || {',
+     "test_land_pr", "test_a_landing_stops_when_somebody_else_landed_the_owners_paths"),
     # ci-ok stops reporting on a cancelled or failed run.
     (ANTT, "    name: ci-ok\n    if: always()\n", "    name: ci-ok\n",
      "test_ci_queue", "test_the_required_checks_always_report"),
@@ -341,6 +359,7 @@ def run(control):
         shutil.copy2(ROOT / "GC.yaml", base / "GC.yaml")  # ci_queue.py reads its limits there
         shutil.copy2(ROOT / "MAINTAINERS", base / "MAINTAINERS")  # pr_box.py asks who is a core maintainer
         shutil.copy2(ROOT / "MISTAKES.yaml", base / "MISTAKES.yaml")  # test_mistakes.py reads the real file
+        shutil.copytree(ROOT / "tools" / "maintainer", base / "tools" / "maintainer")  # owner_audit.py runs from there
         (base / "stack").mkdir()
         for name in ("test.sh", "controls.py"):  # stack_scope.py reads both
             shutil.copy2(ROOT / "stack" / name, base / "stack" / name)
