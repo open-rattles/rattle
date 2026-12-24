@@ -13632,6 +13632,22 @@ CONTROLS = [
     ("base64", "base64/src/lib.rs",
      "bits.to_be_bytes().get(1..1 + whole).ok_or(NotCanonical)?", "&bits.to_be_bytes()[1..1 + whole]",
      "the_source_has_no_place_that_can_panic"),
+    # cloud-db DynamoDB UpdateItem (#1429)
+    ("cloud-db", "cloud-db/src/dynamodb.rs",
+     "if changes.is_empty() {", "if changes.is_empty() && false {",
+     "an_item_is_updated_in_place"),
+    ("cloud-db", "cloud-db/src/dynamodb.rs",
+     'field("ReturnValues", Value::String("ALL_NEW".to_string()))',
+     'field("ReturnValues", Value::String("NONE".to_string()))',
+     "an_item_is_updated_in_place"),
+    ("cloud-db", "cloud-db/src/dynamodb.rs",
+     'asked.push(field("ConditionExpression", Value::String(text)));',
+     'let _ = text;',
+     ("an_item_is_updated_in_place", "no_name_or_value_is_a_part_of_an_expression")),
+    ("cloud-db", "cloud-db/src/dynamodb.rs",
+     'answer.get("Attributes").and_then(read_item).ok_or(Error::Unreadable)',
+     'answer.get("Attributes").and_then(read_item).or_else(|| Some(Item::new())).ok_or(Error::Unreadable)',
+     "an_item_is_updated_in_place"),
 ]
 
 

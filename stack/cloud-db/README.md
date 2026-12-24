@@ -32,6 +32,9 @@ match table.put(&item, If::Equals("Version", &seen)) {
 ```
 
 `If::Absent("ForumName")` writes only when there is no such item yet.
+`table.update(&key, &[Change::Set("Title", &title), Change::Add("Views", &one)], If::Equals("Version", &seen))`
+changes single attributes in place (`SET`, `ADD`, `REMOVE`, `DELETE`) and returns
+the updated item (`ReturnValues: ALL_NEW`).
 `Query::all("ForumName", &forum)` asks for a partition; its fields choose a
 part of the sort keys, the order, the size of a page and where to go on.
 
@@ -100,8 +103,8 @@ the keys never printed.
   is sent again with a new token. After `Error::Busy` the same can be sent again;
   after a lost answer or a status from 500 on, a write may have been done, so
   read the item first.
-- One item in a write. No update of single fields, no transactions, no batches,
-  no making of tables or indexes.
+- One item in a write. No transactions, no batches, no making of tables or
+  indexes.
 - DynamoDB: one condition for a write; no scan of a whole table, no other
   index, no filter.
 - Firestore: a query is on one collection, with "and" only, and it orders by a
