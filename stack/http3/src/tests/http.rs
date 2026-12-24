@@ -304,6 +304,9 @@ fn bad_fields_are_refused_in_each_section() {
     // `te` is for requests only, and trailers have no pseudo-header field.
     assert!(Response::from_fields(fields(":status=200|te=trailers")).is_err());
     assert!(message::check_trailers(&fields(":status=200")).is_err());
+    // A horizontal tab is the one control character a field value may hold.
+    assert!(Request::from_fields(fields(&format!("{GET}|x=a\tb"))).is_ok());
+    assert!(Response::from_fields(fields(":status=200|x=a\tb")).is_ok());
     assert!(message::check_trailers(&fields("x=\u{e9} b\tc")).is_ok());
 }
 
