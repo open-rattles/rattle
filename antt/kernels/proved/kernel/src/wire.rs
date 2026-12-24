@@ -81,15 +81,16 @@ fn byte(b: &[u8], pos: &mut usize) -> u8 {
 #[inline(always)]
 pub fn uint(b: &[u8], pos: &mut usize) -> u64 {
     let mut x = byte(b, pos) as u64;
-    let (mut sum, mut scale, mut count) = (0u64, 1u64, 0u64);
+    let (mut sum, mut scale) = (0u64, 1u64);
     while x >= 128 {
-        want(count < 9, NO_FRAME);
+        // (each byte past the first adds seven bits: 128^9 is 2^63, so nothing more fits)
+        want(scale < 1 << 63, NO_FRAME);
         sum += (x - 128) * scale;
         scale *= 128;
-        count += 1;
         x = byte(b, pos) as u64;
     }
-    want(count < 9 || x <= 1, NO_FRAME);
+    // (at 2^63 only bit 63 is left for the last byte)
+    want(scale < 1 << 63 || x <= 1, NO_FRAME);
     sum + x * scale
 }
 
