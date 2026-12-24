@@ -3863,7 +3863,7 @@ fn report(file: &str, opts: CheckOptions) -> ExitCode {
         ..opts
     };
     // (`antt report FILE` takes no `-j`)
-    let mut checked = match checked_or_refused(file, &src, opts, &Jobs(1)) {
+    let mut checked = match checked_or_refused(file, &src, opts.clone(), &Jobs(1)) {
         Ok(c) => c,
         Err(exit) => return exit,
     };
@@ -4105,7 +4105,13 @@ fn report(file: &str, opts: CheckOptions) -> ExitCode {
     if !trust.native_extensions.is_empty() {
         doc["trust"]["cached_with_natives"] = checked.cached_with_natives.clone().into();
     }
-    then_the_axioms(&mut doc, &checked.axioms_rested_on(), &checked.axioms());
+    let rested_on = checked.axioms_rested_on();
+    then_the_axioms(&mut doc, &rested_on, &checked.axioms());
+    then_what_they_say(&mut doc, &rested_on, &checked.globals, |left| {
+        let located = antt_elab::project::Project::locate(std::path::Path::new(file));
+        let project = located.ok().flatten()?;
+        Some(antt_elab::session::what_axioms_say(&project, left, opts))
+    });
     if !checked.not_accepted.is_empty() {
         doc["axioms_not_accepted"] = whole_names(&checked.not_accepted);
     }
@@ -4155,6 +4161,27 @@ fn then_the_axioms(
         doc["axioms_reached"] = (reached.iter().map(|a| a.whole_name()))
             .collect::<Vec<_>>()
             .into();
+    }
+}
+
+/// Gives `doc`, a report, the hash of what each axiom of `"axioms"` says, by its whole name (`antt_elab::items::KernelItems::says`).
+/// `again`: for those beneath which the run left something unopened (`antt_elab::session::what_axioms_say`). `null`: something beneath it came by an interface without its body.
+fn then_what_they_say(
+    doc: &mut serde_json::Value,
+    rested_on: &[antt_elab::session::RestedOn],
+    globals: &antt_terms::Globals,
+    again: impl FnOnce(&[antt_elab::session::RestedOn]) -> Option<Vec<Option<antt_text::hash::Digest>>>,
+) {
+    let items = antt_elab::items::KernelItems::of(globals);
+    let (told, left): (Vec<_>, Vec<_>) = (rested_on.iter())
+        .map(|it| (it.clone(), items.says(&it.whole_name())))
+        .partition(|it| it.1.is_some());
+    let left = Vec::from_iter(left.into_iter().map(|it| it.0));
+    let later = (!left.is_empty()).then(|| again(&left)).flatten();
+    let later = later.unwrap_or_else(|| vec![None; left.len()]);
+    for (axiom, says) in told.into_iter().chain(left.into_iter().zip(later)) {
+        let says = says.map(|it| format!("sha256:{}", it.to_hex()));
+        doc["axioms_say"][axiom.whole_name()] = says.into();
     }
 }
 
@@ -4572,7 +4599,7 @@ fn report_project(
     // (the limits are those that the run was given: a run that finds no module opens no session that has them)
     let (flagged, limits, allow_holes) = (opts.natives, opts.limits, opts.allow_holes);
     let shown = opts.shows_goals;
-    let run = match run_project(pf, &only, opts, jobs, &Here::now()) {
+    let run = match run_project(pf, &only, opts.clone(), jobs, &Here::now()) {
         Ok(run) => kept_till_exit(run),
         Err(code) => return code,
     };
@@ -4776,6 +4803,9 @@ fn report_project(
         "trust": on_what,
     });
     then_the_axioms(&mut doc, &rested_on, &session.axioms());
+    then_what_they_say(&mut doc, &rested_on, &session.globals, |left| {
+        Some(antt_elab::session::what_axioms_say(project, left, opts))
+    });
     if let Some(folder) = folder.flatten() {
         doc["folder"] = path(&folder).into();
     }

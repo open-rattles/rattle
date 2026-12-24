@@ -252,4 +252,50 @@ impl<'a> KernelItems<'a> {
         }
         Some(crate::carried::whole(self.0, table, of))
     }
+
+    /// What the item `name` ([`Self::named`]) says: one hash of it and of all that it mentions, directly or not, types and bodies. It is made from below, of the content hashes of
+    /// `docs/export-format.md` (`docs/tooling.md`, "`--allow-axioms` and the key `"axioms"`", has the form). So it is the same in every build of antt that elaborates the texts alike, whatever the
+    /// cache held, and no comment, no renamed binder and no order of declarations moves it. A renamed item beneath it does, and it is no test of conversion.
+    /// ([`Self::hash_of_all_beneath`] is made alike for one build's cache, of hashes that go by the names of bound variables too. So it is nothing to write down and compare later.)
+    /// `None`: there is no such item, or something beneath it came without its body, as over an interface.
+    pub fn says(self, name: &str) -> Option<Digest> {
+        use antt_text::digest::Hashed;
+        let of = self.item(name)?;
+        let mut said = crate::hash::Map::<ItemRef, Digest>::default();
+        // (a stack and not recursion: a chain of mentions can be as long as a library)
+        let mut todo = vec![(of, false)];
+        while let Some((it, mentions_done)) = todo.pop() {
+            if said.contains_key(&it) {
+                continue;
+            }
+            let below = self.0.mentions_of(it);
+            if !mentions_done {
+                todo.push((it, true));
+                todo.extend(below.iter().map(|m| (*m, false)));
+                continue;
+            }
+            let own = match it {
+                ItemRef::Def(d) if self.0.def(d)?.body == DefBody::Withheld => return None,
+                ItemRef::Def(d) => vec![self.0.iface_hash(d)?, self.0.body_hash(d)?],
+                ItemRef::Data(x) => vec![self.0.data_hash(x)?],
+                ItemRef::Record(r) => vec![self.0.record_hash(r)?],
+            };
+            let named = below
+                .iter()
+                .map(|m| Some((self.name_of(*m)?, said.get(m)?)));
+            let mut named = named.collect::<Option<Vec<_>>>()?;
+            named.sort();
+            let mut h = antt_text::hash::Sha256::new();
+            h.bytes(b"antt says 1");
+            h.u64(own.len() as u64);
+            own.iter().for_each(|own| h.bytes(&own.0));
+            h.u64(named.len() as u64);
+            for (name, says) in named {
+                h.bytes(name.as_bytes());
+                h.bytes(&says.0);
+            }
+            said.insert(it, h.finish());
+        }
+        said.remove(&of)
+    }
 }

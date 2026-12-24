@@ -338,6 +338,84 @@ fn what_a_library_rests_on_follows_the_bodies_below_it() {
     }
 }
 
+/// Has `top.Free` rest on a second axiom of `low.Base` beside `given`. Beneath that one lies `Is`, which stays shut above; its body goes by the constructor `end`. The project mounts `low` from there, and
+/// its file has these `entries`.
+fn promise(work: &Work, end: &str, (low, entries): (&str, &[String; 2])) {
+    let (_, base) = TEXTS[2];
+    let list = serde_json::Value::from(entries.to_vec());
+    let project =
+        format!(r#"{{"name":"top","src":"top/src","mounts":{{"low":"{low}"}},"axioms":{list}}}"#);
+    work.write(&[
+        ("antt-project.json", &project),
+        ("low/antt-project.json", r#"{"name":"low","axioms":["low.Base.given","low.Base.is"]}"#),
+        ("low/src/Base.antt", &format!("{base}\npub Is : Two → Type 0\nIs x = Path Two {end} x\n\naxiom pub is : Is given\n")),
+        ("top/src/Use.antt", "from low.Base use Two\nfrom low.Over use over\n\npub uses : Two\nuses = over\n"),
+        (FREE, "from low.Base use Is, given, is\n\npub free : Is given\nfree = is\n"),
+    ]);
+}
+
+const FREE: &str = "top/src/Free.antt";
+
+fn promised() -> [String; 2] {
+    ["low.Base.given", "low.Base.is"].map(String::from)
+}
+
+/// What `antt report` has under `axioms_say` of the two axioms of [`promise`].
+fn says(work: &Work, args: &[&str]) -> [Option<String>; 2] {
+    let out = work.antt(&[&["report"], args].concat());
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    promised().map(|name| {
+        let says = doc["axioms_say"]
+            .get(&name)
+            .unwrap_or_else(|| panic!("{name}: {doc}"));
+        says.as_str().map(String::from)
+    })
+}
+
+/// `antt report` has the hash of what each axiom says, of a file and of a folder alike, cold, warm and with no cache. An edit of a shut body beneath an axiom moves it, though the axiom's own line is as it was
+/// and nothing above is checked again. Over an interface, which leaves that body out, there is none.
+#[test]
+fn a_report_has_the_hash_of_what_each_axiom_says() {
+    let work = Work::new("says");
+    let names = promised();
+    promise(&work, "a", ("low", &names));
+    let first = says(&work, &["."]);
+    let is_a_hash = |it: &Option<String>| {
+        it.as_ref()
+            .is_some_and(|it| it.starts_with("sha256:") && it.len() == 71)
+    };
+    assert!(first.iter().all(is_a_hash), "{first:?}");
+    let roads = [
+        &["."][..],
+        &[FREE],
+        &["."],
+        &["--no-cache", "."],
+        &["--no-cache", FREE],
+    ];
+    for args in roads {
+        assert_eq!(says(&work, args), first, "{args:?}");
+    }
+    promise(&work, "b", ("low", &names));
+    for args in roads {
+        let now = says(&work, args);
+        assert!(
+            now[0] == first[0] && now[1] != first[1] && is_a_hash(&now[1]),
+            "{args:?}: {now:?}"
+        );
+    }
+    let made = work.antt(&["interface", "low", "low.iantt"]);
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    promise(&work, "b", ("low.iantt", &names));
+    assert_eq!(
+        says(&work, &["--interfaces", "."]),
+        [first[0].clone(), None]
+    );
+}
+
 /// A hole beside an axiom is refused as ever, exit 1, and the axioms are listed all the same. `antt nf` says that its answer rests on axioms.
 #[test]
 fn a_hole_is_still_refused_and_nf_says_what_it_rests_on() {

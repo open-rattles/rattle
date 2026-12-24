@@ -1,0 +1,11 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "`antt report` has a hash of what each axiom says, under `axioms_say` (#1612)"}
+  - {"path": "antt/crates/antt-elab/src/items.rs", "change": "edited", "why": "The hash of an item and of all that it mentions, for `axioms_say` (#1612)"}
+  - {"path": "antt/crates/antt-elab/src/session/checks.rs", "change": "edited", "why": "Tell what axioms say where a warm run left something beneath them unopened (#1612)"}
+  - {"path": "antt/crates/antt-elab/src/tests/content_hash.rs", "change": "edited", "why": "Test what moves that hash, and that it is made as the docs have it (#1612)"}
+  - {"path": "antt/crates/antt/tests/cli_axioms.rs", "change": "edited", "why": "Test `axioms_say` of a file and a folder, cold, warm and over an interface (#1612)"}
+  - {"path": "antt/docs/elaborator/s7-report-and-formatter.md", "change": "edited", "why": "List `axioms_say` among the fields of a report (#1612)"}
+  - {"path": "antt/docs/tooling.md", "change": "edited", "why": "Say what `axioms_say` holds and how the hash is made (#1612)"}

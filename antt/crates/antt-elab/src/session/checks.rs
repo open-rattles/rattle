@@ -741,6 +741,36 @@ pub fn check_project(
     check_project_below(project, libraries, None, opts)
 }
 
+/// What each of `axioms` says ([`crate::items::KernelItems::says`]), for a caller whose own session over `project` left something beneath one of them unopened. It is asked of another
+/// session, over the modules that declare them, which holds all that these reach. `None`: that session can't tell either.
+pub fn what_axioms_say(
+    project: &crate::project::Project,
+    axioms: &[RestedOn],
+    opts: CheckOptions,
+) -> Vec<Option<antt_text::hash::Digest>> {
+    let mut resolve = ProjectModules::of_all(project.clone());
+    let mut roots = std::collections::BTreeSet::new();
+    for axiom in axioms {
+        let module = project.module_named(&axiom.module);
+        roots.extend(module.and_then(|it| resolve.named(it).ok()));
+    }
+    let (roots, opts) = (
+        Vec::from_iter(roots),
+        CheckOptions {
+            session_wanted: true,
+            progress: None,
+            ..opts
+        },
+    );
+    let checked = (!roots.is_empty()).then(|| resolve.check(&roots, opts, Road::Alone));
+    let checked = checked.and_then(Result::ok);
+    let says = |it: &RestedOn| {
+        let globals = &checked.as_ref()?.globals;
+        crate::items::KernelItems::of(globals).says(&it.whole_name())
+    };
+    axioms.iter().map(says).collect()
+}
+
 /// [`check_project`] of the modules in `folder` alone, a real path, with what they reach. The file after which the folder is named counts as in it, as a `Lib.antt` there does.
 pub fn check_project_below(
     project: &crate::project::Project,

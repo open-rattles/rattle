@@ -4,8 +4,8 @@
 //! A module's content hash is of what its readers can see of it, and of nothing else ([`crate::artifact::content_hash`]).
 
 use crate::session::{
-    Cache, CheckOptions, Fault, FaultAt, MemoryModules, NotUsed, RecordUse, Verdict, check_with,
-    check_with_fault,
+    AcceptedAxioms, Cache, CheckOptions, Fault, FaultAt, MemoryModules, NotUsed, RecordUse,
+    Verdict, check_with, check_with_fault,
 };
 
 const M: &str = "pub data B : Type 0 where\n  t : B\n\nabbrev pub g : B\ng = t\n\nabbrev pub after : B\nafter = t\n";
@@ -107,4 +107,132 @@ fn the_hash_of_all_beneath_an_item_moves_with_what_it_mentions_and_is_not_made_w
     let edited = format!("{r}\ns : B\ns = g\n");
     assert_eq!(beneath_r(&m("t", "t"), &edited, cache()), None);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ------------------------------------------------------------------------------------------------ what an axiom says
+
+/// Two axioms, the second over an `abbrev` and, under that, a definition that is shut.
+pub(super) const LOW: &str = "\
+pub data N : Type 0 where
+  zero : N
+  suc : N → N
+
+pub data Le : N → N → Type 0 where
+  zero-le : (n : N) → Le zero n
+  suc-le : (n m : N) → Le n m → Le (suc n) (suc m)
+
+pub room : N
+room = suc zero
+
+abbrev pub Fits : N → Type 0
+Fits got = Le got room
+
+axiom pub read : N
+
+-- what the manual promises
+axiom pub read-fits : Fits read
+
+pub beside : N
+beside = zero
+";
+
+/// [`LOW`] with `to` in place of its one `from`.
+pub(super) fn low_with(from: &str, to: &str) -> String {
+    assert_eq!(LOW.matches(from).count(), 1, "PREMISE: {from}");
+    LOW.replace(from, to)
+}
+
+/// [`crate::items::KernelItems::says`] of `Low.read` and `Low.read-fits`, after a check of `Low` with the text `low` and no cache.
+pub(super) fn says_of(low: &str) -> [String; 2] {
+    let text = low.to_string();
+    antt_terms::with_large_stack(move |stack| {
+        let names = ["Low.read", "Low.read-fits"];
+        let axioms = AcceptedAxioms::Only(names.map(String::from).to_vec());
+        let options = CheckOptions {
+            axioms,
+            ..CheckOptions::on(stack)
+        };
+        let mut files = MemoryModules([("Low".to_string(), text)].into_iter().collect());
+        let c = crate::session::check_modules(&["Low".to_string()], &mut files, options);
+        let c = c.expect("the session opens");
+        let its = c.module("Low").expect("reported").verdict();
+        assert_eq!(its, Verdict::AcceptedWithAxioms);
+        let items = crate::items::KernelItems::of(&c.globals);
+        assert_eq!(items.says("Low.none"), None);
+        names.map(|name| items.says(name).expect("the session holds all").to_hex())
+    })
+}
+
+/// What moves the hash is what moves the meaning: the axiom's own type, a definition that it opens to, the body of one that is shut, a constructor. Nothing else does.
+#[test]
+fn what_an_axiom_says_moves_with_its_meaning_and_with_nothing_else() {
+    let first = says_of(LOW);
+    let moved = |low: &str| {
+        let now = says_of(low);
+        [now[0] != first[0], now[1] != first[1]]
+    };
+    for (from, to) in [
+        ("read-fits : Fits read", "read-fits : Fits (suc read)"),
+        ("Fits got = Le got room", "Fits got = Le (suc got) room"),
+        ("room = suc zero", "room = zero"),
+        (
+            "zero-le : (n : N) → Le zero n",
+            "zero-le : (n m : N) → Le m n",
+        ),
+    ] {
+        assert_eq!(moved(&low_with(from, to)), [false, true], "{to}");
+    }
+    // (what lies under both)
+    let more = low_with("  suc : N → N\n", "  suc : N → N\n  other : N\n");
+    let more = more.replace("  suc-le : ", "  other-le : Le other other\n  suc-le : ");
+    assert_eq!(moved(&more), [true, true], "a constructor");
+    for (from, to) in [
+        ("-- what the manual promises\n", ""),
+        ("Fits got = Le got room", "Fits it = Le it room"),
+        ("beside = zero", "beside = suc zero"),
+        (
+            "pub room : N\nroom = suc zero\n\n",
+            "pub before : N\nbefore = zero\n\npub room : N\nroom = suc zero\n\n",
+        ),
+    ] {
+        assert_eq!(moved(&low_with(from, to)), [false, false], "{to}");
+    }
+}
+
+/// The form that `docs/tooling.md` gives, made here of the content hashes alone: of an item, those of its own and the hashes of what it mentions, made so.
+#[test]
+fn what_an_axiom_says_is_made_as_the_docs_have_it() {
+    use antt_terms::{Globals, globals::ItemRef};
+    use antt_text::digest::Hashed;
+    fn made(g: &Globals, it: ItemRef) -> antt_text::hash::Digest {
+        let own = match it {
+            ItemRef::Def(d) => vec![g.iface_hash(d), g.body_hash(d)],
+            ItemRef::Data(x) => vec![g.data_hash(x)],
+            ItemRef::Record(r) => vec![g.record_hash(r)],
+        };
+        let name = |it: &ItemRef| g.items().name_of(*it).expect("held").to_string();
+        let mut below = std::collections::BTreeMap::new();
+        below.extend((g.mentions_of(it).iter()).map(|m| (name(m), made(g, *m))));
+        let text = |of: &[u8]| [&(of.len() as u64).to_le_bytes()[..], of].concat();
+        let mut all = text(b"antt says 1");
+        all.extend((own.len() as u64).to_le_bytes());
+        own.iter()
+            .for_each(|it| all.extend(text(&it.expect("held").0)));
+        all.extend((below.len() as u64).to_le_bytes());
+        (below.iter())
+            .for_each(|(name, it)| all.extend([text(name.as_bytes()), text(&it.0)].concat()));
+        antt_text::hash::Sha256::digest(&all)
+    }
+    let mut files = MemoryModules([("Low".to_string(), LOW.to_string())].into_iter().collect());
+    antt_terms::with_large_stack(move |stack| {
+        let c = crate::session::check_modules(
+            &["Low".to_string()],
+            &mut files,
+            CheckOptions::on(stack),
+        );
+        let g = &c.expect("the session opens").globals;
+        let axiom = ItemRef::Def(g.lookup("Low.read-fits").expect("declared"));
+        let says = crate::items::KernelItems::of(g).says("Low.read-fits");
+        assert_eq!(says, Some(made(g, axiom)));
+    });
 }
