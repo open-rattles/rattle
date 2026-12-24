@@ -80,7 +80,7 @@ fn build_listed<'a>(
     let schedule = Schedule::new(
         arguments.limits,
         arguments.effort(),
-        arguments.level(),
+        config::level_of_build(arguments),
         arguments.has_debug_info,
     );
     let mut build = Build::new();
@@ -91,7 +91,7 @@ fn build_listed<'a>(
     }
     steps::check_versions(&build.versions)?;
 
-    match config::of(arguments).generator() {
+    match config::of_build(arguments).generator() {
         Generator::Baseline => link(arguments, joined(&build.own), build, pool)?,
         Generator::Quick(policy) => {
             let own = specialize(arguments, &build, policy, pool)?;

@@ -98,7 +98,7 @@ fn conditions(options: &[String]) -> Result<String, String> {
         match word.as_str() {
             "--crate-name" => krate = parse_name(value.as_str())?,
             "--feature" => features.push(parse_feature(value.as_str())?),
-            "--target" => is_windows = parse_target(value.as_str())?,
+            "--target" => is_windows = parse_target(value.as_str())?.is_windows(),
             _ => without_debug_assertions.push(parse_name(value.as_str())?),
         }
     }
