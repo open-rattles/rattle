@@ -283,6 +283,28 @@ fn overflow_and_division_by_zero_are_errors_not_numbers() {
     assert!(run(&mut t, "SELECT x FROM n WHERE 'yes'").is_err());
 }
 
+#[test]
+fn integer_literals_take_their_sign_and_the_boundaries_are_checked() {
+    let mut t = Tables::new();
+    run(&mut t, "CREATE TABLE n (x INTEGER)").unwrap();
+    run(&mut t, "INSERT INTO n VALUES (-9223372036854775808), (-1), (0), (9223372036854775807)").unwrap();
+    assert_eq!(
+        rows(&mut t, "SELECT x FROM n ORDER BY x"),
+        vec![vec![int(i64::MIN)], vec![int(-1)], vec![int(0)], vec![int(i64::MAX)]]
+    );
+    assert_eq!(rows(&mut t, "SELECT -9223372036854775808 FROM n LIMIT 1"), vec![vec![int(i64::MIN)]]);
+    assert_eq!(rows(&mut t, "SELECT 9223372036854775807 FROM n LIMIT 1"), vec![vec![int(i64::MAX)]]);
+    assert_eq!(rows(&mut t, "SELECT -9223372036854775807 - 1 FROM n LIMIT 1"), vec![vec![int(i64::MIN)]]);
+    for sql in [
+        "SELECT 9223372036854775808 FROM n",
+        "SELECT -9223372036854775809 FROM n",
+        "INSERT INTO n VALUES (9223372036854775808)",
+        "INSERT INTO n VALUES (-9223372036854775809)",
+    ] {
+        assert!(run(&mut t, sql).unwrap_err().contains("too large"), "{sql}");
+    }
+}
+
 // ---- atomic statements and transactions --------------------------------
 
 #[test]
@@ -477,17 +499,19 @@ fn a_crafted_file_with_a_good_sum_is_still_checked() {
 }
 
 #[test]
-fn save_refuses_preexisting_partial_file_without_overwriting() {
+fn save_recovers_from_regular_partial_file() {
     let path = scratch("preexisting_partial");
     let mut db = Database::open(&path).unwrap();
     db.execute("CREATE TABLE a (x INTEGER)", &[]).unwrap();
     let mut partial = path.clone().into_os_string();
     partial.push(".partial");
     let partial = PathBuf::from(partial);
-    fs::write(&partial, b"sentinel").unwrap();
-    assert!(db.execute("INSERT INTO a VALUES (1)", &[]).is_err());
-    assert_eq!(fs::read(&partial).unwrap(), b"sentinel");
-    let _ = fs::remove_file(&partial);
+    fs::write(&partial, b"leftover").unwrap();
+    db.execute("INSERT INTO a VALUES (1)", &[]).unwrap();
+    assert!(!partial.exists());
+    let mut reopened = Database::open(&path).unwrap();
+    assert_eq!(reopened.execute("SELECT x FROM a", &[]).unwrap().rows.len(), 1);
+    let _ = fs::remove_file(&path);
 }
 
 #[test]

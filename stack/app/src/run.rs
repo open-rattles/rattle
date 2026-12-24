@@ -304,17 +304,7 @@ pub fn package(ask: &Package) -> Result<Packaged, String> {
     let put = |path: PathBuf, bytes: &[u8]| fs::write(&path, bytes).map_err(|e| shown(&path, e));
     put(contents.join("Info.plist"), package::info_plist(&config, program).as_bytes())?;
     if let Some(folder) = &config.resources {
-        let rel = Path::new(folder);
-        if folder.chars().any(char::is_control)
-            || rel.is_absolute()
-            || rel.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::Prefix(_)))
-        {
-            return Err(format!("resources: {folder:?} must stay inside the config folder"));
-        }
-        let folder = beside_config.join(rel);
-        if fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(format!("{}: a symbolic link is not followed", folder.display()));
-        }
+        let folder = beside_config.join(folder);
         let whole = |path: &Path| fs::canonicalize(path).map_err(|e| shown(path, e));
         if whole(&work.0)?.starts_with(whole(&folder)?) {
             return Err(format!("{} would be copied into itself: write outside it", folder.display()));
@@ -322,17 +312,7 @@ pub fn package(ask: &Package) -> Result<Packaged, String> {
         copy_folder(&folder, &resources)?;
     }
     if let Some(icon) = &config.icon {
-        let rel = Path::new(icon);
-        if icon.chars().any(char::is_control)
-            || rel.is_absolute()
-            || rel.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::Prefix(_)))
-        {
-            return Err(format!("icon: {icon:?} must stay inside the config folder"));
-        }
-        let path = beside_config.join(rel);
-        if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(format!("{}: a symbolic link is not followed", path.display()));
-        }
+        let path = beside_config.join(icon);
         let png = fs::read(&path).map_err(|e| shown(&path, e))?;
         put(resources.join(package::ICON), &package::icns(&png).map_err(|e| format!("{}: {e}", path.display()))?)?;
     }
@@ -412,38 +392,12 @@ fn installer(
     let beside_config = config.parent().unwrap_or(Path::new(""));
     let name = program.file_name().and_then(|n| n.to_str()).ok_or_else(|| format!("{}: its name is not plain text", program.display()))?;
     let bytes = read(program)?;
-    let icon = match &settings.icon {
-        None => None,
-        Some(icon) => {
-            let rel = Path::new(icon);
-            if icon.chars().any(char::is_control)
-                || rel.is_absolute()
-                || rel.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::Prefix(_)))
-            {
-                return Err(format!("icon: {icon:?} must stay inside the config folder"));
-            }
-            let path = beside_config.join(rel);
-            if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
-                return Err(format!("{}: a symbolic link is not followed", path.display()));
-            }
-            Some(read(&path)?)
-        }
-    };
+    let icon = settings.icon.as_ref().map(|icon| read(&beside_config.join(icon))).transpose()?;
     fs::create_dir_all(out).map_err(|e| shown(out, e))?;
     let mut resources = Vec::new();
     if let Some(folder) = &settings.resources {
-        let rel = Path::new(folder);
-        if folder.chars().any(char::is_control)
-            || rel.is_absolute()
-            || rel.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::Prefix(_)))
-        {
-            return Err(format!("resources: {folder:?} must stay inside the config folder"));
-        }
-        let folder = beside_config.join(rel);
-        if fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(format!("{}: a symbolic link is not followed", folder.display()));
-        }
         let whole = |path: &Path| fs::canonicalize(path).map_err(|e| shown(path, e));
+        let folder = beside_config.join(folder);
         if whole(out)?.starts_with(whole(&folder)?) {
             return Err(format!("{} would be packed into the next package: write outside it", folder.display()));
         }

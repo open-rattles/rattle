@@ -208,7 +208,7 @@ impl Manifest {
             .filter(|(name, _)| module(name))
             .map(|(name, hashed)| (format!("{prefix}/{name}"), Value::String(format!("{prefix}/{hashed}"))))
             .collect();
-        Some(json::encode(&Value::Object(vec![("imports".to_owned(), Value::Object(imports))])))
+        Some(json::encode(&Value::Object(vec![("imports".to_owned(), Value::Object(imports))].into())))
     }
 
     /// The manifest as JSON: an object from each name to its hashed path.
@@ -266,15 +266,11 @@ fn gather(source: &Path) -> Result<BTreeMap<String, Vec<u8>>, AssetError> {
                 return Err(AssetError::BadPath { path });
             }
             let kind = entry.file_type().map_err(error)?;
-            if kind.is_symlink() {
-                let meta = fs::metadata(&full).map_err(error);
-                if meta.is_ok_and(|m| m.is_dir()) {
-                    return Err(AssetError::LinkedFolder { path });
-                }
-                return Err(AssetError::BadPath { path });
-            }
             let meta = fs::metadata(&full).map_err(error)?;
             if meta.is_dir() {
+                if kind.is_symlink() {
+                    return Err(AssetError::LinkedFolder { path });
+                }
                 folders.push((full, path));
             } else if meta.is_file() {
                 let bytes = fs::read(&full).map_err(error)?;
@@ -580,6 +576,12 @@ fn put(path: &Path, bytes: &[u8]) -> Result<(), AssetError> {
     let mut beside = path.as_os_str().to_owned();
     beside.push(".partial");
     let beside = PathBuf::from(beside);
+    if let Ok(meta) = fs::symlink_metadata(&beside) {
+        if !meta.file_type().is_file() {
+            return Err(AssetError::BadPath { path: beside.to_string_lossy().into_owned() });
+        }
+        fs::remove_file(&beside).map_err(error)?;
+    }
     let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&beside).map_err(error)?;
     let res = out.write_all(bytes).and_then(|()| out.sync_all()).and_then(|()| {
         drop(out);

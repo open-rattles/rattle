@@ -104,7 +104,14 @@ impl Database {
         let mut partial = self.path.clone().into_os_string();
         partial.push(".partial");
         let partial = PathBuf::from(partial);
-        // `create_new` refuses to follow or overwrite a pre-existing symlink or file.
+        // Remove a regular leftover `.partial` from an earlier crash, but refuse links/special files.
+        if let Ok(meta) = fs::symlink_metadata(&partial) {
+            if !meta.file_type().is_file() {
+                return Err(shown(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "partial path is not a regular file")));
+            }
+            fs::remove_file(&partial).map_err(shown)?;
+        }
+        // `create_new` refuses to follow or overwrite a pre-existing symlink or file raced into place.
         let mut out = OpenOptions::new().write(true).create_new(true).open(&partial).map_err(shown)?;
         let encoded = file::encode(tables);
         let result = (|| -> std::io::Result<()> {

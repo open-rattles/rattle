@@ -80,7 +80,7 @@ pub fn read(path: &Path) -> Result<Vec<u8>, Error> {
 fn libc_o_nofollow() -> i32 {
     #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "aarch64"))]
     {
-        0x010000
+        0x8000
     }
     #[cfg(all(any(target_os = "linux", target_os = "android"), not(target_arch = "aarch64")))]
     {
