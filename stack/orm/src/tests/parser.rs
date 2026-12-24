@@ -217,3 +217,14 @@ fn the_deepest_filters_are_read_too() {
         agrees(&Statement::Delete { table: "notes", filter: Some(filter) });
     }
 }
+
+/// Every name that `write` takes is a name for `db` too, and so is none of the words that it refuses.
+#[test]
+fn db_takes_no_reserved_word_as_a_table() {
+    for word in crate::statement::RESERVED {
+        let taken = parse::parse(&format!("SELECT * FROM {word}")).is_ok();
+        // `db` reads `where` as a name here. Other databases don't.
+        assert_eq!(taken, word == "where", "{word}");
+    }
+
+}
