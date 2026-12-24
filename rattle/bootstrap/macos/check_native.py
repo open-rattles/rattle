@@ -12,6 +12,9 @@ TESTS = Path(__file__).resolve().parent / 'tests'
 # Programs that Bazel runs on x86-64, so that both backends agree.
 SHARED = TESTS.parents[2] / 'tests'
 DEPTH = SHARED / 'config/type_depth.rt'
+OPENINGS = TESTS.parents[2] / 'compiler/backend/abi/tables/tests/nested_openings/src/main.rt'
+FRAMES = SHARED / 'config/large_frame.rt'
+LARGE_ARGUMENT = SHARED / 'ffi/large_argument/src/main.rt'
 # How a program ends when it panics, and when a type in it is too deep or its stack is full.
 PANIC = -signal.SIGILL
 OVERFLOW = -signal.SIGTRAP
@@ -124,7 +127,7 @@ def build(compiler, folder, source, *args):
 
 
 def name_of(source):
-    return source.relative_to(SHARED) if isinstance(source, Path) else source
+    return source.relative_to(TESTS.parents[2]) if isinstance(source, Path) else source
 
 
 def check_program(compiler, folder, args, source, expected, *arguments):
@@ -172,26 +175,46 @@ def check_system_calls(compiler, folder, args):
 
 
 def check_generator(compiler, folder, args):
-    """A program that needs code which the generator can't make is refused, and not built with something else there."""
+    """The generator makes a copy of code for each set of types, and refuses a program that needs too many."""
     # This one has such code too, but `main` can't reach it.
     check_program(compiler, folder, args, 'generator/src/main.rt', 55)
+    # Code that depends on the type behind a `dyn` value.
+    check_program(compiler, folder, args, 'generator/src/upcast.rt', 3)
+    check_program(compiler, folder, args, 'generator/src/generic_method.rt', 10)
+    check_program(compiler, folder, args, 'generator/src/trait_arguments.rt', 55)
     # A type that is too deep isn't refused: the program aborts if it gets there. tests/config/BUILD.bazel
     # runs the same cases on x86-64, so that the backends agree on the depth.
     for what in ('type', 'argument', 'witness'):
         check_program(compiler, folder, args, DEPTH, 0, what)
         check_program(compiler, folder, args, DEPTH, OVERFLOW, what, 'past')
+    # The same goes for a function whose locals no stack has room for.
+    for case in ('8_gib', '256_tib', '4_eib', '12_eib'):
+        check_program(compiler, folder, args, FRAMES, OVERFLOW, case)
+    check_program(compiler, folder, args, FRAMES, 14, 'fits')
+    # And for a call to C whose arguments don't fit the stack.
+    check_program(compiler, folder, args, LARGE_ARGUMENT, OVERFLOW, 'past')
+    check_program(compiler, folder, args, LARGE_ARGUMENT, 42, 'fits')
+    refused = {
+        'generator/src/many_copies.rt':
+            'error: the program uses one generic function with more than 65536 sets of types, and the compiler makes '
+            'a copy for each on ARM64; a function that calls itself with types made from its own type parameters can '
+            'cause this',
+        OPENINGS:
+            'error: a function opens `dyn` values inside one another, and on ARM64 it would need more than 65536 '
+            'copies of its code for the types that can be behind them'}
+    # C and the program call a function in different ways, so a pointer that both could use needs code of its own.
     needs = "error: the program needs {}, which the compiler can't make for ARM64 yet"
-    refused = {'upcast.rt': needs.format('the type that a `dyn` value hides'),
-               'generic_method.rt': needs.format('the generic methods of a `dyn` value'),
-               'many_copies.rt': 'error: the program uses one generic function with more than 65536 sets of types, '
-                                 'and the compiler makes a copy for each on ARM64; a function that calls itself with '
-                                 'types made from its own type parameters can cause this'}
+    refused |= {'generator/src/pointer_for_c.rt': needs.format('a pointer for C to `app::at_the_end`'),
+                'generator/src/call_of_pointer.rt': needs.format('a call through a pointer to an `extern "C"` function'),
+                'generator/src/foreign_static.rt': needs.format('the address of the foreign static `app::environ`'),
+                'generator/src/own_import.rt': 'error: the program imports `add_one` from C and has it itself, and the compiler '
+                                                "can't join the two for ARM64 yet"}
     for source, error in refused.items():
         for target in ('arm64-macos', 'aarch64-linux'):
-            built, binary = build(compiler, folder, f'generator/src/{source}', '--target', target, *args)
+            built, binary = build(compiler, folder, source, '--target', target, *args)
             if built.returncode == 0 or built.stderr.strip() != error or binary.exists():
                 raise SystemExit(f'{source} {target} {args}: exit={built.returncode}, {built.stderr!r}')
-            print(f'{source} {target} {args[0]} refused OK', flush=True)
+            print(f'{name_of(source)} {target} {args[0]} refused OK', flush=True)
 
 
 def check_debug_info(compiler, folder):
