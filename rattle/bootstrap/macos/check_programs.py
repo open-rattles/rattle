@@ -2,6 +2,7 @@
 """Runs the repository's own tests with a compiler that runs on macOS, as Bazel does on Linux.
 
     check_programs.py [--compiler FILE] [--jobs N] [--report FILE] [PACKAGE | PACKAGE:TEST | PACKAGE/...]...
+    check_programs.py --target aarch64-linux [--runner COMMAND] [PACKAGE | PACKAGE:TEST | PACKAGE/...]...
 
 It reads the BUILD.bazel files, so a new test is run here with no other change. Each program_test is built for
 arm64-macos at the levels that Bazel builds it at, run, and compared with its expected status and output. Its MIR is
@@ -9,6 +10,14 @@ also interpreted, each errors_test is compiled, and each rattle_test runs every 
 
 What a program's verdict checks is not run here: every program is built with --unproved. A test that can't run on macOS
 is in exceptions.json with the reason. One that is there and passes is an error, so the list can't go stale.
+
+With --target aarch64-linux the programs are built for ARM64 Linux, and their exceptions are in linux_exceptions.json.
+COMMAND runs a shell on such a machine: it is given `/bin/sh -c SCRIPT`, gets a test's files as a tar archive on its
+input, and gives back an archive with what the test wrote. This one uses a container image that is already here:
+
+    --runner "docker run --rm -i --init --pull=never --platform linux/arm64 alpine:latest"
+
+Without it they run on this machine. What doesn't depend on the target, the interpreter and errors_test, is left out.
 """
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -17,13 +26,17 @@ import argparse
 import ast
 import fnmatch
 import hashlib
+import io
 import json
 import os
+import platform
 import re
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -37,7 +50,8 @@ BUILD_SECONDS = 600
 # One step may not take more than this, since macOS enforces no such limit for us.
 MEGABYTES = 12000
 
-EXCEPTIONS = json.loads((MACOS / "exceptions.json").read_text()) if (MACOS / "exceptions.json").exists() else {}
+# Why the tests that match a pattern can't run on each target.
+EXCEPTION_FILES = {"arm64-macos": "exceptions.json", "aarch64-linux": "linux_exceptions.json"}
 
 
 @dataclass
@@ -65,7 +79,7 @@ class Test:
 
 
 class Unsupported(Exception):
-    """Why a test has no meaning on macOS, or needs a tool that only Bazel gives."""
+    """Why a test has no meaning on the target, or needs a tool that only Bazel gives."""
 
 
 class Failure(Exception):
@@ -256,8 +270,9 @@ class Built:
 
 
 class Builder:
-    def __init__(self, compiler, cache, threads, seconds=BUILD_SECONDS):
+    def __init__(self, compiler, cache, threads, seconds=BUILD_SECONDS, target="arm64-macos", runner=None):
         self.compiler, self.cache, self.threads, self.seconds = compiler, cache, threads, seconds
+        self.target, self.runner = target, runner
         self.graph = Graph()
         self.identity = hashlib.sha256(compiler.read_bytes()).hexdigest()
         self.lock, self.done = threading.Lock(), {}
@@ -365,8 +380,10 @@ class Builder:
         return output
 
     def program(self, built, level):
-        """An executable for macOS. The crates below are already built, and each has its files beside its .rti."""
+        """An executable for the target. The crates below are already built, and each has its files beside its .rti."""
         name = "-".join(it.strip("-") for it in level) or "dev"
+        if self.target != "arm64-macos":
+            name += f".{self.target}"
         output = Path(f"{built.stem}.{name}")
 
         def make():
@@ -374,7 +391,7 @@ class Builder:
                 return
             given = built.crate.attributes
             library = [it.crate.name for it in built.all if is_library(it.crate)]
-            words = ["build", "--unproved", "--target", "arm64-macos", *level, "--crate-name", built.crate.name,
+            words = ["build", "--unproved", "--target", self.target, *level, "--crate-name", built.crate.name,
                      "--threads", self.threads, *crate_words(built.crate, library, built.is_tested)]
             for option in ("foreign_stack", "stack_size", "table_space"):
                 if given.get(option):
@@ -402,7 +419,34 @@ def level_words(given):
     return ["--fuel", str(given["fuel"])] if given.get("fuel", -1) != -1 else []
 
 
-def run_program(executable, test, scratch):
+def run_there(runner, folder, script, seconds):
+    """Runs a script on the runner's machine, in a copy of the folder. Gives its status, what it said on its standard
+    error, and the files of the subfolder tmp as it leaves them."""
+    sent = io.BytesIO()
+    with tarfile.open(fileobj=sent, mode="w") as archive:
+        archive.add(folder, ".")
+    # The archive that comes back is all of the standard output, so the script's own goes with its errors.
+    whole = f"""set -e
+work=$(mktemp -d)
+cd "$work"
+tar -xf -
+export TEST_TMPDIR="$work/tmp" HOME="$work/tmp" LC_ALL=C
+status=0
+timeout -s KILL {seconds} /bin/sh -c {shlex.quote(script)} < /dev/null >&2 || status=$?
+printf %s "$status" > "$work/status"
+tar -cf - status $([ ! -f tmp/output ] || echo tmp/output) $([ ! -f tmp/results ] || echo tmp/results tmp/errors)
+cd /
+rm -rf "$work"
+"""
+    run = subprocess.run([*runner, "/bin/sh", "-c", whole], input=sent.getvalue(), capture_output=True, timeout=seconds + 60)
+    if run.returncode:
+        raise Failure(f"the runner ended with {run.returncode}: {shown(run.stderr)}")
+    with tarfile.open(fileobj=io.BytesIO(run.stdout)) as archive:
+        files = {it.name: archive.extractfile(it).read() for it in archive.getmembers() if it.isfile()}
+    return int(files.pop("status")), run.stderr, files
+
+
+def run_program(builder, executable, test, scratch):
     """The script of _run_test in tests/defs.bzl. The program gets the path and the folder that it has under Bazel."""
     given, package = test.attributes, test.label[2:].partition(":")[0]
     here, temporary = scratch / "runfiles", scratch / "tmp"
@@ -420,23 +464,32 @@ def run_program(executable, test, scratch):
             place.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(file, place)
     find = lambda it: path_of(absolute(it, package)) if it else Path("/dev/null")
+    given_input = find(given.get("input"))
+    if given.get("input"):
+        given_input = given_input.relative_to(RATTLE)
     quoted = " ".join(f"'{it}'" for it in given.get("arguments", [])) or '"$TEST_TMPDIR"'
     limits = "".join(f"ulimit {it} || exit 99\n" for it in given.get("ulimits", ["-s 8192"]))
     variables = "".join(f"{name}='{value}' " for name, value in given.get("variables", {}).items())
-    script = f"{limits}{variables}{program.relative_to(here)} {quoted} < {find(given.get('input'))} > \"$TEST_TMPDIR/output\""
+    script = f"{limits}{variables}{program.relative_to(here)} {quoted} < {given_input} > \"$TEST_TMPDIR/output\""
     if given.get("signal"):
         script += f""" &
 while [ ! -s "$TEST_TMPDIR/output" ] && kill -0 $!; do sleep 0.01; done
 kill -{given['signal']} $!
 wait $!"""
-    environment = {"PATH": "/usr/bin:/bin", "TEST_TMPDIR": str(temporary), "HOME": str(temporary), "LC_ALL": "C"}
-    try:
-        run = run_limited(["/bin/sh", "-c", script + "\nexit $?"], SECONDS, cwd=here, env=environment)
-    except subprocess.TimeoutExpired:
-        raise Failure(f"ran for {SECONDS} seconds")
-    output, status = (temporary / "output").read_bytes() if (temporary / "output").exists() else b"", given.get("status", 0)
-    if run.returncode != status:
-        raise Failure(f"exited with {run.returncode}, not {status}: {shown(output, 300)}\n{shown(run.stderr, 600)}")
+    status = given.get("status", 0)
+    if builder.runner:
+        ended, errors, files = run_there(builder.runner, scratch, f"cd runfiles\n{script}\nexit $?", SECONDS)
+        output = files.get("tmp/output", b"")
+    else:
+        environment = {"PATH": "/usr/bin:/bin", "TEST_TMPDIR": str(temporary), "HOME": str(temporary), "LC_ALL": "C"}
+        try:
+            run = run_limited(["/bin/sh", "-c", script + "\nexit $?"], SECONDS, cwd=here, env=environment)
+        except subprocess.TimeoutExpired:
+            raise Failure(f"ran for {SECONDS} seconds")
+        ended, errors = run.returncode, run.stderr
+        output = (temporary / "output").read_bytes() if (temporary / "output").exists() else b""
+    if ended != status:
+        raise Failure(f"exited with {ended}, not {status}: {shown(output, 300)}\n{shown(errors, 600)}")
     expected = find(given["output"]).read_bytes() if given.get("output") else b""
     if output != expected:
         raise Failure(f"wrote {shown(output, 600)!r}, not {shown(expected, 600)!r}")
@@ -487,6 +540,30 @@ def has_message(errors, text):
     return bool(starts) and text in errors[starts[-1].end():]
 
 
+def run_harnesses_there(runner, executables, idents, scratch, seconds):
+    """Runs the tests of a crate in one go, as check_unit_tests does one by one. Gives the status and the standard error
+    of each test in each harness that was tried."""
+    (scratch / "tmp" / "errors").mkdir(parents=True)
+    for number, executable in enumerate(executables):
+        shutil.copy(executable, scratch / f"harness{number}")
+    (scratch / "idents").write_text("".join(f"{it}\n" for it in idents))
+    script = f"""cd tmp
+while read -r ident; do
+    for harness in {" ".join(str(it) for it in range(len(executables)))}; do
+        status=0
+        timeout -s KILL {seconds} ../harness$harness "$ident" < /dev/null > /dev/null 2> "errors/$ident.$harness" || status=$?
+        echo "$ident $harness $status" >> results
+        [ $status = 52 ] || break
+    done
+done < ../idents"""
+    _, _, files = run_there(runner, scratch, script, BUILD_SECONDS)
+    found = {}
+    for line in files.get("tmp/results", b"").decode().splitlines():
+        ident, number, status = line.split(" ")
+        found[ident, int(number)] = int(status), files[f"tmp/errors/{ident}.{number}"]
+    return found
+
+
 def check_unit_tests(builder, test, scratch):
     """The script bazel/run_tests.sh, with the harnesses of rattle_test in bazel/rules.bzl."""
     given, package = test.attributes, test.label[2:].partition(":")[0]
@@ -506,24 +583,33 @@ def check_unit_tests(builder, test, scratch):
     reasons = {50: "didn't panic", 51: "returned an error", 132: "panicked", 133: "ran out of room"}
     failed, passed = [], 0
     seconds = int((given.get("args") or [SECONDS])[0])
-    for line in listed:
-        ident, name, expected, text = (line.split(" ", 3) + ["", "", ""])[:4]
-        if expected == "ignored":
-            continue
-        for executable in executables:
-            try:
-                run = run_limited([str(executable), ident], seconds, cwd=scratch)
-            except subprocess.TimeoutExpired:
+    entries = [(line.split(" ", 3) + ["", "", ""])[:4] for line in listed]
+    entries = [it for it in entries if it[2] != "ignored"]
+    there = run_harnesses_there(builder.runner, executables, [it[0] for it in entries], scratch, seconds) if builder.runner else None
+
+    def run_one(number, ident):
+        if there is not None:
+            return there.get((ident, number))
+        try:
+            run = run_limited([str(executables[number]), ident], seconds, cwd=scratch)
+        except subprocess.TimeoutExpired:
+            return None
+        return run.returncode if run.returncode >= 0 else 128 - run.returncode, run.stderr
+
+    for ident, name, expected, text in entries:
+        for number in range(len(executables)):
+            ended = run_one(number, ident)
+            if ended is None:
                 failed.append(f"{name}: timed out")
                 break
-            status = run.returncode if run.returncode >= 0 else 128 - run.returncode
+            status, errors = ended
             if status == 52:
                 continue
             if expected == "panics" and status == 132:
-                if not has_message(run.stderr, bytes.fromhex(text)):
-                    failed.append(f"{name}: panicked without the expected message: {shown(run.stderr, 300)}")
+                if not has_message(errors, bytes.fromhex(text)):
+                    failed.append(f"{name}: panicked without the expected message: {shown(errors, 300)}")
             elif expected or status != 50:
-                failed.append(f"{name}: {reasons.get(status, f'status {status}')} {shown(run.stderr, 300)}")
+                failed.append(f"{name}: {reasons.get(status, f'status {status}')} {shown(errors, 300)}")
             break
         else:
             failed.append(f"{name}: neither harness has it")
@@ -536,7 +622,10 @@ def check_unit_tests(builder, test, scratch):
 def checks_of(builder, test):
     """The names of what a test checks, each with a function that takes a scratch folder."""
     given, label = test.attributes, test.label
+    is_macos = builder.target == "arm64-macos"
     if test.kind == "errors_test":
+        if not is_macos:
+            return {}
         return {label: lambda scratch: check_errors(builder, test)}
     if test.kind == "rattle_test":
         return {label: lambda scratch: check_unit_tests(builder, test, scratch)}
@@ -553,9 +642,9 @@ def checks_of(builder, test):
         def run(scratch, level=level):
             if given.get("processor"):
                 raise Unsupported(f"needs an x86-64 processor with {given['processor']}")
-            run_program(builder.program(builder.crate(label), level), test, scratch)
+            run_program(builder, builder.program(builder.crate(label), level), test, scratch)
         found[f"{label}{suffix}_test"] = run
-    if given.get("interpret", True) and not given.get("input"):
+    if is_macos and given.get("interpret", True) and not given.get("input"):
         found[f"{label}_interpreter_test"] = lambda scratch: check_interpreter(builder, builder.crate(label), test, scratch)
     return found
 
@@ -567,13 +656,15 @@ def packages_of(pattern):
     return sorted(it.parent.relative_to(RATTLE).as_posix() for it in (RATTLE / folder).rglob("BUILD.bazel"))
 
 
-def reason_against(name):
-    return next((reason for pattern, reason in EXCEPTIONS.items() if fnmatch.fnmatchcase(name, pattern)), None)
+def reason_against(exceptions, name):
+    return next((reason for pattern, reason in exceptions.items() if fnmatch.fnmatchcase(name, pattern)), None)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--compiler", type=Path, default=REPO / "build/rattle")
+    parser.add_argument("--target", choices=sorted(EXCEPTION_FILES), default="arm64-macos")
+    parser.add_argument("--runner", type=shlex.split, help="the command that runs a shell on a machine of the target")
     parser.add_argument("--cache", type=Path, default=REPO / "build/programs")
     parser.add_argument("--jobs", type=int, default=3)
     parser.add_argument("--threads", type=int, default=1, help="for each step of the compiler")
@@ -585,7 +676,14 @@ def main():
     parser.add_argument("tests", nargs="*", default=DEFAULT_PACKAGES)
     args = parser.parse_args()
 
-    builder = Builder(args.compiler.resolve(), args.cache.resolve(), args.threads, args.seconds)
+    if args.target == "aarch64-linux" and not args.runner and (platform.system(), platform.machine()) != ("Linux", "aarch64"):
+        parser.error("this machine doesn't run ARM64 Linux programs, so --target aarch64-linux needs a --runner")
+    if args.runner and args.target == "arm64-macos":
+        parser.error("--runner goes with --target aarch64-linux")
+    exceptions_file = MACOS / EXCEPTION_FILES[args.target]
+    exceptions = json.loads(exceptions_file.read_text()) if exceptions_file.exists() else {}
+
+    builder = Builder(args.compiler.resolve(), args.cache.resolve(), args.threads, args.seconds, args.target, args.runner)
     tests = []
     for pattern in args.tests:
         package, _, name = pattern.removeprefix("//").partition(":")
@@ -602,7 +700,7 @@ def main():
 
     def run(item):
         name, test, check = item
-        start, note, reason = time.monotonic(), "", reason_against(name)
+        start, note, reason = time.monotonic(), "", reason_against(exceptions, name)
         with tempfile.TemporaryDirectory(prefix="rattle-check-") as scratch:
             try:
                 if check is None:

@@ -61,7 +61,12 @@ fn work(count: u32) -> Arc<Unit> {
 }
 
 fn compiler(os: Arm64Os, reach: Option<u64>) -> Arm64Incremental {
-    let mut it = Arm64Incremental::new(os, Arm64Cpu::Armv80A, CompilationConfig::default());
+    let mut it = Arm64Incremental::new(
+        os,
+        Arm64Cpu::Armv80A,
+        CompilationConfig::default(),
+        limits::DEFAULT_STACK_BYTES,
+    );
     if let Some(reach) = reach {
         it.linker.reach = reach;
     }

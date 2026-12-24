@@ -111,6 +111,7 @@ pub fn arm64_image(
         main_crate: arguments.crate_name,
         dylib,
         dynamic_linker: arguments.dynamic_linker,
+        stack_size: arguments.runtime().stack_size(),
         limits: program.limits,
     };
     Ok(Rope::from_vec(arm64_macos::compile_program(os, cpu, &program)?))

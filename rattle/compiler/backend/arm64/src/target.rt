@@ -46,9 +46,15 @@ pub(crate) struct Plan {
 }
 
 impl Arm64Os {
-    /// The code of a runtime item. `library` is the C library that starts the program, on Linux.
+    /// The code of a runtime item. On Linux `library` is the C library that starts the program, and
+    /// `stack_size` is for when `ulimit -s` is unlimited.
     #[partial]
-    pub(crate) fn routine(self, id: u64, library: Option<LinuxLibc>) -> Option<CodeBuf> {
+    pub(crate) fn routine(
+        self,
+        id: u64,
+        library: Option<LinuxLibc>,
+        stack_size: u64,
+    ) -> Option<CodeBuf> {
         Some(match (id, self) {
             (RT_PANIC, _) => runtime::emit_panic(),
             (RT_OVERFLOW, _) => runtime::emit_overflow(),
@@ -56,9 +62,9 @@ impl Arm64Os {
             (RT_START, Arm64Os::Linux) => match library {
                 Some(library) => {
                     let is_bionic = matches!(library, LinuxLibc::Bionic);
-                    linux_runtime::emit_start_dynamic(runtime::MAIN, is_bionic)
+                    linux_runtime::emit_start_dynamic(runtime::MAIN, is_bionic, stack_size)
                 }
-                None => linux_runtime::emit_start(runtime::MAIN),
+                None => linux_runtime::emit_start(runtime::MAIN, stack_size),
             },
             (RT_MAP_PAGES, Arm64Os::Macos) => darwin_runtime::emit_map_pages(),
             (RT_MAP_PAGES, Arm64Os::Linux) => linux_runtime::emit_map_pages(),

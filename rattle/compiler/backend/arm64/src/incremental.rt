@@ -22,6 +22,7 @@ pub struct Arm64Incremental {
     units: Vec<Arc<Unit>>,
     index: Index,
     pub(crate) linker: Linker,
+    stack_size: u64,
 }
 
 /// What changed units make stale.
@@ -35,11 +36,13 @@ struct Changes {
 }
 
 impl Arm64Incremental {
-    pub fn new(os: Arm64Os, cpu: Arm64Cpu, limits: CompilationConfig) -> Self {
+    /// `stack_size` is as in [`crate::Program`].
+    pub fn new(os: Arm64Os, cpu: Arm64Cpu, limits: CompilationConfig, stack_size: u64) -> Self {
         Arm64Incremental {
             units: Vec::new(),
             index: Index::new(limits),
             linker: Linker::new(os, cpu),
+            stack_size,
         }
     }
 
@@ -57,7 +60,8 @@ impl Arm64Incremental {
         for unit in &self.units {
             all.push(&**unit);
         }
-        let request = Request { main_crate, verdicts: &[], dylib, dynamic_linker };
+        let stack_size = self.stack_size;
+        let request = Request { main_crate, verdicts: &[], dylib, dynamic_linker, stack_size };
         self.linker.link(&self.index, &all, &request)
     }
 

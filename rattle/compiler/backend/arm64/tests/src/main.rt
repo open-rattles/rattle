@@ -351,6 +351,7 @@ fn compiled(os: Arm64Os, units: &[Unit]) -> String {
         main_crate: "app",
         dylib: None,
         dynamic_linker: None,
+        stack_size: limits::DEFAULT_STACK_BYTES,
         limits: CompilationConfig::default(),
     };
     match compile_program(os, Arm64Cpu::Armv80A, &program) {

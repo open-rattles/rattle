@@ -29,6 +29,15 @@ python3 -B rattle/bootstrap/macos/check_programs.py --jobs 4               # eve
 python3 -B rattle/bootstrap/macos/check_programs.py tests/language/...    # or some of it
 ```
 
+With `--target aarch64-linux` it builds the same tests for ARM64 Linux. They run on an ARM64 Linux machine, or through a `--runner` command that runs a shell on one, such as a container with an image that you have. Their exceptions are in `linux_exceptions.json`.
+
+On ARM64 Linux a program's stacks follow `ulimit -s`, as on x86-64 Linux, and `--stack-size` sets the size to use where the limit is more than the machine's memory. `main` in a program linked to the C library is the exception: it runs on the stack that Linux made, uses 32 MiB of it at most, and leaves the last 512 KiB to the runtime.
+
+```sh
+python3 -B rattle/bootstrap/macos/check_programs.py --target aarch64-linux \
+  --runner "docker run --rm -i --init --pull=never --platform linux/arm64 alpine:latest"
+```
+
 `rebuild_local.py` starts from the `rattle` and `libantt_facade.dylib` in `build/`, and needs `antt` (`cargo build --release --manifest-path antt/Cargo.toml`). `prepare_std.py` caches the compiled standard library crates in `build/arm64-library/`, keyed by the compiler and the library sources.
 
 ## Self-Hosted Fixed-Point Check
@@ -93,7 +102,7 @@ mkdir -p build/ray_tracer
 | Component | Status | Details |
 |---|---|---|
 | **Self-Hosted Compiler (`build/rattle`)** | Native `arm64` | Full 210-crate Rattle CLI (`build`, `interface`, `codegen-interface`, `mir`, `shims`, `interpret`, `logic`, `contracts`, `theorem`, `typing`, `verdict`, `arm64-link`). Defaults to `--target arm64-macos` while preserving upstream `--target x86_64-linux` ELF cross-compilation. |
-| **ARM64 Linux Target (`--target aarch64-linux`)** | Cross-compiled | Static-PIE ELF with no libc, ARMv8.0-A baseline (Raspberry Pi, AWS Graviton), contributed by [Daniel Morris](https://github.com/danieljohnmorris). Foreign functions are not supported yet, and the compiler itself does not run on Linux. |
+| **ARM64 Linux Target (`--target aarch64-linux`)** | Cross-compiled | Static-PIE ELF with no libc, ARMv8.0-A baseline (Raspberry Pi, AWS Graviton), contributed by [Daniel Morris](https://github.com/danieljohnmorris). A program with foreign functions is linked to the system's C library instead: see [the ARM64 Linux folder](../linux-arm64/README.md). |
 | **Pure-Rattle ARM64 Mach-O Backend ([`compiler/backend/arm64/`](../../compiler/backend/arm64/))** | Native `arm64` | A `#![never_panics]` crate, in which only `target.rt` knows the differences between macOS and Linux: direct AArch64 ISA encoding, 8–128-bit & wide/carrying/saturating/atomic/SIMD/float ops, 95 `libSystem.B.dylib` imports, Darwin AAPCS64 FFI adapters, deterministic 16 KiB Mach-O + `LC_DYLD_CHAINED_FIXUPS` + `LC_UUID` + embedded SHA-256 ad-hoc `LC_CODE_SIGNATURE` (`CS_ADHOC \| CS_LINKER_SIGNED`). |
 | **Embedded AnTT Formal Prover (`build/libantt_facade.dylib`)** | Native `arm64` | Native `aarch64-apple-darwin` dynamic library exporting all 141 `_rattle_shim_*` symbols (`@loader_path/libantt_facade.dylib`). Checks all 42 formal AnTT logic libraries in ~5s, proves contracts/theorems in <1s, rejects false contracts with counterexamples, and writes signed Mach-O or ELF programs via `verdict`. An ARM64 verdict covers the program at the MIR level; no theorem covers the ARM64 code made from it, and `verdict` prints a note that says so. |
 | **Standalone AnTT & its `proved` Kernel (`antt/`)** | Native `arm64` | Builds and runs on macOS with no change from this port. [`raw.rs`](../../../antt/kernels/proved/store/src/raw.rs) already translates Linux's `mmap` flags and `madvise` advice for macOS, and pages it gives back read as zero. |

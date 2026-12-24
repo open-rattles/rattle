@@ -21,7 +21,8 @@ pub(crate) const STACK_MARGIN: u64 = 0x4_0000;
 pub(crate) fn cell(id: u64) -> Option<(u64, u64)> {
     match id {
         RT_SETTINGS => Some((4208, 16)),
-        RT_BOUNDS => Some((48, 8)),
+        // Six addresses and, on Linux, the size of a thread's stack.
+        RT_BOUNDS => Some((56, 8)),
         _ => None,
     }
 }

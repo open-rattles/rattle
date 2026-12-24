@@ -30,7 +30,9 @@ use std::time::{Duration, UNIX_EPOCH};
 #[never_panics]
 #[unconfined]
 pub fn run(arguments: &Arguments<'_>, listed: &[Crate<'_>], pool: &Pool) -> Result<(), String> {
-    let mut arm64 = arguments.arm64().map(|(os, cpu)| Arm64Incremental::new(os, cpu, arguments.limits));
+    let mut arm64 = arguments.arm64().map(|(os, cpu)| {
+        Arm64Incremental::new(os, cpu, arguments.limits, arguments.runtime().stack_size())
+    });
     let mut build = Build {
         crates: Vec::new(),
         bases: Bases::new(),

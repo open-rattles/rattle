@@ -52,6 +52,8 @@ pub(crate) struct Request<'a> {
     /// The library that has the program's foreign functions, if one was named.
     pub(crate) dylib: Option<&'a str>,
     pub(crate) dynamic_linker: Option<&'a str>,
+    /// The size of stacks on Linux when `ulimit -s` is unlimited.
+    pub(crate) stack_size: u64,
 }
 
 /// Makes images for one target, and keeps the pieces that it compiled.
@@ -599,7 +601,7 @@ impl<'a, 'c> Round<'a, 'c> {
     #[partial]
     fn add_routines(&mut self) -> Result<(), String> {
         for id in ALWAYS {
-            if let Some(buf) = self.os.routine(id, self.imports.library) {
+            if let Some(buf) = self.os.routine(id, self.imports.library, self.request.stack_size) {
                 self.routines.insert(id, Code::of_routine(&buf, self.main)?);
             }
         }

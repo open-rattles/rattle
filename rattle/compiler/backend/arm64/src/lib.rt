@@ -72,6 +72,8 @@ pub struct Program<'a> {
     pub dylib: Option<&'a str>,
     /// The program that loads a Linux executable, if it isn't the usual one.
     pub dynamic_linker: Option<&'a str>,
+    /// The size of stacks on Linux when `ulimit -s` is unlimited. macOS doesn't use it.
+    pub stack_size: u64,
     pub limits: CompilationConfig,
 }
 
@@ -102,6 +104,7 @@ pub fn compile_program(
         verdicts: program.crossings,
         dylib: program.dylib,
         dynamic_linker: program.dynamic_linker,
+        stack_size: program.stack_size,
     };
     Linker::new(os, cpu).link(&index, &units, &request)
 }
