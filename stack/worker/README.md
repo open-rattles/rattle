@@ -63,4 +63,4 @@ stack/test.sh worker
 WORKERD=/path/to/workerd python3 stack/worker/test.py
 ```
 
-The first compares the answers with those of a socket, without a Worker runtime. The second runs the module in `workerd`, the runtime that Cloudflare publishes, on this machine alone: no account, and the Worker can reach only the test's own server. `workerd` has no CDN cache, so what is tested is that a request goes on to the site or does not. No pull request check runs the second one yet, since the runners have no `workerd`.
+The first compares the answers with those of a socket, without a Worker runtime. The second runs the module in `workerd`, the runtime that Cloudflare publishes, on this machine alone: no account, and the Worker can reach only the test's own server. Because `workerd` has no built-in CDN cache, `test_a_worker_in_front_of_a_cache` places a minimal local HTTP cache proxy between the Worker and the origin to verify `HIT`/`MISS`, `private`/`no-store` bypass, warm-cache protection for guarded routes and spelling bypasses, and `worker::pass()` headers on cache hits. No pull request check runs the second one yet, since the runners have no `workerd`.

@@ -194,13 +194,138 @@ def test_a_worker_in_front_of_a_site(workerd, work):
     print("ok: a Worker in front of a site answers its own paths and lets the others go on")
 
 
+def test_a_worker_in_front_of_a_cache(workerd, work):
+    """A minimal HTTP cache stands behind the Worker in front of the origin: proves cache HIT/MISS,
+    `no-store`/`private` bypass, Worker-owned paths bypassing the cache, guarded paths never leaking
+    a warm cached answer, spelling bypasses blocked before cache, and pass() headers applied on HITs."""
+    class Origin(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        seen = []
+
+        def answer(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            Origin.seen.append((self.command, self.path, len(body)))
+            text = f"origin #{len(Origin.seen)}: {self.command} {self.path} {len(body)}".encode()
+            self.send_response(200)
+            self.send_header("Set-Cookie", "site=1")
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            if self.path.startswith("/private"):
+                self.send_header("Cache-Control", "private, no-store")
+            else:
+                self.send_header("Cache-Control", "public, max-age=60")
+            self.send_header("Content-Length", str(len(text)))
+            self.end_headers()
+            self.wfile.write(text)
+
+        do_GET = do_POST = answer
+
+        def log_message(self, *_):
+            pass
+
+    origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
+    threading.Thread(target=origin.serve_forever, daemon=True).start()
+    store = {}
+    cache_seen = []
+
+    class Cache(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def answer(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            cache_seen.append((self.command, self.path))
+            if self.command == "GET" and self.path in store:
+                status, hdrs, cached = store[self.path]
+                self.send_response(status)
+                for k, v in hdrs:
+                    self.send_header(k, v)
+                self.send_header("X-Cache", "HIT")
+                self.send_header("Content-Length", str(len(cached)))
+                self.end_headers()
+                self.wfile.write(cached)
+                return
+            conn = http.client.HTTPConnection("127.0.0.1", origin.server_port, timeout=10)
+            try:
+                fwd = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection", "transfer-encoding")}
+                conn.request(self.command, self.path, body=body if body else None, headers=fwd)
+                resp = conn.getresponse()
+                data = resp.read()
+                hdrs = [(k, v) for k, v in resp.getheaders() if k.lower() not in ("content-length", "transfer-encoding", "connection", "date", "server")]
+                cc = dict((k.lower(), v.lower()) for k, v in hdrs).get("cache-control", "")
+                if self.command == "GET" and resp.status == 200 and "public" in cc and "no-store" not in cc and "private" not in cc:
+                    store[self.path] = (resp.status, hdrs, data)
+                self.send_response(resp.status)
+                for k, v in hdrs:
+                    self.send_header(k, v)
+                self.send_header("X-Cache", "MISS")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            finally:
+                conn.close()
+
+        do_GET = do_POST = answer
+
+        def log_message(self, *_):
+            pass
+
+    cache = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Cache)
+    threading.Thread(target=cache.serve_forever, daemon=True).start()
+    try:
+        with worker(workerd, "front.rs", work / "front-cache", cache.server_port) as port:
+            def call(*request):
+                cache_seen.clear()
+                before = len(Origin.seen)
+                status, headers, body, cut = ask(port, *request)
+                assert not cut
+                hdr_map = {k: v for k, v in headers}
+                cookies = [v for k, v in headers if k == "set-cookie"]
+                return status, hdr_map.get("x-cache"), hdr_map.get("x-frame-options"), cookies, body, list(cache_seen), len(Origin.seen) - before
+
+            # Worker-owned path never touches cache or origin.
+            assert call("GET", "/hello") == (200, None, None, [], b"from the Worker", [], 0)
+
+            # Unmatched public asset: MISS -> HIT without hitting origin again.
+            st, xc, xf, _, body1, cs, hits = call("GET", "/style.css?v=1")
+            assert (st, xc, xf, cs, hits) == (200, "MISS", "SAMEORIGIN", [("GET", "/style.css?v=1")], 1)
+            st, xc, xf, _, body2, cs, hits = call("GET", "/style.css?v=1")
+            assert (st, xc, xf, body2, cs, hits) == (200, "HIT", "SAMEORIGIN", body1, [("GET", "/style.css?v=1")], 0)
+
+            # Private / no-store path is never served from cache.
+            assert call("GET", "/private.txt")[1::5] == ("MISS", 1)
+            assert call("GET", "/private.txt")[1::5] == ("MISS", 1)
+
+            # Guarded path: authorized warms the cache (even if origin mistakenly marks it public);
+            # unauthorized NEVER reads the warm cache entry; authorized HIT still gets Worker headers.
+            st, xc, xf, ck, body_m, _, hits = call("GET", "/members/a", {"Cookie": "id=1"})
+            assert (st, xc, xf, ck, hits) == (200, "MISS", "DENY", ["seen=1", "site=1"], 1)
+            st, xc, xf, ck, body_u, cs, hits = call("GET", "/members/a")
+            assert (st, xc, xf, ck, body_u, cs, hits) == (401, None, None, [], b"sign in first", [], 0)
+            st, xc, xf, ck, body_m2, cs, hits = call("GET", "/members/a", {"Cookie": "id=1"})
+            assert (st, xc, xf, ck, body_m2, cs, hits) == (200, "HIT", "DENY", ["seen=1", "site=1"], body_m, [("GET", "/members/a")], 0)
+
+            # Alternate spellings of a guarded path never reach the warm cache either.
+            for spelling in ("//members/a", "/members//a", "/%6dembers/a", "/members%2Fa", "/x/..%2Fmembers/a", "/members/%ff"):
+                st, _, _, _, _, cs, hits = call("GET", spelling)
+                assert (st, cs, hits) == (404, [], 0), spelling
+
+            # POST is blocked on spam before cache/origin, and clean POST is never cached.
+            assert call("POST", "/members/a", {}, b"spam")[0] == 403
+            assert call("POST", "/members/a", {}, b"spam")[5:] == ([], 0)
+            assert call("POST", "/members/a", {}, b"ok")[1::5] == ("MISS", 1)
+            assert call("POST", "/members/a", {}, b"ok")[1::5] == ("MISS", 1)
+    finally:
+        cache.shutdown()
+        origin.shutdown()
+    print("ok: a Worker in front of a cache guards warm entries, applies headers on HITs, and lets cacheable paths HIT")
+
+
 def main():
     workerd = os.environ.get("WORKERD") or shutil.which("workerd")
     if not workerd:
         print("NOT RUN: no workerd. Name one with WORKERD=/path/to/workerd")
         return 2
     with tempfile.TemporaryDirectory() as work:
-        for test in (test_the_answers_are_those_of_a_socket, test_a_worker_in_front_of_a_site):
+        for test in (test_the_answers_are_those_of_a_socket, test_a_worker_in_front_of_a_site, test_a_worker_in_front_of_a_cache):
             test(workerd, Path(work))
     return 0
 
