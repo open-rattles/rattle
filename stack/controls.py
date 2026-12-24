@@ -13411,6 +13411,14 @@ CONTROLS = [
     ("client", "client/src/url.rs",
      "        self.secure || self.host", "        self.host",
      "only_tls_and_this_machine_are_private"),
+    ("db", "db/src/store.rs",
+     "OpenOptions::new().write(true).create_new(true).open(&partial)",
+     "OpenOptions::new().write(true).create(true).truncate(true).open(&partial)",
+     "save_refuses_preexisting_partial_file_without_overwriting"),
+    ("publish-site", "publish-site/src/folder.rs",
+     "if opened.len() > MAX_BODY as u64 {\n        return Err(Error::TooLarge(path.to_path_buf()));\n    }\n    let mut out = Vec::new();\n    file.take(MAX_BODY as u64 + 1).read_to_end(&mut out).map_err(failed)?;\n    if out.len() > MAX_BODY {",
+     "let mut out = Vec::new();\n    file.take(MAX_BODY as u64 + 1).read_to_end(&mut out).map_err(failed)?;\n    if false && out.len() > MAX_BODY {",
+     "folder_read_refuses_directories_and_oversized_files"),
 ]
 
 
