@@ -213,14 +213,15 @@ decides, and the command ends with the program. No command uses a shell; a path 
 outside ASCII is one argument. The compiler splits `NAME=ROOT,DEPENDENCY` at commas, so a crate's root file with a comma in its path
 (counted from the project's folder) is refused.
 
-**SIGTRAP without a panic message.** `cargo rattle test`, `bench` and the doc tests add a note
-when `SIGTRAP` stops a program they launched and it printed no panic message. The note says that if
-no panic message is printed above, the program probably ran out of stack or heap or hit another
-runtime limit, and that `breakpoint()` raises the same signal. On Linux a panic ends with `SIGILL`
-rather than `SIGTRAP`; on a Mac it can end with `SIGTRAP`, which is why the note is conditional.
-`cargo rattle run` leaves the program's standard error untouched. If you run the binary directly,
-the shell usually reports status 133 (128 + signal 5). An ordinary exit with status 133 does not
-trigger the note.
+**SIGTRAP without a panic message.** `cargo rattle run`, `test`, `bench` and the doc tests add a
+note when `SIGTRAP` stops a program they launched and it printed no panic message. The note says
+that if no panic message is printed above, the program probably ran out of stack or heap or hit
+another runtime limit, and that `breakpoint()` raises the same signal. On Linux a panic ends with
+`SIGILL` rather than `SIGTRAP`; on a Mac it can end with `SIGTRAP`, which is why the note is
+conditional. `run` leaves the program's standard error untouched and prints the note after the
+program's own output; `test`, `bench` and the doc tests capture that output to decide whether to
+print it. If you run the binary directly, the shell usually reports status 133 (128 + signal 5).
+An ordinary exit with status 133 does not trigger the note.
 
 Not yet: other C libraries and C sources for a program that calls foreign code, `fix`, `--features`, a build of a program
 and a library in one crate, a cache across crates (each build compiles the crates below the program

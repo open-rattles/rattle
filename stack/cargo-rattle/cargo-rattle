@@ -6995,7 +6995,8 @@ def exit_text(code):
 
 def cmd_run(args):
     job, programs = run_build(args, "run")
-    end_with(*start_program(job, programs[0], args.rest))
+    code, shown = start_program(job, programs[0], args.rest)
+    end_with(code, shown, note=_trap_note(code))
 
 
 def start_program(job, program, rest):
@@ -7013,11 +7014,11 @@ def start_program(job, program, rest):
             continue
 
 
-def end_with(code, shown):
+def end_with(code, shown, note=""):
     """End this command as the program ended that it ran."""
     if code != 0:
-        print("error: process didn't exit successfully: `%s` (%s)" % (shown, exit_text(code)),
-              file=sys.stderr)
+        print("error: process didn't exit successfully: `%s` (%s)\n%s" %
+              (shown, exit_text(code), note), file=sys.stderr)
         sys.exit(code if 0 < code < 256 else FAILED)
 
 

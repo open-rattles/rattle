@@ -875,24 +875,21 @@ class Run(Base):
         self.assertIn("(signal: 11, SIGSEGV)", err)
         self.assertNotIn("runtime limit", err)
 
-    def test_run_leaves_a_silent_sigtrap_program_stderr_untouched(self):
+    def test_a_silent_sigtrap_has_a_separate_runtime_limit_note(self):
         folder = self.project()
         self.fake.program_text = "ulimit -c 0; kill -TRAP $$"
         code, _, err = self.run_in(folder, "run", "--compiler", str(self.compiler))
         self.assertEqual(code, 101)
-        self.assertIn("(signal: 5, SIGTRAP)", err)
-        self.assertNotIn("runtime limit", err)
+        self.assertIn("(signal: 5, SIGTRAP)\nnote: if no panic message is printed above, the program "
+                      "probably ran out of stack or heap or hit another runtime limit.", err)
+        self.assertIn("breakpoint()", err)
 
-    def test_neither_exit_133_nor_a_sigtrap_with_panic_text_gets_the_note(self):
-        for name, body, status in (("exitcode", "exit 133", 133),
-                                   ("panic", "echo \"thread 'main' panicked at a.rt:1:2:\" >&2; "
-                                    "echo boom >&2; ulimit -c 0; kill -TRAP $$", 101)):
-            with self.subTest(name=name):
-                self.fake.program_text = body
-                code, _, err = self.run_in(self.project(name), "run", "--compiler", str(self.compiler))
-                self.assertEqual(code, status)
-                self.assertIn("exit status: 133" if status == 133 else "SIGTRAP", err)
-                self.assertNotIn("runtime limit", err)
+    def test_only_exit_133_gets_no_note(self):
+        self.fake.program_text = "exit 133"
+        code, _, err = self.run_in(self.project("exitcode"), "run", "--compiler", str(self.compiler))
+        self.assertEqual(code, 133)
+        self.assertIn("exit status: 133", err)
+        self.assertNotIn("runtime limit", err)
 
     def test_run_with_lib_is_refused(self):
         folder = self.project()
