@@ -4156,9 +4156,14 @@ rows:
     area: cloud
     feature: "Document and key-value databases of the clouds"
     rust: "the cloud SDKs"
-    openrattle: "No"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cloud-db/src/lib.rs, stack/cloud-db/src/dynamodb.rs, stack/cloud-db/README.md]
+    test_file: stack/cloud-db/src/tests.rs
+    test_name: put_item_sends_condition_and_handles_conflict
     issue: 1429
-    reason: "No client yet."
+    reason: "DynamoDB (GetItem, PutItem, DeleteItem, Query, conditional writes) over SigV4 and recorded loopback answers; Firestore and Cosmos DB remain for follow-up PRs."
+    achieved_at: 2026-12-24
   - id: infra-warehouse
     area: cloud
     feature: "Data warehouses: load rows and run queries"
