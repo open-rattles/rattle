@@ -73,6 +73,7 @@ import posixpath
 import random
 import re
 import shutil
+import signal
 import stat
 import struct
 import subprocess
@@ -3618,7 +3619,7 @@ def _run_integration_test(program, folder):
     """None when the program ends with status 0, else what it did and what it printed."""
     try:
         ran = subprocess.run([str(program)], cwd=folder, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                              encoding="utf-8", errors="replace", timeout=_TEST_RUN_SECONDS,
                              check=False)
     except subprocess.TimeoutExpired:
@@ -3628,7 +3629,7 @@ def _run_integration_test(program, folder):
     if ran.returncode == 0:
         return None
     return "the test %s (%s)\n%s" % ("panicked" if ran.returncode in _PANICKED else "ended",
-                                     exit_text(ran.returncode), _output_of(ran))
+                                     exit_text(ran.returncode), _test_output(ran))
 
 
 def cmd_test(args):
@@ -4096,6 +4097,17 @@ def _output_of(done):
     return (done.stdout or "") + (done.stderr or "")
 
 
+def _trap_note(status, *, panicked=False, output=""):
+    if -status != getattr(signal, "SIGTRAP", None) or panicked or _PANIC_ANYWHERE.search(output):
+        return ""
+    return ("note: the program probably ran out of stack or heap or hit another runtime limit. "
+            "A call to breakpoint() can also cause SIGTRAP.\n")
+
+
+def _test_output(ran):
+    return _trap_note(ran.returncode, output=ran.stderr or "") + _output_of(ran)
+
+
 def run_doc_test(test, compiler, crates, folder, index):
     """(verdict, text) for one example: verdict is "ok", "ignored" or "FAILED", and text is
     what the compiler or the program printed, for a failure."""
@@ -4124,7 +4136,7 @@ def run_doc_test(test, compiler, crates, folder, index):
         return "ok", ""
     try:
         ran = subprocess.run([str(program)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                             stderr=subprocess.PIPE, text=True, encoding="utf-8",
                              errors="replace", timeout=_DOC_RUN_SECONDS, check=False)
     except subprocess.TimeoutExpired:
         return "FAILED", "the example ran for more than %d seconds" % _DOC_RUN_SECONDS
@@ -4132,11 +4144,11 @@ def run_doc_test(test, compiler, crates, folder, index):
         if ran.returncode in _PANICKED:
             return "ok", ""
         return "FAILED", ("test did not panic as expected (status %d)\n" % ran.returncode
-                          + _output_of(ran))
+                          + _test_output(ran))
     if ran.returncode != 0:
         return "FAILED", ("the example %s (status %d)\n" % (
             "panicked" if ran.returncode in _PANICKED else "ended", ran.returncode)
-            + _output_of(ran))
+            + _test_output(ran))
     return "ok", ""
 
 
@@ -4465,7 +4477,8 @@ def _run_once(program, folder):
 
 def _run_failure(shown, status, text):
     return "the benchmark %s (status %d)\n%s" % (
-        "panicked" if status in _PANICKED else "ended", status, text[-2000:].rstrip())
+        "panicked" if status in _PANICKED else "ended", status,
+        _trap_note(status, output=text) + text[-2000:].rstrip())
 
 
 def run_bench(name, program, package, seconds_warming, size, micro):
@@ -6972,40 +6985,103 @@ def exit_text(code):
     """How Cargo words the end of a program: (exit status: 3), (signal: 11, SIGSEGV), 0xc0000005."""
     if code < 0:
         try:
-            import signal
             return "signal: %d, %s" % (-code, signal.Signals(-code).name)
-        except (ValueError, ImportError):
+        except ValueError:
             return "signal: %d" % -code
     if code > 255 and IS_WINDOWS:
         return "exit code: 0x%08x" % (code & 0xFFFFFFFF)
     return "exit status: %d" % code
 
 
+def _write_stderr(chunk):
+    """Write bytes to the launcher's stderr, preserving redirects and short writes."""
+    stream = getattr(sys.stderr, "buffer", None)
+    if stream is None:
+        stream = sys.stderr
+        chunk = chunk.decode("utf-8", "replace")
+    while chunk:
+        try:
+            written = stream.write(chunk)
+            if written is None:
+                stream.flush()
+                return True
+            if written <= 0:
+                return False
+            chunk = chunk[written:]
+            stream.flush()
+        except (BrokenPipeError, OSError, ValueError):
+            try:
+                sys.stderr = open(os.devnull, "w")
+            except OSError:
+                pass
+            return False
+    return True
+
+
+def _forward_stderr(proc):
+    """Forward bytes as they arrive and keep only enough text to recognize a split panic header."""
+    import fcntl
+    import selectors
+    import termios
+    panicked, tail = False, ""
+    location = "panicked at "
+    remaining = None
+    with proc.stderr as pipe, selectors.DefaultSelector() as ready:
+        ready.register(pipe, selectors.EVENT_READ)
+        while True:
+            try:
+                if remaining is None and proc.poll() is not None:
+                    # Drain only the bytes already queued. Descendants can keep writing indefinitely.
+                    remaining, = struct.unpack("i", fcntl.ioctl(pipe, termios.FIONREAD, bytes(4)))
+                if remaining is None and not ready.select(0.1):
+                    continue
+                chunk = pipe.read1(8192 if remaining is None else min(8192, remaining))
+                if not chunk:
+                    break
+                if remaining is not None:
+                    remaining -= len(chunk)
+                if not panicked:
+                    text = tail + chunk.decode("utf-8", "replace")
+                    panicked = _PANIC_ANYWHERE.search(text) is not None
+                    line = text.rpartition("\n")[2]
+                    tail = (location if location in line else "") + line[-len(location):]
+                if not _write_stderr(chunk):
+                    break
+            except BrokenPipeError:
+                break
+            except KeyboardInterrupt:
+                continue
+    return panicked
+
+
 def cmd_run(args):
     job, programs = run_build(args, "run")
-    end_with(*start_program(job, programs[0], args.rest))
+    end_with(*start_program(job, programs[0], args.rest, watch_traps=True))
 
 
-def start_program(job, program, rest):
-    """Run a program that `job` built: (its exit status, its path as shown)."""
+def start_program(job, program, rest, *, watch_traps=False):
+    """Run a program that `job` built: (its exit status, its path as shown, any note)."""
     shown = os.path.relpath(program) if _same_drive(program) else str(program)
     say("Running", "`%s`" % shown, job.quiet)
+    stderr = subprocess.PIPE if watch_traps and hasattr(signal, "SIGTRAP") else None
     try:
-        proc = subprocess.Popen([str(program)] + list(rest))
+        proc = subprocess.Popen([str(program)] + list(rest), stderr=stderr)
     except OSError as e:
         die("could not start %s: %s" % (program, e))
+    panicked = _forward_stderr(proc) if proc.stderr is not None else False
     while True:
         try:  # Ctrl+C reaches the program as well; it decides what to do, and so do we after it
-            return proc.wait(), shown
+            status = proc.wait()
+            return status, shown, _trap_note(status, panicked=panicked) if watch_traps else ""
         except KeyboardInterrupt:
             continue
 
 
-def end_with(code, shown):
+def end_with(code, shown, note=""):
     """End this command as the program ended that it ran."""
     if code != 0:
-        print("error: process didn't exit successfully: `%s` (%s)" % (shown, exit_text(code)),
-              file=sys.stderr)
+        _write_stderr(("error: process didn't exit successfully: `%s` (%s)\n%s" %
+                       (shown, exit_text(code), note)).encode("utf-8", "replace"))
         sys.exit(code if 0 < code < 256 else FAILED)
 
 
@@ -8028,7 +8104,7 @@ def cmd_coverage(args):
         print(NOT_PROVED, file=sys.stderr)
     else:
         job.finish()
-        code, shown = start_program(job, program, args.rest)
+        code, shown, _ = start_program(job, program, args.rest)
     result = marked.result()
     sys.stdout.flush()
     if args.counts:

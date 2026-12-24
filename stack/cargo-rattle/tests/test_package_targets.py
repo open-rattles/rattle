@@ -248,6 +248,25 @@ class Test(Targets):
         self.assertIn("what it said", out)
         self.assertIn("test result: FAILED. 1 passed; 1 failed", out)
 
+    def test_only_a_sigtrap_without_panic_text_gets_the_note(self):
+        write(self.folder / "tests/zeta.rt")
+        trap = "ulimit -c 0; kill -TRAP $$"
+        self.scripts(test_api="printf progress >&2; " + trap,
+                     test_zeta="echo 'panicked: boom' >&2; " + trap)
+        code, out, _ = self.cargo("test")
+        self.assertEqual(code, 101)
+        self.assertIn("(signal: 5, SIGTRAP)\nnote: the program probably ran out of stack or heap", out)
+        self.assertEqual(out.count("runtime limit"), 1)
+        self.assertIn("\nprogress\n", out)
+        self.assertIn("\npanicked: boom\n", out)
+
+    def test_a_sigtrap_does_not_count_panic_words_on_stdout_as_a_panic_message(self):
+        self.scripts(test_api="echo 'panicked: data'; ulimit -c 0; kill -TRAP $$")
+        code, out, _ = self.cargo("test")
+        self.assertEqual(code, 101)
+        self.assertIn("panicked: data\n", out)
+        self.assertIn("note: the program probably ran out of stack or heap", out)
+
     def test_a_panic_is_named(self):
         self.scripts(test_api="kill -ILL $$")
         code, out, _ = self.cargo("test")
