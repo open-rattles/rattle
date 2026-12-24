@@ -249,6 +249,9 @@ fn segment(raw: &str) -> Option<String> {
     }
     let text = decode(raw, false)?;
     // Browsers collapse dot segments, even when the dots are escaped.
+    if text.contains('\\') {
+        return None;
+    }
     match text.as_str() {
         "" | "." | ".." => None,
         _ => Some(text),
@@ -268,7 +271,11 @@ fn decode(raw: &str, form: bool) -> Option<String> {
             b'%' => {
                 let hi = char::from(bytes.next()?).to_digit(16)?;
                 let lo = char::from(bytes.next()?).to_digit(16)?;
-                out.push((hi * 16 + lo) as u8);
+                let decoded = (hi * 16 + lo) as u8;
+                if matches!(decoded, 0..=31 | 127) {
+                    return None;
+                }
+                out.push(decoded);
             }
             b'+' if form => out.push(b' '),
             0..=31 | 127 => return None,

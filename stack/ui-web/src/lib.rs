@@ -242,6 +242,8 @@ pub fn start<A: App + 'static>(state: A::State) -> usize {
     // Nothing a handler emitted or logged before this app started is its
     // to send. What it logs from now on goes to the page's console.
     emit::take();
+    script::take();
+    js::clear();
     console::take();
     devtools::detach_all();
     devtools::attach(console::Console);
@@ -368,6 +370,8 @@ pub extern "C" fn ui_stop() {
     hydration::SEED.set(Vec::new());
     languages::clear();
     emit::take();
+    script::take();
+    js::clear();
     console::take();
     devtools::detach_all();
     PAGE.set(None);

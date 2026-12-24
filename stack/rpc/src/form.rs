@@ -276,7 +276,14 @@ fn back(cx: &Context<'_>) -> String {
         _ => "",
     };
     let path = path.split('#').next().unwrap_or("");
-    if path.starts_with('/') && !path.starts_with("//") { path.to_string() } else { "/".to_string() }
+    if path.starts_with('/')
+        && !matches!(path.as_bytes().get(1), Some(b'/' | b'\\'))
+        && !path.bytes().any(|b| b < b' ' || b == 0x7f)
+    {
+        path.to_string()
+    } else {
+        "/".to_string()
+    }
 }
 
 pub(crate) type FormRun = Box<dyn Fn(&mut Context<'_>, Form) -> Outcome + Send + Sync>;
