@@ -4805,8 +4805,8 @@ rows:
     rust: "workers-rs"
     openrattle: "No"
     issue: 1419
-    reason: "A Worker in front of a site answers a request or passes it on, tested in a local workerd (stack/worker/test.py). It stays No: the site behind it was a plain local server, so no test has a real CDN cache there."
-    done_steps: [a Worker that answers or passes a request on]
+    reason: "A Worker in front of a site answers a request or passes it on, tested in a local workerd (stack/worker/test.py) including a minimal local HTTP cache proxy behind the Worker (`test_a_worker_in_front_of_a_cache`). It stays No until verified against a real CDN cache."
+    done_steps: [a Worker that answers or passes a request on, a run with a local HTTP cache proxy behind the Worker]
     open_steps: [a run with a real CDN cache behind the Worker]
   - id: infra-cloudflare-d1
     area: cloud
