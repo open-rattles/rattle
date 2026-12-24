@@ -117,7 +117,7 @@ The proved code is [`src/sql.rt`](src/sql.rt). rustc can't read contracts, so [`
 cd stack/orm && bazel build //:sql
 ```
 
-The theorem is the contract of `write` in that file. [`proof_controls.py`](proof_controls.py) plants bugs in the SQL writer and makes sure that the proof rejects each one.
+The theorem is the contract of `write` in that file. CI checks it on every change here. It also runs [`proof_controls.py`](proof_controls.py), which plants bugs in the SQL writer and makes sure that the proof rejects each one.
 
 ## Limits
 
