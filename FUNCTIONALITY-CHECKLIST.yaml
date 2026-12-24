@@ -319,8 +319,9 @@ rows:
     area: compiler
     feature: "A stack overflow prints a message instead of a bare trap"
     rust: "thread main has overflowed its stack"
-    openrattle: "No"
+    openrattle: "Owner don't need it"
     issue: 126
+    owner_decision: "Decision: D for the runtime, and C for the message. ... Runtime: the silent `int3; ud2` stays. ... If the model later gets a call that is proved to return, the runtime message can come back as a new RFC. (noler-projects, 23 Dec 2026)"
   - id: compiler-large-returns
     area: compiler
     feature: "Large return values as cheap as in Rust"
