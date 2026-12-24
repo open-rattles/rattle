@@ -416,7 +416,7 @@ class Running(unittest.TestCase):
         code, out, _ = self.run_doc()
         self.assertEqual(code, 101)
         self.assertEqual(out.count("(status -5)\n"), 2)
-        self.assertIn("(status -5)\nnote: the program probably ran out of stack or heap", out)
+        self.assertIn("(status -5)\nnote: if no panic message is printed above, the program probably ran out of stack or heap", out)
         self.assertEqual(out.count("runtime limit"), 1)
         self.assertIn("panicked: boom", out)
 
@@ -425,7 +425,7 @@ class Running(unittest.TestCase):
         code, out, _ = self.run_doc()
         self.assertEqual(code, 101)
         self.assertIn("panicked: data", out)
-        self.assertIn("note: the program probably ran out of stack or heap", out)
+        self.assertIn("note: if no panic message is printed above, the program probably ran out of stack or heap", out)
 
     def test_a_panic_fails_an_ordinary_example(self):
         self.lib(("", "PANIC"))

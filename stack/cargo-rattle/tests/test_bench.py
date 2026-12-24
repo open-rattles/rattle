@@ -553,7 +553,7 @@ class Running(unittest.TestCase):
                 self.assertIn("(status -5)\n", out)
                 self.assertIn("chatter on stderr", out)
                 if body == "TRAP":
-                    self.assertIn("\nnote: the program probably ran out of stack or heap", out)
+                    self.assertIn("\nnote: if no panic message is printed above, the program probably ran out of stack or heap", out)
                 else:
                     self.assertIn("panicked: boom", out)
                     self.assertNotIn("runtime limit", out)

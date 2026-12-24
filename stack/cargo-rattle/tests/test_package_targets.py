@@ -255,7 +255,7 @@ class Test(Targets):
                      test_zeta="echo 'panicked: boom' >&2; " + trap)
         code, out, _ = self.cargo("test")
         self.assertEqual(code, 101)
-        self.assertIn("(signal: 5, SIGTRAP)\nnote: the program probably ran out of stack or heap", out)
+        self.assertIn("(signal: 5, SIGTRAP)\nnote: if no panic message is printed above, the program probably ran out of stack or heap", out)
         self.assertEqual(out.count("runtime limit"), 1)
         self.assertIn("\nprogress\n", out)
         self.assertIn("\npanicked: boom\n", out)
@@ -265,7 +265,7 @@ class Test(Targets):
         code, out, _ = self.cargo("test")
         self.assertEqual(code, 101)
         self.assertIn("panicked: data\n", out)
-        self.assertIn("note: the program probably ran out of stack or heap", out)
+        self.assertIn("note: if no panic message is printed above, the program probably ran out of stack or heap", out)
 
     def test_a_panic_is_named(self):
         self.scripts(test_api="kill -ILL $$")

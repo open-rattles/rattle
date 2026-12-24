@@ -213,17 +213,14 @@ decides, and the command ends with the program. No command uses a shell; a path 
 outside ASCII is one argument. The compiler splits `NAME=ROOT,DEPENDENCY` at commas, so a crate's root file with a comma in its path
 (counted from the project's folder) is refused.
 
-**SIGTRAP without a panic message.** `cargo rattle run`, `test` and `bench` add a note when
-`SIGTRAP` stops a program they launched directly and it printed no panic message. The program
-probably ran out of stack or heap or hit another runtime limit. A call to `breakpoint()` can
-raise the same signal. If you run the binary directly, the shell usually reports status 133
-(128 + signal 5). An ordinary exit with status 133 does not trigger the note.
-
-`run` watches standard error for the usual panic header. On systems with `SIGTRAP`,
-the program sees a pipe on standard error rather than the stream the launcher was given.
-The launcher forwards the bytes as they arrive. Output on the two streams can appear in a
-different order. A descendant that keeps the pipe open after the direct child exits can have
-later bytes omitted or get `SIGPIPE`, so the launcher does not wait forever for that descendant.
+**SIGTRAP without a panic message.** `cargo rattle test`, `bench` and the doc tests add a note
+when `SIGTRAP` stops a program they launched and it printed no panic message. The note says that if
+no panic message is printed above, the program probably ran out of stack or heap or hit another
+runtime limit, and that `breakpoint()` raises the same signal. On Linux a panic ends with `SIGILL`
+rather than `SIGTRAP`; on a Mac it can end with `SIGTRAP`, which is why the note is conditional.
+`cargo rattle run` leaves the program's standard error untouched. If you run the binary directly,
+the shell usually reports status 133 (128 + signal 5). An ordinary exit with status 133 does not
+trigger the note.
 
 Not yet: other C libraries and C sources for a program that calls foreign code, `fix`, `--features`, a build of a program
 and a library in one crate, a cache across crates (each build compiles the crates below the program

@@ -875,14 +875,13 @@ class Run(Base):
         self.assertIn("(signal: 11, SIGSEGV)", err)
         self.assertNotIn("runtime limit", err)
 
-    def test_a_silent_sigtrap_has_a_separate_runtime_limit_note(self):
+    def test_run_leaves_a_silent_sigtrap_program_stderr_untouched(self):
         folder = self.project()
         self.fake.program_text = "ulimit -c 0; kill -TRAP $$"
         code, _, err = self.run_in(folder, "run", "--compiler", str(self.compiler))
         self.assertEqual(code, 101)
-        self.assertIn("(signal: 5, SIGTRAP)\nnote: the program probably ran out of stack or heap "
-                      "or hit another runtime limit.", err)
-        self.assertIn("breakpoint()", err)
+        self.assertIn("(signal: 5, SIGTRAP)", err)
+        self.assertNotIn("runtime limit", err)
 
     def test_neither_exit_133_nor_a_sigtrap_with_panic_text_gets_the_note(self):
         for name, body, status in (("exitcode", "exit 133", 133),
@@ -894,80 +893,6 @@ class Run(Base):
                 self.assertEqual(code, status)
                 self.assertIn("exit status: 133" if status == 133 else "SIGTRAP", err)
                 self.assertNotIn("runtime limit", err)
-
-    def test_run_forwards_binary_stderr_before_the_program_reads_stdin(self):
-        import select
-        folder = self.project()
-        self.fake.program_text = (r"printf '\377panic' >&2; read answer || exit 1; "
-                                  "printf 'ked: %s\\n%131072s' \"$answer\" '' >&2; "
-                                  "ulimit -c 0; kill -TRAP $$")
-        self.assertEqual(self.build(folder)[0], 0)
-        with subprocess.Popen([sys.executable, str(SCRIPT), "run", "--compiler", str(self.compiler)],
-                              cwd=folder, env=dict(os.environ, HOME=str(Path.home())),
-                              stdin=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
-            try:
-                before = b""
-                while not before.endswith(b"\xffpanic"):
-                    self.assertTrue(select.select([proc.stderr], [], [], 10)[0], before)
-                    chunk = os.read(proc.stderr.fileno(), 4096)
-                    self.assertTrue(chunk, before)
-                    before += chunk
-                _, after = proc.communicate(b"boom\n", timeout=10)
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
-        self.assertEqual(proc.returncode, 101)
-        self.assertTrue(after.startswith(b"ked: boom\n" + b" " * 131072))
-        self.assertIn(b"SIGTRAP", after)
-        self.assertNotIn(b"runtime limit", after)
-
-    def test_a_closed_stderr_reader_does_not_replace_the_programs_exit_status(self):
-        folder = self.project()
-        self.fake.program_text = ("trap '' PIPE; echo READY >&2; read x || exit 1; "
-                                  "echo late >&2; exit 0")
-        self.assertEqual(self.build(folder)[0], 0)
-        with subprocess.Popen([sys.executable, str(SCRIPT), "run", "--compiler", str(self.compiler)],
-                              cwd=folder, env=dict(os.environ, HOME=str(Path.home())),
-                              stdin=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
-            try:
-                import select
-                seen = b""
-                while not seen.endswith(b"READY\n"):
-                    self.assertTrue(select.select([proc.stderr], [], [], 10)[0], seen)
-                    chunk = os.read(proc.stderr.fileno(), 4096)
-                    self.assertTrue(chunk, seen)
-                    seen += chunk
-                proc.stderr.close()
-                proc.stdin.write(b"go\n")
-                proc.stdin.flush()
-                self.assertEqual(proc.wait(timeout=10), 0)
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
-
-    def test_a_closed_stderr_reader_does_not_replace_a_sigtrap_status(self):
-        folder = self.project()
-        self.fake.program_text = ("trap '' PIPE; echo READY >&2; read x || exit 1; "
-                                  "echo late >&2; ulimit -c 0; kill -TRAP $$")
-        self.assertEqual(self.build(folder)[0], 0)
-        with subprocess.Popen([sys.executable, str(SCRIPT), "run", "--compiler", str(self.compiler)],
-                              cwd=folder, env=dict(os.environ, HOME=str(Path.home())),
-                              stdin=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
-            try:
-                import select
-                seen = b""
-                while not seen.endswith(b"READY\n"):
-                    self.assertTrue(select.select([proc.stderr], [], [], 10)[0], seen)
-                    chunk = os.read(proc.stderr.fileno(), 4096)
-                    self.assertTrue(chunk, seen)
-                    seen += chunk
-                proc.stderr.close()
-                proc.stdin.write(b"go\n")
-                proc.stdin.flush()
-                self.assertEqual(proc.wait(timeout=10), 101)
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
 
     def test_run_with_lib_is_refused(self):
         folder = self.project()
