@@ -244,14 +244,12 @@ fn resolve<R: Route>(path: &str) -> Option<R> {
 }
 
 fn segment(raw: &str) -> Option<String> {
-    if raw.contains('\\') {
-        return None;
-    }
     let text = decode(raw, false)?;
-    // Browsers collapse dot segments, even when the dots are escaped.
+    // A backslash separates a Windows path, literally or escaped.
     if text.contains('\\') {
         return None;
     }
+    // Browsers collapse dot segments, even when the dots are escaped.
     match text.as_str() {
         "" | "." | ".." => None,
         _ => Some(text),
@@ -267,20 +265,23 @@ fn decode(raw: &str, form: bool) -> Option<String> {
     let mut bytes = raw.bytes();
     let mut out = Vec::with_capacity(raw.len());
     while let Some(b) = bytes.next() {
-        match b {
+        let byte = match b {
             b'%' => {
                 let hi = char::from(bytes.next()?).to_digit(16)?;
                 let lo = char::from(bytes.next()?).to_digit(16)?;
-                let decoded = (hi * 16 + lo) as u8;
-                if matches!(decoded, 0..=31 | 127) {
-                    return None;
-                }
-                out.push(decoded);
+                (hi * 16 + lo) as u8
             }
-            b'+' if form => out.push(b' '),
-            0..=31 | 127 => return None,
-            _ => out.push(b),
+            b'+' if form => b' ',
+            _ => b,
+        };
+        // Checked after decoding too: an escape must not smuggle a control in.
+        // Form query values carry ordinary text (tab and line breaks from a
+        // textarea); paths, fragments and other controls stay refused.
+        let control = byte < 0x20 || byte == 0x7f;
+        if control && !(form && matches!(byte, b'\t' | b'\n' | b'\r')) {
+            return None;
         }
+        out.push(byte);
     }
     String::from_utf8(out).ok()
 }
