@@ -976,7 +976,8 @@ class Run(Base):
         self.assertEqual(code, 3)
         self.assertEqual((folder / "target/debug/args.txt").read_text().strip(), "a b c")
         self.assertIn("Running `target/debug/hello`", err)
-        self.assertIn("process didn't exit successfully: `target/debug/hello` (exit status: 3)", err)
+        self.assertTrue(err.endswith("error: process didn't exit successfully: `target/debug/hello` "
+                                     "(exit status: 3)\n"), err)
 
     def test_a_program_that_succeeds_prints_no_error_and_a_second_run_builds_nothing(self):
         folder = self.project()
@@ -1001,7 +1002,7 @@ class Run(Base):
         self.assertEqual(code, 101)
         self.assertIn("(signal: 5, SIGTRAP)\nnote: if no panic message is printed above, the program "
                       "probably ran out of stack or heap or hit another runtime limit.", err)
-        self.assertIn("breakpoint()", err)
+        self.assertTrue(err.endswith("A call to breakpoint() can also cause SIGTRAP.\n"), err)
 
     def test_only_exit_133_gets_no_note(self):
         self.fake.program_text = "exit 133"

@@ -7088,7 +7088,7 @@ def end_with(code, shown, note=""):
     """End this command as the program ended that it ran."""
     if code != 0:
         print("error: process didn't exit successfully: `%s` (%s)\n%s" %
-              (shown, exit_text(code), note), file=sys.stderr)
+              (shown, exit_text(code), note), end="", file=sys.stderr)
         sys.exit(code if 0 < code < 256 else FAILED)
 
 
