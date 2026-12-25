@@ -735,6 +735,46 @@ async function rust_calls_javascript_and_hears_back(wasm) {
     check(log()[6] === "max failed Cannot", "a missing function fails with its reason: " + log());
     unmount();
     host.remove();
+
+    // A tick waiting on its timer is cleared when the app is unmounted.
+    const tickHost = document.createElement("section");
+    document.body.append(tickHost);
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    const waiting = new Map();
+    let nextTimer = 1;
+    globalThis.setTimeout = (fn, ms, ...args) => {
+        const id = nextTimer++;
+        const timer = realSetTimeout(() => {
+            waiting.delete(id);
+            fn(...args);
+        }, ms);
+        waiting.set(id, timer);
+        return id;
+    };
+    globalThis.clearTimeout = (id) => {
+        const timer = waiting.get(id);
+        if (timer !== undefined) {
+            waiting.delete(id);
+            realClearTimeout(timer);
+        } else {
+            realClearTimeout(id);
+        }
+    };
+    try {
+        const stopTicks = mount(tickHost, new WebAssembly.Instance(wasm).exports);
+        tickHost.querySelector("#tick").click();
+        for (let i = 0; i < 10 && waiting.size === 0; i++) await Promise.resolve();
+        check(waiting.size === 1, "the tick snippet scheduled one timer: " + waiting.size);
+        stopTicks();
+        check(waiting.size === 0, "unmount cleared the waiting tick timer");
+        await new Promise(done => realSetTimeout(done, 30));
+        check(waiting.size === 0, "a timer came back after unmount");
+    } finally {
+        globalThis.setTimeout = realSetTimeout;
+        globalThis.clearTimeout = realClearTimeout;
+        tickHost.remove();
+    }
 }
 
 // Every standard event reaches the app with its typed data: the example
@@ -951,6 +991,43 @@ function the_app_speaks_the_browsers_languages(wasm) {
         delete navigator.languages;
         host.remove();
     }
+}
+
+// The page wakes the app for each tick, and lets it sleep when no timer runs.
+// The stopwatch ticks every 100 ms while its hand is on the page.
+async function timers_tick_and_stop(wasm) {
+    const host = document.createElement("section");
+    document.body.append(host);
+    const wait = ms => new Promise(done => setTimeout(done, ms));
+    const exports = new WebAssembly.Instance(wasm).exports;
+    let calls = 0;
+    const stop = mount(host, {...exports, ui_event: () => (calls++, exports.ui_event())});
+    const ticks = () => Number(host.querySelector("output").textContent);
+    const press = () => host.querySelector("button").click();
+    const face = () => host.querySelector("p").textContent;
+    check(ticks() === 0 && face() === "running", "the first frame");
+    await wait(550);
+    check(ticks() >= 2 && ticks() <= 5, "it ticks by itself: " + ticks());
+
+    press();
+    const [shown, asked] = [ticks(), calls];
+    check(face() === "stopped", "the hand is gone");
+    await wait(450);
+    check(ticks() === shown && calls === asked, "nothing runs and nothing wakes the app: " + (calls - asked));
+
+    // The time without a timer does not count towards the first tick.
+    press();
+    check(face() === "running" && ticks() === shown, "started again");
+    await wait(50);
+    check(ticks() === shown, "no tick is early: " + (ticks() - shown));
+    await wait(400);
+    check(ticks() > shown && ticks() <= shown + 4, "it ticks again: " + (ticks() - shown));
+
+    stop();
+    const last = calls;
+    await wait(250);
+    check(calls === last && host.childNodes.length === 0, "a stopped app is not woken");
+    host.remove();
 }
 
 async function a_waiting_handler_leaves_the_page_live(wasm) {

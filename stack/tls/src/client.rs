@@ -182,7 +182,7 @@ impl CertError {
         }
     }
 
-    fn reason(self) -> &'static str {
+    pub(crate) fn reason(self) -> &'static str {
         match self {
             CertError::Bad => "the verifier refused the certificate",
             CertError::NotForName => "the certificate is not valid for the name that was asked for",
@@ -593,6 +593,12 @@ impl ClientConnection {
     /// The application protocol that the server chose, once the handshake is done: as `ServerConnection::alpn`.
     pub fn alpn(&self) -> Option<&[u8]> {
         if self.state == State::Connected { self.alpn.as_deref() } else { None }
+    }
+
+    /// The certificate that the server presented for itself (DER, the first of its chain), once the handshake is
+    /// done: the verifier has taken it, and the server has shown that it holds its key. `None` before that.
+    pub fn peer_certificate(&self) -> Option<&[u8]> {
+        if self.state == State::Connected { self.chain.first().map(|leaf| &leaf[..]) } else { None }
     }
 
     /// The cipher suite of the connection, once the handshake is done.
