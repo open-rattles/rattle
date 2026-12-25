@@ -776,6 +776,43 @@ fn no_confusion_too_large_for_the_arena_leaves_an_indexed_family_as_it_was() {
     });
 }
 
+/// In a `mutual` block it is there for every sort or for none: what was made for the first sort goes again when the second one's
+/// meets the limit, of steps here. With more room there is all of it.
+#[test]
+fn no_confusion_of_a_block_with_an_index_is_made_whole_or_not_at_all() {
+    let src = format!(
+        "{NAT}mutual\n  data Few : ℕ → Type 0 where\n    few : (n : ℕ) → Few n\n  data Many : ℕ → Type 0 where\n    many : {}Many zero\n\nabbrev x : Few zero → Few zero\nx y = y\n",
+        "ℕ → ".repeat(60)
+    );
+    antt_terms::with_large_stack(move |_| {
+        // (each name, and whether the definition is there)
+        let there = |steps: Option<u64>| {
+            let c = check_within(&src, steps);
+            c.accepted().then(|| {
+                [
+                    "Few.ap_few",
+                    "Few.no_confusion",
+                    "Many.ap_many",
+                    "Many.NoConfusion",
+                    "Many.no_confusion",
+                ]
+                .map(|n| c.ty(n).is_some())
+            })
+        };
+        assert_eq!(there(None), Some([true; 5]));
+        let ladder = (0..14).map(|k| there(Some(1_000 << k)));
+        let accepted: Vec<_> = ladder.skip_while(|it| it.is_none()).collect();
+        for it in &accepted {
+            assert!(
+                [[false; 5], [true; 5]].map(Some).contains(it),
+                "{accepted:?}"
+            );
+        }
+        assert_eq!(accepted.first(), Some(&Some([false; 5])), "{accepted:?}");
+        assert_eq!(accepted.last(), Some(&Some([true; 5])), "{accepted:?}");
+    });
+}
+
 /// Which fields a constructor's later fields depend on is decided by conversion. `F n`, which computes to `ℕ`, mentions `n` and
 /// does not depend on it, so `T.ap_mk` and `T.NoConfusion` have the normal forms that they have with `ℕ` written there.
 #[test]

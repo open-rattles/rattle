@@ -509,29 +509,29 @@ impl Gen<'_, '_, '_> {
         Ok(found)
     }
 
-    /// No confusion for each sort of a signature with an index. Where that meets a limit, of levels too, there is none for any sort, and what stood before stays.
+    /// No confusion for each sort of a signature with an index. Where that meets a limit, there is none for any sort, and what stood before stays.
     fn confusion_over_indices(&mut self, found: &mut Vec<Derived>) -> Res {
         let (mark, before) = (self.el.lifts_mark(), found.clone());
         let made = catch(
             self,
             |it| it.el.m,
             |it| {
+                it.el.m.meter.anew();
                 for c in 0..it.data.cons.len() {
                     it.fields[c] = it.el.fields_of(it.data, c, true, &mut it.asked);
                 }
-                (0..).zip(&mut *found).try_for_each(|(s, found)| it.no_confusion(s, found))
+                (0..)
+                    .zip(&mut *found)
+                    .try_for_each(|(s, found)| it.no_confusion(s, found))
             },
         );
         let met = match made {
             Ok(Ok(())) => return Ok(()),
             Ok(Err(no)) => match &no.matter {
                 Matter::KernelRejected(KernelRejected::DerivedDefinitionMetALimit {
-                    limit, ..
-                }) => *limit,
-                // (these lie a level above `Below`)
-                Matter::KernelRejected(KernelRejected::DerivedDefinitionAtTooLargeALevel {
+                    limit,
                     ..
-                }) => None,
+                }) if *limit != Some(antt_tree::finding::Limit::Body) => *limit,
                 _ => return Err(no),
             },
             Err(Stopped::Limit(it @ Limit::Body)) => antt_values::limit::limit(it),

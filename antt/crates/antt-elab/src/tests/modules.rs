@@ -29601,10 +29601,10 @@ fn a_module_shares_a_name_with_a_type_of_the_prelude() {
 }
 
 /// A definition that antt derives for a data type is a member only of a type that has it. An indexed family has no `set_by_fields`, so `T.set_by_fields` is the module's there, on an
-/// `unfolding` line too; it has a `below`, which covers the module's. A plain type has both.
+/// `unfolding` line too; it has a `below` and a `diag`, which cover the module's. A plain type has both.
 #[test]
 fn a_derived_definition_that_the_type_does_not_have_covers_nothing() {
-    let names = "unfoldable pub set_by_fields : Type 1\nset_by_fields = Type 0\n\nabbrev pub below : Type 1\nbelow = Type 0\n";
+    let names = "unfoldable pub set_by_fields : Type 1\nset_by_fields = Type 0\n\nabbrev pub below : Type 1\nbelow = Type 0\n\nabbrev pub diag : Type 1\ndiag = Type 0\n";
     let files = [
         (
             "c.T",
@@ -29619,7 +29619,7 @@ fn a_derived_definition_that_the_type_does_not_have_covers_nothing() {
     ];
     let body = |t: &str| {
         format!(
-            "use c.{t}\nfrom c.{t} use {t}\n\nabbrev d : Type 1\nd = {t}.set_by_fields\n\nabbrev b : Type 1\nb = {t}.below\n\n\
+            "use c.{t}\nfrom c.{t} use {t}\n\nabbrev d : Type 1\nd = {t}.set_by_fields\n\nabbrev b : Type 1\nb = {t}.below\n\nabbrev g : Type 1\ng = {t}.diag\n\n\
              l : Id (Type 1) {t}.set_by_fields (Type 0)\nunfolding {t}.set_by_fields\nl = refl\n"
         )
     };
@@ -29627,12 +29627,14 @@ fn a_derived_definition_that_the_type_does_not_have_covers_nothing() {
     assert!(c.stopped.is_none(), "{:?}", c.stopped);
     assert_eq!(told_of(&c, "d"), (Status::Admitted, None));
     assert_eq!(told_of(&c, "l"), (Status::Admitted, None));
-    let (status, error) = told_of(&c, "b");
-    assert_eq!(status, Status::Rejected);
-    assert_ne!(error.expect("refused").0, EK::Scope);
+    for name in ["b", "g"] {
+        let (status, error) = told_of(&c, name);
+        assert_eq!(status, Status::Rejected, "{name}");
+        assert_ne!(error.expect("refused").0, EK::Scope, "{name}");
+    }
     let c = run_as(&files, "c.App", &body("W"));
     assert!(c.stopped.is_none(), "{:?}", c.stopped);
-    for name in ["d", "b"] {
+    for name in ["d", "b", "g"] {
         let (status, error) = told_of(&c, name);
         assert_eq!(status, Status::Rejected, "{name}");
         assert_ne!(error.expect("refused").0, EK::Scope, "{name}");

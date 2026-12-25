@@ -20,7 +20,8 @@ A host may ask for none (`Built::derives_nothing`), since for many sorts they ta
   If `Y` has a constructor of that name, the word is primed until none has it: `Y.below'`, `Y.ap'_c`.
   Binder order, component order and universes below are part of the surface.
 - R6.7.4 With an index, no confusion is made after the course-of-values equipment.
-  If that meets a limit, of steps, of memory or of levels, no sort of the signature has it, and the declaration stands with the rest: a family is not refused for its size.
+  If that meets a limit, of steps or of memory, no sort of the signature has it, and the declaration stands with the rest: a family is not refused for its size.
+  What turned on a limit is cached for that step limit alone, or not at all.
 
 **No confusion**, for each sort `Y` and constructor `c` with fields `Φ_c` of types `I_k`.
 Where `Y` has indices `Δ`, read below `(īs : Δ) × Y ps īs`, one flat tuple, for `Y ps`, and `(ūs, c s̄)` for `c s̄`, `ūs` being the indices of `c`'s target: so `Vec.ap_cons` ends in `Id ((n : ℕ) × Vec A n) (suc n, cons x xs) (suc m, cons y ys)`.

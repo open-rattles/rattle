@@ -356,11 +356,7 @@ impl Gen<'_, '_, '_> {
             self.data.universe,
         );
         cons.iter().try_for_each(|&c| self.ap(s, c, found))?;
-        let (y, top, high) = (
-            self.whole(s),
-            self.universe(self.top),
-            self.succ(self.top),
-        );
+        let (y, top, high) = (self.whole(s), self.universe(self.top), self.succ(self.top));
         let [r, a, b, e, w, ways, inner, outer] =
             ["R", "s", "t", "e", "w", "x", "x", "x"].map(|x| self.v(x));
         let between = self.id(universe, y.clone(), var(a), var(b));
@@ -388,10 +384,7 @@ impl Gen<'_, '_, '_> {
                 .find(|it| it.0 == c as u32)
                 .map_or(&[][..], |it| &it.1);
             let (fields, mut given) = g.generalized(&mut it, 0, tails);
-            let (left, right) = (
-                g.whole_con(c, it.s.to_vec()),
-                g.whole_con(c, it.t.clone()),
-            );
+            let (left, right) = (g.whole_con(c, it.s.to_vec()), g.whole_con(c, it.t.clone()));
             let ap = found
                 .ap
                 .iter()
