@@ -553,10 +553,17 @@ class Running(unittest.TestCase):
                 self.assertIn("(status -5)\n", out)
                 self.assertIn("chatter on stderr", out)
                 if body == "TRAP":
-                    self.assertIn("\nnote: if no panic message is printed above, the program probably ran out of stack or heap", out)
+                    self.assertIn("chatter on stderr\nnote: if no panic message is printed above, "
+                                  "the program probably ran out of stack or heap", out)
+                    self.assertTrue(out.endswith("A call to breakpoint() can also cause SIGTRAP.\n"), out)
                 else:
                     self.assertIn("panicked: boom", out)
                     self.assertNotIn("runtime limit", out)
+
+    def test_a_panic_header_before_the_displayed_tail_still_suppresses_the_note(self):
+        tail = "x" * 2000
+        report = cargo_rattle._run_failure("a", -5, "panicked: boom\n" + tail)
+        self.assertEqual(report.split("\n", 1)[1], tail)
 
     def test_a_panic_is_called_a_panic(self):
         self.benches(a="PANIC\n")
