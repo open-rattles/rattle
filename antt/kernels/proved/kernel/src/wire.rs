@@ -94,15 +94,16 @@ pub fn uint(b: &[u8], pos: &mut usize) -> u64 {
     sum + x * scale
 }
 
+/// Skip a `u128` LEB128 varint (definition ranks take up to 19 bytes; last byte <= 3).
 fn skip_uint(b: &[u8], pos: &mut usize) {
     let mut x = byte(b, pos);
     let mut count = 0u64;
     while x >= 128 {
-        want(count < 9, NO_FRAME);
+        want(count < 18, NO_FRAME);
         count += 1;
         x = byte(b, pos);
     }
-    want(count < 9 || x <= 1, NO_FRAME);
+    want(count < 18 || x <= 3, NO_FRAME);
 }
 
 #[inline(always)]

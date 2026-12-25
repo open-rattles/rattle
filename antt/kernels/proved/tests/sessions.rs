@@ -212,4 +212,36 @@ fn malformed_varints_and_huge_wire_counts_are_refused() {
     valid_10.push(0x01);
     valid_10.extend_from_slice(b"\x0aPrim.Fiber");
     assert_eq!(ask(&kernel, &valid_10), 255);
+
+    // Definition ranks are u128 LEB128 (up to 19 bytes, last byte <= 3), matching books.rs.
+    let encode_u128 = |mut v: u128| {
+        let mut out = Vec::new();
+        loop {
+            let mut byte = (v & 0x7f) as u8;
+            v >>= 7;
+            if v != 0 {
+                byte |= 0x80;
+            }
+            out.push(byte);
+            if v == 0 {
+                break;
+            }
+        }
+        out
+    };
+    let def_with_rank = |rank: &[u8]| {
+        let mut p = vec![1, 9, 1, 11, 0, 0, 0, 0];
+        p.extend_from_slice(rank);
+        p.extend_from_slice(&[0, 0, 0]);
+        p
+    };
+    assert_eq!(ask(&kernel, EMPTY), 0);
+    assert_eq!(ask(&kernel, &def_with_rank(&encode_u128(1u128 << 64))), 2);
+    assert_eq!(ask(&kernel, &def_with_rank(&encode_u128(u128::MAX))), 2);
+    let mut rank_over_u128 = vec![0x80; 18];
+    rank_over_u128.push(0x04);
+    assert_eq!(ask(&kernel, &def_with_rank(&rank_over_u128)), 255);
+    let mut rank_20 = vec![0x80; 19];
+    rank_20.push(0x01);
+    assert_eq!(ask(&kernel, &def_with_rank(&rank_20)), 255);
 }
