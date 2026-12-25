@@ -29600,11 +29600,11 @@ fn a_module_shares_a_name_with_a_type_of_the_prelude() {
     assert_ne!(error.expect("refused").0, EK::Scope);
 }
 
-/// A definition that antt derives for a data type is a member only of a type that has it. An indexed family has no `diag`, so `T.diag` is the module's there, on an
+/// A definition that antt derives for a data type is a member only of a type that has it. An indexed family has no `set_by_fields`, so `T.set_by_fields` is the module's there, on an
 /// `unfolding` line too; it has a `below`, which covers the module's. A plain type has both.
 #[test]
 fn a_derived_definition_that_the_type_does_not_have_covers_nothing() {
-    let names = "unfoldable pub diag : Type 1\ndiag = Type 0\n\nabbrev pub below : Type 1\nbelow = Type 0\n";
+    let names = "unfoldable pub set_by_fields : Type 1\nset_by_fields = Type 0\n\nabbrev pub below : Type 1\nbelow = Type 0\n";
     let files = [
         (
             "c.T",
@@ -29619,8 +29619,8 @@ fn a_derived_definition_that_the_type_does_not_have_covers_nothing() {
     ];
     let body = |t: &str| {
         format!(
-            "use c.{t}\nfrom c.{t} use {t}\n\nabbrev d : Type 1\nd = {t}.diag\n\nabbrev b : Type 1\nb = {t}.below\n\n\
-             l : Id (Type 1) {t}.diag (Type 0)\nunfolding {t}.diag\nl = refl\n"
+            "use c.{t}\nfrom c.{t} use {t}\n\nabbrev d : Type 1\nd = {t}.set_by_fields\n\nabbrev b : Type 1\nb = {t}.below\n\n\
+             l : Id (Type 1) {t}.set_by_fields (Type 0)\nunfolding {t}.set_by_fields\nl = refl\n"
         )
     };
     let c = run_as(&files, "c.App", &body("T"));
@@ -29953,7 +29953,7 @@ fn a_name_behind_a_shared_spelling_uses_the_leaf_that_answers() {
 #[test]
 fn a_type_that_gains_a_member_has_its_readers_checked_anew() {
     const LIST: &str = "pub data List : Type 0 where\n  nil : List\n  cons : List → List\n\nabbrev pub map : List\nmap = nil\n";
-    const T: &str = "pub data I : Type 0 where\n  i0 : I\n\npub data T : I → Type 0 where\n  t : T i0\n\nabbrev pub diag : Type 1\ndiag = Type 0\n";
+    const T: &str = "pub data I : Type 0 where\n  i0 : I\n\npub data T : I → Type 0 where\n  t : T i0\n\nabbrev pub set_by_fields : Type 1\nset_by_fields = Type 0\n";
     let tree = Tree::new(
         "shared-name",
         &[
@@ -29975,7 +29975,7 @@ fn a_type_that_gains_a_member_has_its_readers_checked_anew() {
             ),
             (
                 "src/Derived.antt",
-                "use lib.T\nfrom lib.T use T\n\npub d : Type 1\nd = T.diag\n",
+                "use lib.T\nfrom lib.T use T\n\npub d : Type 1\nd = T.set_by_fields\n",
             ),
         ],
     );
@@ -30007,7 +30007,7 @@ fn a_type_that_gains_a_member_has_its_readers_checked_anew() {
     for root in ["App", "Through"] {
         assert_eq!(checked(root), (false, false), "{root}");
     }
-    // (without its index the type has a `diag`)
+    // (without its index the type has a `set_by_fields`)
     std::fs::write(
         tree.path("src/T.antt"),
         T.replace("T : I → Type 0", "T : Type 0")

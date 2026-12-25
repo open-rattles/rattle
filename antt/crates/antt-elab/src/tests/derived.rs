@@ -310,12 +310,7 @@ data S¹ : Type 0 where
     );
     with_checked(&src, |c| {
         assert!(c.ty("ℕ.no_confusion").is_some());
-        for n in [
-            "Vec.NoConfusion",
-            "S¹.NoConfusion",
-            "Vec.ap_nil",
-            "S¹.Below",
-        ] {
+        for n in ["S¹.NoConfusion", "S¹.Below", "Vec.set_by_fields"] {
             assert!(c.ty(n).is_none(), "{n} was derived");
         }
         // (an indexed family gets the course-of-values equipment, its motive over the indices)
@@ -324,17 +319,32 @@ data S¹ : Type 0 where
             Some("(A : Type 0) → ((x : ℕ) → Vec A x → Type κ) → (x : ℕ) → Vec A x → Type κ")
         );
         assert!(c.ty("Vec.below").is_some() && c.ty("Vec.rec_below").is_some());
-        // (nor tail helpers: `cons`'s `n` is a dependent position with two fields after it)
-        assert!(c.ty("Vec.tail_cons_0").is_none());
+        // and no confusion between whole pairs of index and value, with the helpers: `cons`'s `n` is a dependent position with two
+        // fields after it
+        assert_eq!(
+            c.ty("Vec.NoConfusion").as_deref(),
+            Some(
+                "(A : Type 0) → Type κ → (s : (x : ℕ) × Vec A x) → (t : (x : ℕ) × Vec A x) → Id ((x : ℕ) × Vec A x) s t → Type κ"
+            )
+        );
+        assert_eq!(
+            c.ty("Vec.ap_nil").as_deref(),
+            Some("(A : Type 0) → Id ((x : ℕ) × Vec A x) (zero, nil) (zero, nil)")
+        );
+        assert_eq!(
+            c.ty("Vec.tail_cons_0").as_deref(),
+            Some("(A : Type 0) → (n : ℕ) → (n' : ℕ) → A → Vec A n' → Id ℕ n n' → A × Vec A n")
+        );
+        assert!(c.ty("Vec.diag").is_some() && c.ty("Vec.no_confusion").is_some());
     });
-    // naming an indexed family's helper says why there is none
+    // naming the two that ask for more of the index type says why there is none
     let src = format!(
         "{NAT}
 data Vec (A : Type 0) : ℕ → Type 0 where
   nil  : Vec A zero
   cons : {{n : ℕ}} → A → Vec A n → Vec A (suc n)
 abbrev z : Type 1
-z = Vec.tail_cons_0
+z = Vec.set_by_fields
 "
     );
     antt_terms::with_large_stack(move |_| {
@@ -343,7 +353,10 @@ z = Vec.tail_cons_0
         assert_eq!(z.errors[0].kind.name(), "NotYetSupported", "{:?}", z.errors);
         assert!(
             z.errors[0].message.finding().contains("indexed family")
-                && z.errors[0].message.finding().contains("tail_c_d"),
+                && z.errors[0]
+                    .message
+                    .finding()
+                    .contains("premise on the index types"),
             "{:?}",
             z.errors
         );
@@ -730,6 +743,36 @@ fn a_derived_definition_too_large_for_the_arena_is_its_declarations_refusal() {
         let x = c.decls.iter().find(|d| d.name == "x").expect("x");
         assert_eq!(x.status, crate::session::Status::Admitted, "{x:?}");
         assert_eq!(c.verdict(), crate::session::Verdict::OutOfMemory);
+    });
+}
+
+/// An indexed family is not refused for the size of its no confusion: where that meets a limit, the family stands with the
+/// course-of-values equipment, and naming what is missing says so. The constructor is that of the test above, and `Below` fits.
+#[test]
+fn no_confusion_too_large_for_the_arena_leaves_an_indexed_family_as_it_was() {
+    let src = format!(
+        "{NAT}data D : ℕ → Type 0 where\n  c : {}D zero\n\nabbrev x : D zero → D zero\nx y = y\n\nabbrev z : Type 1\nz = D.no_confusion\n",
+        "ℕ → ".repeat(300)
+    );
+    antt_terms::with_large_stack(move |_| {
+        let c = crate::session::check_file_with(
+            &src,
+            crate::session::CheckOptions::under(
+                antt_terms::store::Limits::on(antt_terms::StackBudget::UNLIMITED)
+                    .with_arena(antt_terms::syntax::ArenaCapacity::with_nodes(1 << 16)),
+            ),
+        );
+        for name in ["D", "x"] {
+            let d = c.decls.iter().find(|d| d.name == name).expect(name);
+            assert_eq!(d.status, crate::session::Status::Admitted, "{d:?}");
+        }
+        let derived = |n: &str| c.ty(n).is_some();
+        assert!(derived("D.Below") && derived("D.rec_below"));
+        for n in ["D.ap_c", "D.NoConfusion", "D.diag", "D.no_confusion"] {
+            assert!(!derived(n), "{n}");
+        }
+        let z = c.decls.iter().find(|d| d.name == "z").expect("z");
+        assert_eq!(z.errors[0].kind.name(), "NotYetSupported", "{:?}", z.errors);
     });
 }
 
@@ -1165,7 +1208,7 @@ data Vec (A : Type 0) : ℕ → Type 0 where
   nil  : Vec A zero
   cons : {{n : ℕ}} → A → Vec A n → Vec A (suc n)
 abbrev x : Type 1
-x = Vec.NoConfusion {{0}}
+x = Vec.set_by_fields
 "
     );
     antt_terms::with_large_stack(move |_| {
