@@ -66,7 +66,16 @@ impl Worker {
         let read: Vec<Value> = lines.iter().filter_map(|line| json::decode(line).ok()).collect();
         let records: Vec<Value> = read.iter().filter_map(otlp::record).collect();
         self.dropped.logs.add((lines.len() - records.len()) as u64);
-        let spans: Vec<Value> = read.iter().filter_map(otlp::span).collect();
+        let mut spans = Vec::new();
+        let mut rejected_spans = 0u64;
+        for value in &read {
+            match otlp::classify_span(value) {
+                Some(Ok(span)) => spans.push(span),
+                Some(Err(())) => rejected_spans += 1,
+                None => {}
+            }
+        }
+        self.dropped.traces.add(rejected_spans);
         let (logs, traces) = (records.len(), spans.len());
         self.deliver("/v1/logs", logs, &otlp::logs(service, records), TRIES, &self.dropped.logs);
         self.deliver("/v1/traces", traces, &otlp::traces(service, spans), TRIES, &self.dropped.traces);

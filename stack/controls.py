@@ -3437,7 +3437,7 @@ CONTROLS = [
      "year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)", "year % 4 == 0 && year % 100 != 0",
      "http_dates_are_read_in_all_three_formats_and_written_in_one"),
     ("files", "datetime/src/http.rs",
-     "            for delta in [-100i64, 0, 100] {", "            for delta in [0i64, 100] {",
+     "                    if t128 <= limit && best.is_none_or(|(bt, _)| t128 > bt) {", "                    if (t128 <= limit || true) && best.is_none_or(|(bt, _)| t128 > bt) {",
      "http_dates_are_read_in_all_three_formats_and_written_in_one"),
     ("files", "files/src/serve.rs",
      "self.left.min(PIECE as u64) as usize", "self.left.min(PIECE as u64 * 4) as usize",

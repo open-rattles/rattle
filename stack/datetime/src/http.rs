@@ -59,17 +59,13 @@ pub fn parse(s: &str, now: i64) -> Option<i64> {
             let (day, year) = (number(day, 2)?, number(year, 2)?);
             let century = whole_century(now);
             let limit = fifty_years_after(now);
-            let now128 = i128::from(now);
             let mut best: Option<(i128, i64)> = None;
             for delta in [-100i64, 0, 100] {
                 let candidate_year = century + delta + year;
                 if let Some(t) = instant(candidate_year, month, day, time) {
                     let t128 = i128::from(t);
-                    if t128 <= limit {
-                        let dist = (t128 - now128).abs();
-                        if best.is_none_or(|(bd, _)| dist < bd) {
-                            best = Some((dist, t));
-                        }
+                    if t128 <= limit && best.is_none_or(|(bt, _)| t128 > bt) {
+                        best = Some((t128, t));
                     }
                 }
             }
@@ -120,5 +116,6 @@ fn instant(year: i64, month: &str, day: i64, time: &str) -> Option<i64> {
     if h > 23 || m > 59 || s > 59 {
         return None;
     }
-    Some(days(year, month, day as u32) * 86_400 + h * 3600 + m * 60 + s)
+    let t128 = i128::from(days(year, month, day as u32)) * 86_400 + i128::from(h * 3600 + m * 60 + s);
+    i64::try_from(t128).ok()
 }
