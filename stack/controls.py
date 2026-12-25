@@ -4105,7 +4105,7 @@ CONTROLS = [
      "    match (flat.is_file(), nested.is_file()) {", "    match (flat.is_file(), nested.is_file() && !flat.is_file()) {",
      "a_missing_module_file_stops_the_run_before_any_page"),
     ("docs", "docs/src/run.rs",
-     "    if out_full.starts_with(&src) || out_full.starts_with(&src_absolute) || out_resolved.starts_with(&src) {", "    if out_full == src || out_full == src_absolute {",
+     "    if out_full.starts_with(&src) || out_full.starts_with(&src_absolute) || out_resolved.starts_with(&src) {", "    if out_full == src || out_full == src_absolute || out_resolved == src {",
      "a_missing_module_file_stops_the_run_before_any_page"),
     ("docs", "docs/src/links.rs",
      "            (Some((_, href)), None) => Some(href),", "            (Some((_, href)), _) => Some(href),",
