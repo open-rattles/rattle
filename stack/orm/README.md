@@ -125,8 +125,9 @@ The theorem is the contract of `write` in that file. CI checks it on every chang
 - A filter can chain about 30 conditions with `.and(..)`, because each one adds a level of nesting. One `set` takes up to eight changes.
 - You choose the key of each new row; the database doesn't generate one.
 - A column can't be named after a Rust keyword, such as `type`, because it is also a field of the struct.
+- `#[cfg(..)]` doesn't work inside `table!`. To leave out a whole table, put it in a module that has the `#[cfg(..)]`.
 - `create_table` does nothing if the table exists, even if its columns are different. To change a table, use [`migrate`](../migrate/README.md).
 
 ## Tests
 
-`stack/test.sh orm`. The same suite, `src/tests/suite.rs`, runs on both databases. The PostgreSQL part needs a server: set `ORM_POSTGRES=host:port:user:password:database` to a scratch database (the tests create and drop the schemas `orm_suite`, `orm_unfinished`, `orm_panics` and `orm_dies` there). Without it those tests do nothing. CI sets no server, so there `src/tests/server.rs` plays one, giving the answers a real server would, and some wrong ones.
+`stack/test.sh orm`. The same suite, `src/tests/suite.rs`, runs on both databases. The PostgreSQL part needs a server: set `ORM_POSTGRES=host:port:user:password:database` to a scratch database (the tests create and drop the schemas `orm_suite`, `orm_unfinished` and `orm_dies` there). Without it those tests do nothing. CI sets no server, so there `src/tests/server.rs` plays one, giving the answers a real server would, and some wrong ones.

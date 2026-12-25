@@ -819,8 +819,8 @@ pub trait Fields: Sized {
     /// Adds the values of the fields to `out`.
     fn put(&self, out: &mut Vec<Value>);
 
-    /// The fields from the values that start at `at`. `None` if there are more or fewer values than fields, or one does
-    /// not fit.
+    /// The fields from the values that start at `at`, which is at most the number of values. `None` if there are more or
+    /// fewer values than fields, or one does not fit.
     fn take(values: &[Value], at: usize) -> Option<Self>;
 }
 

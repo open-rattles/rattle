@@ -5807,7 +5807,8 @@ CONTROLS = [
      "server::the_adapter_has_the_dialect_of_postgres"),
     ("orm", "orm/src/backend/postgres.rs",
      "Error::Database(Box::new(error))", "Error::Database(error.to_string().into())",
-     "server::an_error_of_the_database_reaches_the_app_as_it_came"),
+     ("server::a_transaction_that_the_server_undid_is_no_success",
+      "server::an_error_of_the_database_reaches_the_app_as_it_came")),
     ("orm", "orm/src/backend/postgres.rs",
      "if self.tx_status() != TxStatus::Idle {", "if self.tx_status() == TxStatus::InTransaction {",
      "server::a_transaction_after_one_that_failed_and_is_open_is_refused_and_not_sent"),
@@ -5823,6 +5824,18 @@ CONTROLS = [
     ("orm", "orm/src/backend/postgres.rs",
      "if answer.tag() == \"ROLLBACK\" {", "if answer.tag() == \"ROLLBACK \" {",
      "server::a_transaction_that_the_server_undid_is_no_success"),
+    ("orm", "orm/src/backend/postgres.rs",
+     "Err(database(postgres::Error::RolledBack))", "Err(Error::Database(\"it was rolled back\".into()))",
+     "server::a_transaction_that_the_server_undid_is_no_success"),
+    ("orm", "orm/src/backend/postgres.rs",
+     "Type::Int => INTEGERS.contains(&oid),", "Type::Int => true,",
+     "server::a_column_of_another_type_than_the_field_is_an_error"),
+    ("orm", "orm/src/backend/postgres.rs",
+     "oid != BOOL && !INTEGERS.contains(&oid) && ", "",
+     "server::a_column_of_another_type_than_the_field_is_an_error"),
+    ("orm", "orm/src/table.rs",
+     "i64: i64, i32, i16, i8, u32, u16, u8;", "i64: i64, i32, i16, i8, u32, u16, u8, bool;",
+     "compile::a_value_of_another_type_does_not_compile"),
     ("orm", "orm/src/query.rs",
      "rows.min(1)", "rows.max(1)",
      "first_never_asks_for_more_rows_than_the_limit_that_was_given"),
@@ -14423,12 +14436,14 @@ def run(control, work, clean):
         f.write(text.replace(old, new))
     out = os.path.join(work, ".out")
     shutil.rmtree(out, ignore_errors=True)
+    # With a server, the live tests of orm would fail as well, and no control names them.
+    environment = {name: value for name, value in os.environ.items() if name != "ORM_POSTGRES"}
     try:
         for last in (False, True):
             try:
                 log = output_of(
                     [os.path.join(work, "test.sh"), crate],
-                    dict(os.environ, STACK_OUT=out, STACK_REUSE=clean, STACK_DIRTY=path.split("/")[0]))
+                    dict(environment, STACK_OUT=out, STACK_REUSE=clean, STACK_DIRTY=path.split("/")[0]))
                 break
             except TooMuchMemory:
                 return "errored: a program of the tests took more than %d GB of memory" % (MOST_MEMORY >> 30)

@@ -32,6 +32,27 @@ impl<T: Scalar> ColumnType for Option<T> {
     type Inner = T;
 }
 
+/// What can be compared with a column that holds an `S`, or be put in it. It is not `Into`, since a `bool` is an
+/// `Into<i64>`: `owner_id.eq(true)` would compile, and ask for the owner 1.
+pub trait ValueFor<S: Scalar> {
+    fn to_scalar(self) -> S;
+}
+
+macro_rules! values_for {
+    ($($Column:ty: $($Given:ty),+;)*) => {$($(
+        impl ValueFor<$Column> for $Given {
+            fn to_scalar(self) -> $Column {
+                self.into()
+            }
+        }
+    )+)*};
+}
+values_for! {
+    bool: bool;
+    i64: i64, i32, i16, i8, u32, u16, u8;
+    String: String, &String, &str;
+}
+
 /// A table: `table!` makes one, as `notes::table`.
 pub trait Table: Copy {
     type Row;
@@ -85,28 +106,28 @@ impl<T, V> Column<T, V> {
 
 impl<T, V: ColumnType> Column<T, V> {
     /// The column is this value. In `set`, the column gets it.
-    pub fn eq(self, value: impl Into<V::Inner>) -> Eq<T> {
-        Eq::new(self.name, value.into().to_value())
+    pub fn eq(self, value: impl ValueFor<V::Inner>) -> Eq<T> {
+        Eq::new(self.name, value.to_scalar().to_value())
     }
 
-    pub fn ne(self, value: impl Into<V::Inner>) -> Filter<T> {
-        self.compare(Op::Ne, value.into())
+    pub fn ne(self, value: impl ValueFor<V::Inner>) -> Filter<T> {
+        self.compare(Op::Ne, value.to_scalar())
     }
 
-    pub fn lt(self, value: impl Into<V::Inner>) -> Filter<T> {
-        self.compare(Op::Lt, value.into())
+    pub fn lt(self, value: impl ValueFor<V::Inner>) -> Filter<T> {
+        self.compare(Op::Lt, value.to_scalar())
     }
 
-    pub fn le(self, value: impl Into<V::Inner>) -> Filter<T> {
-        self.compare(Op::Le, value.into())
+    pub fn le(self, value: impl ValueFor<V::Inner>) -> Filter<T> {
+        self.compare(Op::Le, value.to_scalar())
     }
 
-    pub fn gt(self, value: impl Into<V::Inner>) -> Filter<T> {
-        self.compare(Op::Gt, value.into())
+    pub fn gt(self, value: impl ValueFor<V::Inner>) -> Filter<T> {
+        self.compare(Op::Gt, value.to_scalar())
     }
 
-    pub fn ge(self, value: impl Into<V::Inner>) -> Filter<T> {
-        self.compare(Op::Ge, value.into())
+    pub fn ge(self, value: impl ValueFor<V::Inner>) -> Filter<T> {
+        self.compare(Op::Ge, value.to_scalar())
     }
 
     fn compare(self, op: Op, value: V::Inner) -> Filter<T> {
@@ -141,8 +162,8 @@ impl<T, V: Scalar> Column<T, Option<V>> {
 
 /// `notes::table.find(1)`: the row with this key.
 pub trait Find: Table {
-    fn find(self, key: impl Into<Self::Key>) -> Filtered<Self> {
-        Filtered::new(statement::Filter::Compare(Self::KEY, Op::Eq, key.into().to_value()))
+    fn find(self, key: impl ValueFor<Self::Key>) -> Filtered<Self> {
+        Filtered::new(statement::Filter::Compare(Self::KEY, Op::Eq, key.to_scalar().to_value()))
     }
 }
 

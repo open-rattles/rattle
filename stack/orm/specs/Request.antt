@@ -154,7 +154,13 @@ is_one_of [] n = false
 is_one_of (r ∷ rest) n = same_text r n || is_one_of rest n
 
 abbrev pub reserved : List (List ℕ)
-reserved = [ bytes "and", bytes "as", bytes "asc", bytes "begin", bytes "by", bytes "commit", bytes "create", bytes "delete", bytes "desc", bytes "drop", bytes "exists", bytes "from", bytes "group", bytes "having", bytes "if", bytes "inner", bytes "insert", bytes "into", bytes "is", bytes "join", bytes "key", bytes "limit", bytes "not", bytes "null", bytes "offset", bytes "on", bytes "or", bytes "order", bytes "primary", bytes "rollback", bytes "select", bytes "set", bytes "table", bytes "update", bytes "values", bytes "where" ]
+reserved =
+  [ bytes "and", bytes "as", bytes "asc", bytes "begin", bytes "by", bytes "commit", bytes "create",
+    bytes "delete", bytes "desc", bytes "drop", bytes "exists", bytes "from", bytes "group",
+    bytes "having", bytes "if", bytes "inner", bytes "insert", bytes "into", bytes "is",
+    bytes "join", bytes "key", bytes "limit", bytes "not", bytes "null", bytes "offset", bytes "on",
+    bytes "or", bytes "order", bytes "primary", bytes "rollback", bytes "select", bytes "set",
+    bytes "table", bytes "update", bytes "values", bytes "where" ]
 
 abbrev pub is_plain : List ℕ → Bool
 is_plain [] = false
@@ -166,7 +172,12 @@ is_name n = is_plain n && (leb (length n) 63 && negated (is_one_of reserved n))
 
 -- The words of a statement, all in capitals
 abbrev pub keyword_texts : List (List ℕ)
-keyword_texts = [ bytes "AND", bytes "ASC", bytes "BY", bytes "COUNT", bytes "DELETE", bytes "DESC", bytes "FIRST", bytes "FROM", bytes "INSERT", bytes "INTO", bytes "IS", bytes "LAST", bytes "LIMIT", bytes "NOT", bytes "NULL", bytes "NULLS", bytes "OFFSET", bytes "OR", bytes "ORDER", bytes "SELECT", bytes "SET", bytes "UPDATE", bytes "VALUES", bytes "WHERE", bytes "CREATE", bytes "EXISTS", bytes "IF", bytes "KEY", bytes "PRIMARY", bytes "TABLE", bytes "TRUE" ]
+keyword_texts =
+  [ bytes "AND", bytes "ASC", bytes "BY", bytes "COUNT", bytes "DELETE", bytes "DESC", bytes "FIRST",
+    bytes "FROM", bytes "INSERT", bytes "INTO", bytes "IS", bytes "LAST", bytes "LIMIT", bytes "NOT",
+    bytes "NULL", bytes "NULLS", bytes "OFFSET", bytes "OR", bytes "ORDER", bytes "SELECT",
+    bytes "SET", bytes "UPDATE", bytes "VALUES", bytes "WHERE", bytes "CREATE", bytes "EXISTS",
+    bytes "IF", bytes "KEY", bytes "PRIMARY", bytes "TABLE", bytes "TRUE" ]
 
 abbrev pub in_word_byte : ℕ → Bool
 in_word_byte b = is_upper b || is_digit b

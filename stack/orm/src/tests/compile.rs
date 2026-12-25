@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 use super::notes;
 use crate::query::{Changes, Eq, Filter, Filtered, Order, Query, SetNull, Update, Write};
 use crate::statement::Scalar;
-use crate::table::{checked, Column, ColumnType};
+use crate::table::{checked, Column, ColumnType, ValueFor};
 use crate::{Condition, Count, Find, QueryDsl};
 
 crate::table! { struct User in users { key id: i64, name: String } }
@@ -32,18 +32,21 @@ macro_rules! has {
     }};
 }
 
-/// What a value given to `eq` and the others on a column of the type `V` has to turn into.
+/// What a column of the type `V` compares with.
 type Inner<V> = <V as ColumnType>::Inner;
 
 #[test]
 fn a_value_of_another_type_does_not_compile() {
     let _: fn(Column<notes::table, i64>, i64) -> Eq<notes::table> = Column::eq;
     let _: fn(Column<notes::table, String>, &'static str) -> Filter<notes::table> = Column::ne;
-    assert!(has!(i64, Into<Inner<i64>>) && has!(&'static str, Into<Inner<String>>) && has!(bool, Into<Inner<bool>>));
-    assert!(!has!(&'static str, Into<Inner<i64>>));
-    assert!(!has!(i64, Into<Inner<String>>));
-    assert!(!has!(bool, Into<Inner<String>>));
-    assert!(!has!(i64, Into<Inner<bool>>));
+    let _: fn(notes::table, i64) -> Filtered<notes::table> = Find::find;
+    assert!(has!(i64, ValueFor<Inner<i64>>) && has!(i32, ValueFor<Inner<i64>>) && has!(u32, ValueFor<Inner<i64>>));
+    assert!(has!(&'static str, ValueFor<Inner<String>>) && has!(String, ValueFor<Inner<String>>) && has!(bool, ValueFor<Inner<bool>>));
+    assert!(!has!(&'static str, ValueFor<Inner<i64>>));
+    assert!(!has!(bool, ValueFor<Inner<i64>>));
+    assert!(!has!(i64, ValueFor<Inner<String>>));
+    assert!(!has!(bool, ValueFor<Inner<String>>));
+    assert!(!has!(i64, ValueFor<Inner<bool>>));
 }
 
 #[test]
@@ -103,7 +106,7 @@ fn null_where_there_is_none_does_not_compile() {
     assert!(notes::body.set_null().is_absent());
     // A key is never NULL, and neither is what a column compares with: that is never true in SQL.
     assert!(has!(i64, Scalar) && !has!(Option<i64>, Scalar));
-    assert!(!has!(Option<String>, Into<Inner<Option<String>>>));
+    assert!(!has!(Option<String>, ValueFor<Inner<Option<String>>>));
 }
 
 #[test]

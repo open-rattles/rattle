@@ -17,6 +17,8 @@ use crate::{insert_into, transaction, Backend, Error, QueryDsl};
 /// What the server says to one statement: the rows, the tag, and whether a transaction is open after it (`T`), has failed
 /// (`E`) or is not there (`I`).
 struct Answer {
+    /// The types of the columns, as the server numbers them.
+    types: &'static [u32],
     rows: Vec<Vec<Option<&'static str>>>,
     tag: &'static str,
     status: u8,
@@ -24,8 +26,20 @@ struct Answer {
     error: Option<&'static str>,
 }
 
+const BOOL: u32 = 16;
+const BIGINT: u32 = 20;
+const INTEGER: u32 = 23;
+const TEXT: u32 = 25;
+const NUMERIC: u32 = 1700;
+const UUID: u32 = 2950;
+
 fn says(tag: &'static str, status: u8) -> Answer {
-    Answer { rows: vec![], tag, status, error: None }
+    Answer { types: &[], rows: vec![], tag, status, error: None }
+}
+
+fn row(types: &'static [u32], row: Vec<Option<&'static str>>) -> Answer {
+    assert_eq!(types.len(), row.len());
+    Answer { types, rows: vec![row], ..says("SELECT 1", b'I') }
 }
 
 /// A statement, and its values as they were sent.
@@ -46,12 +60,14 @@ fn bytes_of(answer: &Answer) -> Vec<u8> {
     }
     frame(&mut out, b'1', &[]);
     frame(&mut out, b'2', &[]);
-    if let Some(first) = answer.rows.first() {
-        let mut columns = (first.len() as u16).to_be_bytes().to_vec();
-        for _ in first {
-            // A name, and then a table, a column, a type, a size, a modifier and a format that the adapter does not read.
+    if !answer.rows.is_empty() {
+        let mut columns = (answer.types.len() as u16).to_be_bytes().to_vec();
+        for ty in answer.types {
+            // A name, a table and a column, the type, and then a size, a modifier and a format. The adapter reads the type.
             columns.extend(b"c\0");
-            columns.extend([0; 18]);
+            columns.extend([0; 6]);
+            columns.extend(ty.to_be_bytes());
+            columns.extend([0; 8]);
         }
         frame(&mut out, b'T', &columns);
         for row in &answer.rows {
@@ -149,8 +165,8 @@ fn asked(db: Connection, server: JoinHandle<Vec<Asked>>) -> Vec<String> {
 
 #[test]
 fn the_server_gets_each_value_beside_the_sql_and_its_rows_come_back() {
-    let row = vec![Some("1"), Some("-9223372036854775808"), Some("' $1"), Some("t"), None];
-    let (mut db, server) = play(vec![says("INSERT 0 1", b'I'), Answer { rows: vec![row], tag: "SELECT 1", status: b'I', error: None }]);
+    let found = row(&[BIGINT, BIGINT, TEXT, BOOL, TEXT], vec![Some("1"), Some("-9223372036854775808"), Some("' $1"), Some("t"), None]);
+    let (mut db, server) = play(vec![says("INSERT 0 1", b'I'), found]);
     let one = note(1, i64::MIN, "' $1", true, None);
     assert_eq!(insert_into(notes::table).values(&one).execute(&mut db), Ok(1));
     assert_eq!(notes::table.load(&mut db), Ok(vec![one]));
@@ -163,18 +179,29 @@ fn the_server_gets_each_value_beside_the_sql_and_its_rows_come_back() {
 
 #[test]
 fn a_row_of_another_table_than_the_one_declared_is_an_error() {
-    let rows = |row: Vec<Option<&'static str>>| Answer { rows: vec![row], tag: "SELECT 1", status: b'I', error: None };
     let (mut db, _server) = play(vec![
-        rows(vec![Some("1"), Some("2")]),
-        rows(vec![Some("one")]),
-        rows(vec![Some("yes")]),
-        rows(vec![Some("1")]),
+        row(&[BIGINT, BIGINT], vec![Some("1"), Some("2")]),
+        row(&[BIGINT], vec![Some("one")]),
+        row(&[BOOL], vec![Some("yes")]),
+        row(&[INTEGER], vec![Some("1")]),
     ]);
-    // A column too many, and then two values of another type.
+    // A column too many, and then two values that are none of their type.
     assert!(matches!(db.run("SELECT", &[], &[Type::Int]), Err(Error::Row(_))));
     assert!(matches!(db.run("SELECT", &[], &[Type::Int]), Err(Error::Row(_))));
     assert!(matches!(db.run("SELECT", &[], &[Type::Bool]), Err(Error::Row(_))));
     assert_eq!(db.run("SELECT", &[], &[Type::Int]).unwrap().rows, [[Value::Int(1)]]);
+}
+
+/// The server sends `7` for a number and for a text, so only the type of the column tells them apart.
+#[test]
+fn a_column_of_another_type_than_the_field_is_an_error() {
+    let wrong = [(BIGINT, "7", Type::Text), (NUMERIC, "7", Type::Text), (BOOL, "t", Type::Text), (TEXT, "7", Type::Int), (NUMERIC, "7", Type::Int), (TEXT, "t", Type::Bool)];
+    for (oid, text, ty) in wrong {
+        let (mut db, _server) = play(vec![Answer { types: Box::leak(Box::new([oid])), rows: vec![vec![Some(text)], vec![None]], ..says("SELECT 2", b'I') }]);
+        assert!(matches!(db.run("SELECT", &[], &[ty]), Err(Error::Row(_))), "{oid} as {ty:?}");
+    }
+    let (mut db, _server) = play(vec![row(&[UUID, BIGINT], vec![Some("a0"), None])]);
+    assert_eq!(db.run("SELECT", &[], &[Type::Text, Type::Text]).unwrap().rows, [[Value::Text("a0".into()), Value::Null(Type::Text)]]);
 }
 
 #[test]
@@ -219,7 +246,8 @@ fn an_error_of_the_database_reaches_the_app_as_it_came() {
 #[test]
 fn a_transaction_that_the_server_undid_is_no_success() {
     let (mut db, _server) = play(vec![says("BEGIN", b'T'), says("ROLLBACK", b'I'), says("ROLLBACK", b'I')]);
-    assert!(matches!(transaction(&mut db, |_| Ok(())), Err(Error::Database(_))));
+    let Err(Error::Database(error)) = transaction(&mut db, |_| Ok(())) else { panic!("it says that it was kept") };
+    assert_eq!(error.downcast_ref::<postgres::Error>(), Some(&postgres::Error::RolledBack));
 }
 
 #[test]

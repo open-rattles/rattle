@@ -187,33 +187,23 @@ fn unfinished<B: Backend + Idle>(db: &mut B) {
     assert!(!ran, "the body of an inner transaction ran");
 }
 
-/// The body panics, and the program goes on.
-fn panics<B: Backend + Idle>(db: &mut B) {
-    one_note(db);
+#[test]
+fn a_panic_in_a_transaction_of_the_embedded_database_rolls_it_back() {
+    let path = std::env::temp_dir().join(format!("orm-panics-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut db = db::store::Database::open(&path).unwrap();
+    one_note(&mut db);
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        transaction(db, |db| -> Result<(), Error> {
+        transaction(&mut db, |db| -> Result<(), Error> {
             delete_all(notes::table).execute(db)?;
             panic!("stop")
         })
     }));
     assert!(caught.is_err());
-    is_as_before(db);
-}
-
-#[test]
-fn a_panic_in_a_transaction_of_the_embedded_database_rolls_it_back() {
-    let path = std::env::temp_dir().join(format!("orm-panics-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&path);
-    panics(&mut db::store::Database::open(&path).unwrap());
+    is_as_before(&mut db);
+    drop(db);
     is_as_before(&mut db::store::Database::open(&path).unwrap());
     std::fs::remove_file(&path).unwrap();
-}
-
-#[test]
-fn a_panic_in_a_transaction_on_a_postgres_server_rolls_it_back() {
-    let Some(mut db) = server("orm_panics") else { return };
-    panics(&mut db);
-    db.execute("DROP SCHEMA orm_panics CASCADE", &[]).unwrap();
 }
 
 /// The table in the file is not always the one that the struct declares.

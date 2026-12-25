@@ -1072,8 +1072,8 @@ pub trait Fields: Sized {
     fn put(&self, out: &mut Vec<Value>)
         ensures { out.new ≡ out.old ++ listed self.now };
 
-    /// The fields from the values that start at `at`. `None` if there are more or fewer values than fields, or one does
-    /// not fit.
+    /// The fields from the values that start at `at`, which is at most the number of values. `None` if there are more or
+    /// fewer values than fields, or one does not fit.
     fn take(values: &[Value], at: usize) -> Option<Self>
         requires { at ≤ length values.now }
         ensures { (x : Self) → result ≡ Some x ↔ drop at values.now ≡ listed x };

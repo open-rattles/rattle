@@ -35,13 +35,32 @@ fn database(error: postgres::Error) -> Error {
     Error::Database(Box::new(error))
 }
 
-fn cell(row: &Row, i: usize, ty: Type) -> Result<Value, postgres::Error> {
+/// Whether a column of the server's type `oid` can hold a `ty`. The server sends every value as text, so without this a
+/// number would be read as a `String`, and a text of digits as an `i64`.
+fn holds(oid: u32, ty: Type) -> bool {
+    const BOOL: u32 = 16;
+    const INTEGERS: [u32; 3] = [20, 21, 23];
+    const OTHER_NUMBERS: [u32; 3] = [700, 701, 1700];
+    match ty {
+        Type::Bool => oid == BOOL,
+        Type::Int => INTEGERS.contains(&oid),
+        // Many types are texts to an app, such as VARCHAR, UUID, JSON and an enum of its own.
+        Type::Text => oid != BOOL && !INTEGERS.contains(&oid) && !OTHER_NUMBERS.contains(&oid),
+    }
+}
+
+fn cell(row: &Row, i: usize, oid: u32, ty: Type) -> Result<Value, Error> {
+    let wrong = |error: postgres::Error| Error::Row(error.to_string());
     let value = match ty {
-        Type::Bool => row.get_bool(i)?.map(Value::Bool),
-        Type::Int => row.get_i64(i)?.map(Value::Int),
-        Type::Text => row.get_text(i)?.map(|text| Value::Text(text.to_string())),
+        Type::Bool => row.get_bool(i).map_err(wrong)?.map(Value::Bool),
+        Type::Int => row.get_i64(i).map_err(wrong)?.map(Value::Int),
+        Type::Text => row.get_text(i).map_err(wrong)?.map(|text| Value::Text(text.to_string())),
     };
-    Ok(value.unwrap_or(Value::Null(ty)))
+    match value {
+        None => Ok(Value::Null(ty)),
+        Some(value) if holds(oid, ty) => Ok(value),
+        Some(value) => Err(Error::Row(format!("{value:?} is in a column of the type {oid}, which is no {ty:?}"))),
+    }
 }
 
 impl Backend for Connection {
@@ -58,8 +77,8 @@ impl Backend for Connection {
             if row.len() != columns.len() {
                 return Err(Error::Row(format!("{} columns, and not {}", row.len(), columns.len())));
             }
-            let values = columns.iter().enumerate().map(|(i, ty)| cell(row, i, *ty));
-            rows.push(values.collect::<Result<_, _>>().map_err(|error| Error::Row(error.to_string()))?);
+            let values = columns.iter().zip(found.columns()).enumerate().map(|(i, (ty, column))| cell(row, i, column.type_oid, *ty));
+            rows.push(values.collect::<Result<_, _>>()?);
         }
         Ok(Answer { changed: found.rows_affected().unwrap_or(0), rows })
     }
@@ -80,7 +99,7 @@ impl Backend for Connection {
         }
         let answer = self.query("COMMIT", &[]).map_err(database)?;
         if answer.tag() == "ROLLBACK" {
-            return Err(Error::Database("the transaction had failed, so nothing of it was kept".into()));
+            return Err(database(postgres::Error::RolledBack));
         }
         Ok(())
     }
