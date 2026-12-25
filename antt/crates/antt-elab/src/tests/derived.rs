@@ -19,6 +19,18 @@ fn check_within(src: &str, steps: Option<u64>) -> Checked {
     crate::session::check_file_with(src, opts)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test looks for the rows by their names"
+)]
+fn derived_row<'c>(c: &'c Checked, sort: &str) -> &'c crate::elab::derived::SortDerived {
+    let row = (c.table.rows()).find(|(_, row)| row.name == sort);
+    let Some(KernelRef::Sort(SortRef { data, sort })) = row.map(|(_, row)| row.kernel) else {
+        panic!("no data type `{sort}`");
+    };
+    c.table.derived_for_sort((data.0, sort)).expect("its row")
+}
+
 fn with_checked(src: &str, f: impl FnOnce(Checked) + Send + 'static) {
     let src = src.to_string();
     antt_terms::with_large_stack(move |_| {
@@ -789,6 +801,15 @@ fn no_confusion_of_a_block_with_an_index_is_made_whole_or_not_at_all() {
         let there = |steps: Option<u64>| {
             let c = check_within(&src, steps);
             c.accepted().then(|| {
+                // (a row names no definition that was withdrawn)
+                for name in ["Few", "Many"] {
+                    let there = c.ty(&format!("{name}.no_confusion")).is_some();
+                    let row = derived_row(&c, name);
+                    let named = [row.no_confusion, row.diag, row.no_confusion_fn];
+                    assert_eq!(named.map(|it| it.is_some()), [there; 3], "{name}: {row:?}");
+                    assert_eq!(row.ap.len(), usize::from(there), "{name}: {row:?}");
+                    assert_eq!(row.tails.len(), row.ap.len(), "{name}: {row:?}");
+                }
                 [
                     "Few.ap_few",
                     "Few.no_confusion",
