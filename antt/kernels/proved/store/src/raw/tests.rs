@@ -276,7 +276,10 @@ fn windows_munmap_releases_a_reservation_split_by_decommit() {
     );
     // An interior address still must not release anything.
     // SAFETY: probes an interior address of the live reservation.
-    assert_eq!(unsafe { super::windows::munmap(at + 65_536, 2 * 65_536) }, -1);
+    assert_eq!(
+        unsafe { super::windows::munmap(at + 65_536, 2 * 65_536) },
+        -1
+    );
     // Releasing from the reservation base must release the whole split reservation.
     // SAFETY: releases the reservation allocated above.
     assert_eq!(unsafe { super::windows::munmap(at, len) }, 0);

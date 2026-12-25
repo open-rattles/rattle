@@ -195,8 +195,7 @@ mod windows {
                         return -1;
                     }
                     let pages = pages.assume_init();
-                    if pages.len == 0
-                        || (pages.allocation != from && pages.allocation != cur_alloc)
+                    if pages.len == 0 || (pages.allocation != from && pages.allocation != cur_alloc)
                     {
                         return -1;
                     }
@@ -212,10 +211,7 @@ mod windows {
                 };
                 seen += step;
             }
-            if free
-                && !cur_alloc.is_null()
-                && unsafe { VirtualFree(cur_alloc, 0, RELEASE) } == 0
-            {
+            if free && !cur_alloc.is_null() && unsafe { VirtualFree(cur_alloc, 0, RELEASE) } == 0 {
                 return -1;
             }
         }
