@@ -424,17 +424,6 @@ pub unsafe extern "C" fn atomics_f64(values: *const f64, sum: *mut f64, flag: *m
     }
 }
 
-/// Stops the launch unless `value` is small.
-///
-/// # Safety
-///
-/// `out` leads to a number in the device's memory.
-#[kernel]
-pub unsafe fn stops(value: u32, out: *mut u32) {
-    assert!(value < 10);
-    unsafe { *out = value };
-}
-
 macro_rules! kernels {
     ($($name:ident)*) => {$(
         /// # Safety

@@ -32,6 +32,7 @@ pub fn kernel(symbol: &str, function: &Function<'_>, module: &mut Module<'_>) ->
         return Err(String::from("it returns a value; a kernel writes its results through a pointer"));
     }
     let parameters = writer.kernel_parameters(symbol, function.parameters.len())?;
+    writer.refuse_panics(function.body.clone())?;
     writer.body(function.body.clone())?;
     writer.jump("ret");
     Ok(writer.finish(&format!(".visible .entry {symbol}({parameters})")))
@@ -46,6 +47,7 @@ pub fn function(symbol: &str, function: &Function<'_>, module: &mut Module<'_>) 
         declared = format!("(.reg .{} result) ", class.passed().number_type());
     }
     let parameters = writer.function_parameters(function.parameters.len())?;
+    writer.refuse_panics(function.body.clone())?;
     writer.body(function.body.clone())?;
     // Control doesn't get here in a function that has a result.
     writer.jump(if result.is_some() { "trap" } else { "ret" });
@@ -433,6 +435,37 @@ impl<'a, 'm, 'c> Writer<'a, 'm, 'c> {
         Ok(())
     }
 
+    /// A GPU can't unwind or print, so a body mustn't end the program, or call a panic of `core`, which does that
+    /// after its message. This is asked before the body is written, since the message is a static, which would be
+    /// refused first. The MIR is optimized, so it has no branch that the optimizer found to be never taken.
+    fn refuse_panics(&self, body: Body<'a>) -> Result<(), String> {
+        for statement in body {
+            match statement {
+                Statement::Abort(AbortKind::UserAbort) => return Err(String::from("it may panic")),
+                Statement::Call(_, FunctionRef::Function(id, _), _) => {
+                    if self.module.names.of(id).starts_with("core::panicking::") {
+                        return Err(String::from("it may panic"));
+                    }
+                }
+                Statement::Block(inner) | Statement::Loop(inner) | Statement::WithStorage(_, _, inner) => {
+                    self.refuse_panics(inner)?;
+                }
+                Statement::Cond(_, on_true, on_false) => {
+                    self.refuse_panics(on_true)?;
+                    self.refuse_panics(on_false)?;
+                }
+                Statement::Switch(_, arms, otherwise) => {
+                    for Arm { body, .. } in arms {
+                        self.refuse_panics(body)?;
+                    }
+                    self.refuse_panics(otherwise)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     fn statement(&mut self, statement: Statement<'a>) -> Result<(), String> {
         match statement {
             Statement::Assign(local, value) => match self.aggregate_of(local)? {
@@ -475,8 +508,9 @@ impl<'a, 'm, 'c> Writer<'a, 'm, 'c> {
                 self.jump(&format!("bra L{target}"));
             }
             Statement::Return(value) => self.return_value(value)?,
-            // The driver reports a trap to the host, so the program learns that the kernel didn't finish.
-            Statement::Abort(AbortKind::UserAbort) | Statement::Unreachable => self.jump("trap"),
+            Statement::Abort(AbortKind::UserAbort) => return Err(String::from("it may panic")),
+            // Control doesn't get here. If it did, the driver would report the trap to the host.
+            Statement::Unreachable => self.jump("trap"),
             Statement::Abort(_) => return Err(String::from("it may run out of memory for a type or a table")),
             Statement::WithStorage(local, ty, body) => self.storage(local, ty, body)?,
             Statement::Vector(..) => return Err(String::from("it uses a vector")),

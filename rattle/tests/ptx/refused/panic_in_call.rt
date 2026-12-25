@@ -1,0 +1,17 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux", "x86_64-windows")]
+
+fn checked(value: u32) -> u32 {
+    assert!(value < 10);
+    value
+}
+
+/// # Safety
+///
+/// `out` leads to a number in the device's memory.
+#[kernel]
+pub unsafe fn small(value: u32, out: *mut u32) {
+    unsafe { *out = checked(value) };
+}

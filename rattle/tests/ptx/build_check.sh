@@ -33,7 +33,7 @@ cmp kernels.ptx again.ptx
 
 for kernel in vector_add parameters copies lossy_casts of_u8 of_i8 of_u16 of_i16 of_u32 of_i32 of_u64 of_i64 of_f32 \
     of_f64 of_control of_calls of_arrays fields block_sums atomics_u32 atomics_i32 atomics_u64 atomics_i64 \
-    atomics_f32 atomics_f64 exchanges_u32 exchanges_i32 exchanges_u64 exchanges_i64 stops; do
+    atomics_f32 atomics_f64 exchanges_u32 exchanges_i32 exchanges_u64 exchanges_i64; do
     grep -q "^\.visible \.entry $kernel(" kernels.ptx || { echo "no kernel $kernel"; exit 1; }
 done
 grep -q "add\.rn\.f32" kernels.ptx
@@ -59,3 +59,7 @@ refused nothing "has no kernel"
 refused builtin "with types other than its own"
 refused win64 "extern \"win64\""
 refused twice "two kernels have this name"
+refused assert "it may panic"
+refused panic_in_call "it may panic"
+refused unwrap "it may panic"
+refused overflow "it may panic"

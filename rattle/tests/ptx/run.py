@@ -254,19 +254,6 @@ def lossy_casts(gpu: Gpu, random_numbers: random.Random, failures: list) -> int:
     return len(expected)
 
 
-def stops(gpu: Gpu, failures: list) -> int:
-    """A panic in a kernel is an error of the launch. The driver's context is of no use after it, so this is last."""
-    out = gpu.buffer(4)
-    gpu.launch("stops", [C.c_uint32(3), out], 1, 1)
-    check("stops", struct.pack("<I", 3), gpu.read(out, 4), failures)
-    try:
-        gpu.launch("stops", [C.c_uint32(30), out], 1, 1)
-        failures.append("stops: the launch of a kernel that panics gave no error")
-    except RuntimeError:
-        pass
-    return 2
-
-
 def integers(random_numbers: random.Random) -> list:
     edges = [0, 1, 2, 3, 5, 7, 8, 31, 32, 63, 64, 100, 127, 128, 255, 256, 32767, 32768, 65535, 65536]
     edges += [2**31 - 1, 2**31, 2**32 - 1, 2**32, 2**63 - 1, 2**63, MASK, MASK - 1, MASK - 100, MASK - 127]
@@ -357,7 +344,6 @@ def main() -> int:
     compared += compare(gpu, cpu, "of_control", numbers, failures)
     compared += compare(gpu, cpu, "of_calls", numbers, failures)
     compared += compare(gpu, cpu, "of_arrays", numbers, failures)
-    compared += stops(gpu, failures)
 
     for failure in failures:
         print(failure)
