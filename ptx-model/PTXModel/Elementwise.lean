@@ -47,8 +47,6 @@ theorem element_aligned (p : BitVec 64) (i : BitVec 32) (h : p.toNat % 4 = 0) : 
 /-- A launch of an elementwise kernel, and what its threads are meant to do. -/
 structure Elementwise where
   code : List Instr
-  /-- The bytes of the kernel's `values`. -/
-  values : Nat
   /-- What thread `t` of block `g` is given. -/
   env : Nat → Nat → Env
   blocks : Nat
@@ -81,7 +79,7 @@ instance (g t : Nat) : Decidable (K.InGrid g t) :=
   inferInstanceAs (Decidable (_ ∧ _))
 
 def action (g t : Nat) (s : Thread) : Option Act :=
-  K.code[s.pc]? >>= exec K.values (K.env g t) s
+  K.code[s.pc]? >>= exec (K.env g t) s
 
 /-- One thread run alone against a memory that nothing writes. -/
 def soloStep (m : Global) (g t : Nat) (s : Thread) : Option Thread :=

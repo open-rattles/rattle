@@ -22,7 +22,7 @@ def smallMemory : Global := fun c =>
 
 /-- The threads take turns, one instruction each, and one is scheduled that the grid doesn't have. -/
 def roundRobin : List (Nat × Nat) :=
-  (List.replicate 50 [(0, 0), (0, 1), (1, 0), (1, 1), (7, 0)]).flatten
+  (List.replicate 37 [(0, 0), (0, 1), (1, 0), (1, 1), (7, 0)]).flatten
 
 /-- The four cells from `y` after the run, as bits, and which threads have returned. -/
 def result (l : Launch) : Option (List UInt32 × List Bool) :=

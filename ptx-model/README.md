@@ -86,20 +86,21 @@ The models above are of kernels written by hand. `emitted/vector_add.ptx` is wha
 is about that text:
 
 > For every memory and every launch whose three arrays start at multiples of 4 and whose result is apart from its
-> inputs, and for every order of the threads' instructions that gives each thread 45 turns or more: nothing but the
+> inputs, and for every order of the threads' instructions that gives each thread 29 turns or more: nothing but the
 > three arrays is touched, every thread returns, the result has `a[i] + b[i]` at each `i` below `n` that the grid
 > covers, and no cell outside the result changes.
 
 - `PTXModel/Emitted.lean` has the instructions of that file, what each does to one thread, and a reader of the text.
-- `PTXModel/EmittedVectorAdd.lean` has the kernel's instructions, the size of its `values` and the types of its
-  parameters, each with a `#guard` that it is what the reader gets from the file.
+- `PTXModel/EmittedVectorAdd.lean` has the kernel's instructions, the types of its
+  parameters, each with a `#guard` that it is what the reader gets from the file, and
+  one that the kernel declares no memory of its own.
 - `PTXModel/EmittedVectorAddTests.lean` runs a small launch in the model.
 
 `emitted/saxpy.ptx` is what it wrote for `saxpy`, which reads the number it then writes, so doing an item twice would
 give another result. The theorem `saxpy` of `PTXModel/EmittedSaxpyProof.lean`:
 
 > For every memory and every launch of at most 2³² threads, on arrays `x` and `y` that start at multiples of 4 and are
-> the same or share no cell, and for every order of the threads' instructions that gives each thread 50 turns or more:
+> the same or share no cell, and for every order of the threads' instructions that gives each thread 37 turns or more:
 > nothing but the two arrays is touched, every thread returns, `y[i]` becomes `a * x[i] + y[i]` at each `i` below `n`
 > that the grid covers, and no other cell changes.
 
@@ -108,7 +109,8 @@ one number at `i` only has to show what one thread does alone, and `Elementwise.
 every interleaving. `EmittedSaxpy.lean` and `EmittedSaxpyTests.lean` are as for `vector_add`.
 
 `lake` doesn't watch the `.ptx` file, so build from clean after changing it. Nothing yet checks that the files are still
-what `emit_ptx` writes: those kernels are not on `main`.
+what `emit_ptx` writes: those kernels are not on `main`. They are its output once #1330 is in, which holds the
+fields of a struct in registers; before that it wrote them to the thread's memory.
 
 What the theorems do not say:
 
@@ -117,7 +119,6 @@ What the theorems do not say:
   multiplication of `Float32`.
 - Memory is one cell of 4 bytes after another, and one instruction happens at a time. PTX's weaker order of memory is
   not modeled, though no thread reads a cell that another writes.
-- The addresses of a thread's own memory are taken to be apart from every global address.
 - `ptxas`, the driver, the firmware and the GPU are trusted, as above.
 
 ## Limits

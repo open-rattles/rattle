@@ -22,7 +22,7 @@ def smallMemory : Mem := fun x =>
 
 /-- The threads take turns, one instruction each. -/
 def roundRobin : List (Nat × Nat) :=
-  (List.replicate 45 [(0, 0), (0, 1), (1, 0), (1, 1)]).flatten
+  (List.replicate 29 [(0, 0), (0, 1), (1, 0), (1, 1)]).flatten
 
 /-- The four cells from `out` after the run, as bits, with 1 for each thread that returned. -/
 def smallResult : Option (List UInt32 × List Bool) :=

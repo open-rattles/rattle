@@ -31,46 +31,44 @@ def Launch.env (l : Launch) (g t : Nat) : Env :=
 
 /-- `y = a * x + y`: two arrays are read, one of which is written. -/
 def kernel (l : Launch) : Elementwise :=
-  { code, values := valuesBytes, env := l.env, blocks := l.blocks, threads := l.threads, n := l.n, out := l.y,
+  { code, env := l.env, blocks := l.blocks, threads := l.threads, n := l.n, out := l.y,
     reads := [l.x, l.y],
     result := fun m i => l.a * m (element l.x i) + m (element l.y i),
-    inside := 50, outside := 20, store := 48 }
+    inside := 37, outside := 15, store := 35 }
 
 set_option maxHeartbeats 8000000 in
 theorem trace_past (l : Launch) (m : Global) (g t : Nat) (h : ((kernel l).index g t).ult l.n = false) (k : Nat)
-    (hk : k ≤ 20) :
-    ∃ s, (kernel l).solo m g t k = some s ∧ (kernel l).Fine m g t k s ∧ (s.done = true ↔ 20 ≤ k) := by
+    (hk : k ≤ 15) :
+    ∃ s, (kernel l).solo m g t k = some s ∧ (kernel l).Fine m g t k s ∧ (s.done = true ↔ 15 ≤ k) := by
   have h' : (BitVec.ofNat 32 g * BitVec.ofNat 32 l.threads + BitVec.ofNat 32 t).ult l.n = false := h
-  obtain rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-      rfl | rfl | rfl :
+  obtain rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl :
       k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k
-      = 13 ∨ k = 14 ∨ k = 15 ∨ k = 16 ∨ k = 17 ∨ k = 18 ∨ k = 19 ∨ k = 20 := by omega
+      = 13 ∨ k = 14 ∨ k = 15 := by omega
   all_goals
     simp [Elementwise.solo, Elementwise.soloStep, Elementwise.action, Elementwise.Fine, Elementwise.index, kernel,
-      code, exec, set, plus, isCell, valuesBytes, Launch.env, Env.special, Thread.start, element, h']
+      code, exec, set, Launch.env, Env.special, Thread.start, element, h']
 
 set_option maxHeartbeats 40000000 in
 theorem trace_in (l : Launch) (m : Global) (g t : Nat) (h : ((kernel l).index g t).ult l.n = true) (k : Nat)
-    (hk : k ≤ 50) :
-    ∃ s, (kernel l).solo m g t k = some s ∧ (kernel l).Fine m g t k s ∧ (s.done = true ↔ 50 ≤ k) := by
+    (hk : k ≤ 37) :
+    ∃ s, (kernel l).solo m g t k = some s ∧ (kernel l).Fine m g t k s ∧ (s.done = true ↔ 37 ≤ k) := by
   have h' : (BitVec.ofNat 32 g * BitVec.ofNat 32 l.threads + BitVec.ofNat 32 t).ult l.n = true := h
   obtain rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
       rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl :
+      rfl | rfl | rfl :
       k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k
       = 13 ∨ k = 14 ∨ k = 15 ∨ k = 16 ∨ k = 17 ∨ k = 18 ∨ k = 19 ∨ k = 20 ∨ k = 21 ∨ k = 22 ∨ k = 23 ∨ k =
       24 ∨ k = 25 ∨ k = 26 ∨ k = 27 ∨ k = 28 ∨ k = 29 ∨ k = 30 ∨ k = 31 ∨ k = 32 ∨ k = 33 ∨ k = 34 ∨ k = 35
-      ∨ k = 36 ∨ k = 37 ∨ k = 38 ∨ k = 39 ∨ k = 40 ∨ k = 41 ∨ k = 42 ∨ k = 43 ∨ k = 44 ∨ k = 45 ∨ k = 46 ∨ k
-      = 47 ∨ k = 48 ∨ k = 49 ∨ k = 50 := by omega
+      ∨ k = 36 ∨ k = 37 := by omega
   all_goals
     simp [Elementwise.solo, Elementwise.soloStep, Elementwise.action, Elementwise.Fine, Elementwise.index, kernel,
-      code, exec, set, plus, number, isCell, valuesBytes, Launch.env, Env.special, Thread.start, element, h']
+      code, exec, set, Launch.env, Env.special, Thread.start, element, h']
 
 theorem traces (l : Launch) : (kernel l).Traces := by
   intro m g t k hk
   unfold Elementwise.length at hk ⊢
-  change k ≤ (if ((kernel l).index g t).ult l.n then 50 else 20) at hk
-  change ∃ s : Thread, _ ∧ _ ∧ (s.done = true ↔ (if ((kernel l).index g t).ult l.n then 50 else 20) ≤ k)
+  change k ≤ (if ((kernel l).index g t).ult l.n then 37 else 15) at hk
+  change ∃ s : Thread, _ ∧ _ ∧ (s.done = true ↔ (if ((kernel l).index g t).ult l.n then 37 else 15) ≤ k)
   cases h : ((kernel l).index g t).ult l.n
   · rw [h] at hk
     exact trace_past l m g t h k hk
@@ -78,7 +76,7 @@ theorem traces (l : Launch) : (kernel l).Traces := by
     exact trace_in l m g t h k hk
 
 /-- **What `saxpy` does.** For every memory, every launch of at most 2³² threads on arrays that are aligned and that
-are the same or apart, and every schedule that gives each thread of the grid 50 turns or more, in any order: no thread
+are the same or apart, and every schedule that gives each thread of the grid 37 turns or more, in any order: no thread
 touches a cell that `valid` refuses, every thread returns, `y[i]` becomes `a * x[i] + y[i]` at each `i` below `n` that
 the grid covers, and no other cell has changed. `valid` may be true of the two arrays alone. -/
 theorem saxpy (l : Launch) (m : Global) (valid : BitVec 64 → Bool)
@@ -87,7 +85,7 @@ theorem saxpy (l : Launch) (m : Global) (valid : BitVec 64 → Bool)
     (holds : ∀ i : BitVec 32, i.ult l.n = true → valid (element l.x i) = true ∧ valid (element l.y i) = true)
     (aligned : l.x.toNat % 4 = 0 ∧ l.y.toNat % 4 = 0)
     (schedule : List (Nat × Nat))
-    (fair : ∀ g t, g < l.blocks → t < l.threads → 50 ≤ schedule.count (g, t)) :
+    (fair : ∀ g t, g < l.blocks → t < l.threads → 37 ≤ schedule.count (g, t)) :
     ∃ c, (kernel l).run valid schedule (Elementwise.Config.start m) = some c ∧
       (∀ g t, g < l.blocks → t < l.threads → (c.threads g t).done = true) ∧
       (∀ i : BitVec 32, i.ult l.n = true → i.toNat < l.blocks * l.threads →
@@ -95,7 +93,7 @@ theorem saxpy (l : Launch) (m : Global) (valid : BitVec 64 → Bool)
       (∀ x, (∀ i : BitVec 32, i.ult l.n = true → i.toNat < l.blocks * l.threads → x ≠ element l.y i) →
         c.mem x = m x) := by
   have fits : (kernel l).Fits valid := by
-    refine ⟨numbered, fun p hp hne => ?_, fun p hp i hi => ?_, fun p hp => ?_, (by decide : 48 < 50)⟩
+    refine ⟨numbered, fun p hp hne => ?_, fun p hp i hi => ?_, fun p hp => ?_, (by decide : 35 < 37)⟩
     · have hp : p = l.x ∨ p = l.y := by simpa [kernel] using hp
       rcases hp with rfl | rfl
       · exact apart hne
@@ -122,8 +120,8 @@ theorem saxpy (l : Launch) (m : Global) (valid : BitVec 64 → Bool)
     refine Nat.le_trans ?_ h
     unfold Elementwise.length
     split
-    · exact (by decide : 50 ≤ 50)
-    · exact (by decide : 20 ≤ 50)
+    · exact (by decide : 37 ≤ 37)
+    · exact (by decide : 15 ≤ 37)
   obtain ⟨c, hrun, hdone, hresult, hframe⟩ := (kernel l).runs (traces l) m valid fits schedule fair'
   exact ⟨c, hrun, fun g t hg ht => hdone g t ⟨hg, ht⟩, hresult, hframe⟩
 

@@ -11,18 +11,12 @@ text, so that a theorem can be about the file that was written.
 What a thread does is an `Act`, which doesn't depend on global memory: a load says which address it wants and what the
 thread becomes with the value. `Launch.lean` runs many threads against one memory.
 
-A generic address is either a number, which is in global memory, or an offset into the thread's `values`. Both are
-registers of 64 bits to PTX; keeping them apart assumes that the driver's window for local memory holds no buffer.
+The two kernels keep nothing in memory of their own, so every address is one in global memory.
 -/
 
 @[expose] public section
 
 namespace PTXModel.Emitted
-
-/-- A 64-bit register: a number, or an address in the thread's own `values`. -/
-inductive Wide
-  | num (x : BitVec 64)
-  | loc (offset : Nat)
 
 /-- The registers that say where a thread is in its launch. -/
 inductive Special
@@ -36,12 +30,8 @@ inductive Instr
   | ldParamF32 (d param : Nat)
   | mulF32 (d a b : Nat)
   | bra (target : Nat)
-  | movValues (d : Nat)
-  | cvtaLocal (d s : Nat)
-  | st64 (addr src : Nat)
-  | ld64 (d addr : Nat)
+  | mov64 (d s : Nat)
   | add64 (d a b : Nat)
-  | add64Imm (d a : Nat) (imm : Nat)
   | mulLo64Imm (d a : Nat) (imm : Nat)
   | cvtU64U32 (d s : Nat)
   | movSpecial (d : Nat) (s : Special)
@@ -69,19 +59,17 @@ def Env.special (env : Env) : Special → BitVec 32
   | .ntid => env.ntid
   | .tid => env.tid
 
-/-- One thread: its program counter, its registers, and its own memory, by the offset of each 8-byte cell. -/
+/-- One thread: its program counter and its registers. -/
 structure Thread where
   pc : Nat
   done : Bool
   p : Nat → Bool
   r : Nat → BitVec 32
-  rd : Nat → Wide
+  rd : Nat → BitVec 64
   f : Nat → Float32
-  values : Nat → BitVec 64
 
 def Thread.start : Thread :=
-  { pc := 0, done := false, p := fun _ => false, r := fun _ => 0, rd := fun _ => .num 0, f := fun _ => 0,
-    values := fun _ => 0 }
+  { pc := 0, done := false, p := fun _ => false, r := fun _ => 0, rd := fun _ => 0, f := fun _ => 0 }
 
 def set {α : Type} (file : Nat → α) (d : Nat) (v : α) : Nat → α :=
   fun x => if x = d then v else file x
@@ -92,56 +80,22 @@ inductive Act
   | load (addr : BitVec 64) (k : Float32 → Thread)
   | store (addr : BitVec 64) (v : Float32) (t : Thread)
 
-/-- The offsets of the 8-byte cells of `values`, which has `bytes` bytes. -/
-def isCell (bytes offset : Nat) : Bool :=
-  offset % 8 == 0 && offset + 8 ≤ bytes
-
-def number : Wide → Option (BitVec 64)
-  | .num x => some x
-  | .loc _ => none
-
-def plus : Wide → BitVec 64 → Wide
-  | .num x, y => .num (x + y)
-  | .loc o, y => .loc (o + y.toNat)
-
-/-- One instruction of a thread whose `values` has `bytes` bytes. `none` is a fault: an access outside `values`, a
-number where an address in it is wanted or the reverse. -/
-def exec (bytes : Nat) (env : Env) (t : Thread) : Instr → Option Act
-  | .ldParam64 d k => some (.next { t with pc := t.pc + 1, rd := set t.rd d (.num (env.param64 k)) })
+/-- One instruction of a thread. -/
+def exec (env : Env) (t : Thread) : Instr → Option Act
+  | .ldParam64 d k => some (.next { t with pc := t.pc + 1, rd := set t.rd d (env.param64 k) })
   | .ldParam32 d k => some (.next { t with pc := t.pc + 1, r := set t.r d (env.param32 k) })
-  -- The address of `values` in local memory, which `cvta.local` makes generic.
-  | .movValues d => some (.next { t with pc := t.pc + 1, rd := set t.rd d (.loc 0) })
-  | .cvtaLocal d s => some (.next { t with pc := t.pc + 1, rd := set t.rd d (t.rd s) })
-  | .st64 addr src =>
-    match t.rd addr, t.rd src with
-    | .loc o, .num v =>
-      if isCell bytes o then some (.next { t with pc := t.pc + 1, values := set t.values o v }) else none
-    | _, _ => none
-  | .ld64 d addr =>
-    match t.rd addr with
-    | .loc o =>
-      if isCell bytes o then some (.next { t with pc := t.pc + 1, rd := set t.rd d (.num (t.values o)) }) else none
-    | .num _ => none
-  | .add64 d a b => do
-    let y ← number (t.rd b)
-    some (.next { t with pc := t.pc + 1, rd := set t.rd d (plus (t.rd a) y) })
-  | .add64Imm d a imm => some (.next { t with pc := t.pc + 1, rd := set t.rd d (plus (t.rd a) (BitVec.ofNat 64 imm)) })
-  | .mulLo64Imm d a imm => do
-    let x ← number (t.rd a)
-    some (.next { t with pc := t.pc + 1, rd := set t.rd d (.num (x * BitVec.ofNat 64 imm)) })
-  | .cvtU64U32 d s => some (.next { t with pc := t.pc + 1, rd := set t.rd d (.num ((t.r s).setWidth 64)) })
+  | .mov64 d s => some (.next { t with pc := t.pc + 1, rd := set t.rd d (t.rd s) })
+  | .add64 d a b => some (.next { t with pc := t.pc + 1, rd := set t.rd d (t.rd a + t.rd b) })
+  | .mulLo64Imm d a imm => some (.next { t with pc := t.pc + 1, rd := set t.rd d (t.rd a * BitVec.ofNat 64 imm) })
+  | .cvtU64U32 d s => some (.next { t with pc := t.pc + 1, rd := set t.rd d ((t.r s).setWidth 64) })
   | .movSpecial d s => some (.next { t with pc := t.pc + 1, r := set t.r d (env.special s) })
   | .mulLo32 d a b => some (.next { t with pc := t.pc + 1, r := set t.r d (t.r a * t.r b) })
   | .add32 d a b => some (.next { t with pc := t.pc + 1, r := set t.r d (t.r a + t.r b) })
   | .setpLt32 p a b => some (.next { t with pc := t.pc + 1, p := set t.p p ((t.r a).ult (t.r b)) })
   | .braUnless p target => some (.next { t with pc := if t.p p then t.pc + 1 else target })
-  | .ldF32 d addr => do
-    let x ← number (t.rd addr)
-    some (.load x fun v => { t with pc := t.pc + 1, f := set t.f d v })
+  | .ldF32 d addr => some (.load (t.rd addr) fun v => { t with pc := t.pc + 1, f := set t.f d v })
   | .addF32 d a b => some (.next { t with pc := t.pc + 1, f := set t.f d (t.f a + t.f b) })
-  | .stF32 addr src => do
-    let x ← number (t.rd addr)
-    some (.store x (t.f src) { t with pc := t.pc + 1 })
+  | .stF32 addr src => some (.store (t.rd addr) (t.f src) { t with pc := t.pc + 1 })
   | .ret => some (.next { t with pc := t.pc + 1, done := true })
   | .ldParamF32 d k => some (.next { t with pc := t.pc + 1, f := set t.f d (env.paramF32 k) })
   | .mulF32 d a b => some (.next { t with pc := t.pc + 1, f := set t.f d (t.f a * t.f b) })
@@ -174,16 +128,8 @@ def special : String → Option Special
 def instruction (labels : List (String × Nat)) : List String → Option Instr
   | ["ld.param.u64", d, p] => do some (.ldParam64 (← register "%rd" d) (← parameter p))
   | ["ld.param.u32", d, p] => do some (.ldParam32 (← register "%r" d) (← parameter p))
-  | ["mov.u64", d, "values"] => do some (.movValues (← register "%rd" d))
-  | ["cvta.local.u64", d, s] => do some (.cvtaLocal (← register "%rd" d) (← register "%rd" s))
-  | ["st.u64", a, s] => do some (.st64 (← register "%rd" a) (← register "%rd" s))
-  | ["ld.u64", d, a] => do some (.ld64 (← register "%rd" d) (← register "%rd" a))
-  | ["add.u64", d, a, b] => do
-    let d ← register "%rd" d
-    let a ← register "%rd" a
-    match register "%rd" b with
-    | some b => some (.add64 d a b)
-    | none => do some (.add64Imm d a (← b.toNat?))
+  | ["mov.b64", d, s] => do some (.mov64 (← register "%rd" d) (← register "%rd" s))
+  | ["add.u64", d, a, b] => do some (.add64 (← register "%rd" d) (← register "%rd" a) (← register "%rd" b))
   | ["mul.lo.u64", d, a, imm] => do some (.mulLo64Imm (← register "%rd" d) (← register "%rd" a) (← imm.toNat?))
   | ["cvt.u64.u32", d, s] => do some (.cvtU64U32 (← register "%rd" d) (← register "%r" s))
   | ["mov.u32", d, s] => do some (.movSpecial (← register "%r" d) (← special s))

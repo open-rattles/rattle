@@ -39,7 +39,7 @@ def cell (p : BitVec 64) (i : BitVec 32) : BitVec 64 :=
   p + i.setWidth 64 * 4#64
 
 def action (l : Launch) (g t : Nat) (s : Thread) : Option Act :=
-  code[s.pc]? >>= exec valuesBytes (l.env g t) s
+  code[s.pc]? >>= exec (l.env g t) s
 
 /-- One thread run alone against a memory that nothing writes. -/
 def soloStep (l : Launch) (m : Mem) (g t : Nat) (s : Thread) : Option Thread :=
@@ -58,49 +58,46 @@ def solo (l : Launch) (m : Mem) (g t : Nat) : Nat → Option Thread
 def Fine (l : Launch) (m : Mem) (g t k : Nat) (s : Thread) : Prop :=
   s.done = true ∨
   match action l g t s with
-  | some (.next _) => ¬ (k = 43 ∧ (l.index g t).ult l.n = true)
+  | some (.next _) => ¬ (k = 27 ∧ (l.index g t).ult l.n = true)
   | some (.load x _) =>
-    (l.index g t).ult l.n = true ∧ k ≠ 43 ∧ (x = cell l.a (l.index g t) ∨ x = cell l.b (l.index g t))
+    (l.index g t).ult l.n = true ∧ k ≠ 27 ∧ (x = cell l.a (l.index g t) ∨ x = cell l.b (l.index g t))
   | some (.store x v _) =>
-    (l.index g t).ult l.n = true ∧ k = 43 ∧ x = cell l.out (l.index g t) ∧
+    (l.index g t).ult l.n = true ∧ k = 27 ∧ x = cell l.out (l.index g t) ∧
       v = m (cell l.a (l.index g t)) + m (cell l.b (l.index g t))
   | none => False
 
 /-- The number of instructions of a thread: it skips the body when its number is past the end. -/
 def length (l : Launch) (g t : Nat) : Nat :=
-  if (l.index g t).ult l.n then 45 else 23
+  if (l.index g t).ult l.n then 29 else 15
 
 def Trace (l : Launch) (m : Mem) (g t k : Nat) : Prop :=
   ∃ s, solo l m g t k = some s ∧ Fine l m g t k s ∧ (s.done = true ↔ length l g t ≤ k)
 
-theorem trace_past (l : Launch) (m : Mem) (g t : Nat) (h : (l.index g t).ult l.n = false) (k : Nat) (hk : k ≤ 23) :
+theorem trace_past (l : Launch) (m : Mem) (g t : Nat) (h : (l.index g t).ult l.n = false) (k : Nat) (hk : k ≤ 15) :
     Trace l m g t k := by
   have h' : (BitVec.ofNat 32 g * BitVec.ofNat 32 l.threads + BitVec.ofNat 32 t).ult l.n = false := h
   unfold Trace length
   rw [h]
-  obtain rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-      rfl | rfl | rfl | rfl | rfl : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨
-      k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k = 13 ∨ k = 14 ∨ k = 15 ∨ k = 16 ∨ k = 17 ∨ k = 18 ∨ k = 19 ∨ k = 20 ∨
-      k = 21 ∨ k = 22 ∨ k = 23 := by omega
+  obtain rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl :
+      k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k
+      = 13 ∨ k = 14 ∨ k = 15 := by omega
   all_goals
-    simp [solo, soloStep, action, Fine, code, exec, set, plus, isCell, valuesBytes, Launch.env, Launch.index,
+    simp [solo, soloStep, action, Fine, code, exec, set, Launch.env, Launch.index,
       Env.special, Thread.start, cell, h']
 
 set_option maxHeartbeats 8000000 in
-theorem trace_in (l : Launch) (m : Mem) (g t : Nat) (h : (l.index g t).ult l.n = true) (k : Nat) (hk : k ≤ 45) :
+theorem trace_in (l : Launch) (m : Mem) (g t : Nat) (h : (l.index g t).ult l.n = true) (k : Nat) (hk : k ≤ 29) :
     Trace l m g t k := by
   have h' : (BitVec.ofNat 32 g * BitVec.ofNat 32 l.threads + BitVec.ofNat 32 t).ult l.n = true := h
   unfold Trace length
   rw [h]
   obtain rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl :
-      k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k =
-      13 ∨ k = 14 ∨ k = 15 ∨ k = 16 ∨ k = 17 ∨ k = 18 ∨ k = 19 ∨ k = 20 ∨ k = 21 ∨ k = 22 ∨ k = 23 ∨ k = 24 ∨
-      k = 25 ∨ k = 26 ∨ k = 27 ∨ k = 28 ∨ k = 29 ∨ k = 30 ∨ k = 31 ∨ k = 32 ∨ k = 33 ∨ k = 34 ∨ k = 35 ∨ k =
-      36 ∨ k = 37 ∨ k = 38 ∨ k = 39 ∨ k = 40 ∨ k = 41 ∨ k = 42 ∨ k = 43 ∨ k = 44 ∨ k = 45 := by omega
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl :
+      k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k
+      = 13 ∨ k = 14 ∨ k = 15 ∨ k = 16 ∨ k = 17 ∨ k = 18 ∨ k = 19 ∨ k = 20 ∨ k = 21 ∨ k = 22 ∨ k = 23 ∨ k =
+      24 ∨ k = 25 ∨ k = 26 ∨ k = 27 ∨ k = 28 ∨ k = 29 := by omega
   all_goals
-    simp [solo, soloStep, action, Fine, code, exec, set, plus, number, isCell, valuesBytes, Launch.env, Launch.index,
+    simp [solo, soloStep, action, Fine, code, exec, set, Launch.env, Launch.index,
       Env.special, Thread.start, cell, h']
 
 theorem trace (l : Launch) (m : Mem) (g t k : Nat) (hk : k ≤ length l g t) : Trace l m g t k := by
@@ -177,7 +174,7 @@ theorem cell_inj (p : BitVec 64) (i j : BitVec 32) (h : cell p i = cell p j) : i
 
 /-- What thread `g`, `t` leaves in the result once it has done `k` instructions. -/
 def Stored (l : Launch) (g t k : Nat) : Prop :=
-  (l.index g t).ult l.n = true ∧ 44 ≤ k
+  (l.index g t).ult l.n = true ∧ 28 ≤ k
 
 /-- The number that belongs at `i`. -/
 def sum (l : Launch) (m : Mem) (i : BitVec 32) : Float32 :=
@@ -241,7 +238,7 @@ theorem step_inv (l : Launch) (m : Mem) (valid : BitVec 64 → Bool) (sep : Sepa
     · obtain ⟨rfl, rfl⟩ := h; exact absurd h' hdone
     · simpa [update, h] using h'
   -- Without a store, no thread's result appears.
-  have hsame_stored : ¬ (k g t = 43 ∧ (l.index g t).ult l.n = true) →
+  have hsame_stored : ¬ (k g t = 27 ∧ (l.index g t).ult l.n = true) →
       ∀ g' t', Stored l g' t' (k' g' t') ↔ Stored l g' t' (k g' t') := by
     intro hno g' t'
     by_cases h : g' = g ∧ t' = t
@@ -251,7 +248,7 @@ theorem step_inv (l : Launch) (m : Mem) (valid : BitVec 64 → Bool) (sep : Sepa
       constructor
       · intro ⟨hi, hge⟩
         refine ⟨hi, ?_⟩
-        have : k g' t' ≠ 43 := fun e => hno ⟨e, hi⟩
+        have : k g' t' ≠ 27 := fun e => hno ⟨e, hi⟩
         omega
       · intro ⟨hi, hge⟩
         exact ⟨hi, by omega⟩
@@ -294,7 +291,7 @@ theorem step_inv (l : Launch) (m : Mem) (valid : BitVec 64 → Bool) (sep : Sepa
         · exact fun e => (sep _ _ h.1 hi).2 e.symm
       have he : f (c.mem x) = s1 := by
         rw [hmem]; exact Option.some.inj hstep
-      have hno : ¬ (k g t = 43 ∧ (l.index g t).ult l.n = true) := fun h => hne h.1
+      have hno : ¬ (k g t = 27 ∧ (l.index g t).ult l.n = true) := fun h => hne h.1
       refine ⟨{ c with threads := update c.threads g t s1 }, k',
         by simp [Config.step, hdone', hact, hvalid, halign, he], ⟨hthread, hbound, ?_, ?_⟩, hmono, hdone_or _, hkeep⟩
       · intro y hy
@@ -303,7 +300,7 @@ theorem step_inv (l : Launch) (m : Mem) (valid : BitVec 64 → Bool) (sep : Sepa
         exact inv.stored g' t' ((hsame_stored hno g' t').mp h)
     | store x v s' =>
       simp only [hact] at hfine hstep
-      obtain ⟨hi, h43, hx, hv⟩ := hfine
+      obtain ⟨hi, hat, hx, hv⟩ := hfine
       have he : s' = s1 := Option.some.inj hstep
       subst he
       have hvalid : valid x = true := by rw [hx]; exact (holds _ hi).2.2
@@ -362,12 +359,12 @@ theorem run_inv (l : Launch) (m : Mem) (valid : BitVec 64 → Bool) (sep : Separ
         exact Nat.le_trans (Nat.add_le_add_right (hmono g t) _) h2
 
 /-- **What `vector_add` does.** For every memory, every launch whose arrays are aligned and whose result is apart from
-its inputs, and every schedule that gives each thread of the grid 45 turns or more, in any order: no thread touches anything but the three
+its inputs, and every schedule that gives each thread of the grid 29 turns or more, in any order: no thread touches anything but the three
 arrays, every thread returns, the result has `a[i] + b[i]` at each `i` below `n` that the grid covers, and no cell
 outside the result has changed. `valid` may be true of the three arrays alone: that is the sense in which nothing else is touched. -/
 theorem vector_add (l : Launch) (m : Mem) (valid : BitVec 64 → Bool) (sep : Separate l) (holds : Holds l valid)
     (al : Aligned l) (schedule : List (Nat × Nat))
-    (fair : ∀ g t, g < l.blocks → t < l.threads → 45 ≤ schedule.count (g, t)) :
+    (fair : ∀ g t, g < l.blocks → t < l.threads → 29 ≤ schedule.count (g, t)) :
     ∃ c, Config.run l valid schedule (Config.start m) = some c ∧
       (∀ g t, g < l.blocks → t < l.threads → (c.threads g t).done = true) ∧
       (∀ i : BitVec 32, i.ult l.n = true → i.toNat < l.blocks * l.threads →
@@ -375,7 +372,7 @@ theorem vector_add (l : Launch) (m : Mem) (valid : BitVec 64 → Bool) (sep : Se
       (∀ x, (∀ i : BitVec 32, i.ult l.n = true → x ≠ cell l.out i) → c.mem x = m x) := by
   obtain ⟨c, k, hrun, inv, -, hcount⟩ :=
     run_inv l m valid sep holds al schedule _ _ (inv_start l m)
-  have hlength : ∀ g t, length l g t ≤ 45 := fun g t => by unfold length; split <;> omega
+  have hlength : ∀ g t, length l g t ≤ 29 := fun g t => by unfold length; split <;> omega
   have hdone : ∀ g t, g < l.blocks → t < l.threads → (c.threads g t).done = true := by
     intro g t hg ht
     rcases hcount g t with h | h
