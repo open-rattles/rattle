@@ -996,7 +996,8 @@ CONTROLS = [
     ("server", 'server/src/h2.rs',
      '            if finished.is_some() && self.conn.state(id) == State::Closed {', '            if self.conn.state(id) == State::Closed {',
      ('tunnel::a_connection_has_eight_websockets_at_most_and_each_keeps_its_places_until_its_handler_has_returned', 'tunnel::a_stop_says_goaway_and_gives_open_websockets_the_timeout', 'tunnel::bytes_that_no_handler_will_read_are_released_all_the_same',
-      # (The connection may end before the handler's last act or after it.)
+      # (Whether the thread of the handler or the connection is first decides if these see the bug.)
+      '?tunnel::a_second_head_on_a_websockets_stream_resets_it_and_the_handler_is_told',
       '?tunnel::a_stop_reaches_the_websockets_while_an_answer_waits_for_the_clients_window')),
     ("server", 'server/src/h2.rs',
      '            Some(since) if since.elapsed() >= self.life.timeout => {', '            Some(since) if since.elapsed() >= Duration::ZERO => {',
