@@ -625,7 +625,8 @@ CONTROLS = [
      "test_automerge_gate", "test_the_owners_own_paths_need_the_owner_too"),
     # The bot merges proved Rattle code that no proof run has read.
     (G, '        reasons.add("unproved")\n', "        pass\n",
-     "test_automerge_gate", "test_proved_code_waits_for_its_proof_run_whoever_approved"),
+     "test_automerge_gate", ("test_proved_code_waits_for_its_proof_run_whoever_approved",
+                             "test_a_proved_crate_is_proved_code_wherever_it_lies")),
     # Only the compiler and the library count as proved code.
     (G, '    return packages.get(folder, False) and "tests" not in path.split("/")\n', "    return False\n",
      "test_automerge_gate", "test_a_proved_crate_is_proved_code_wherever_it_lies"),
