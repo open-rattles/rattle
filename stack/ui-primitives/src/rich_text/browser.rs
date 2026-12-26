@@ -3,7 +3,7 @@
 //! A newline separates the header from the verbatim argument.
 
 use super::{block_view, Act, Block, Kind, Level, Link, List, Mark, Position, Refused, RichText, Run, Selection};
-use super::{MAX_ADDRESS, MAX_CHARACTERS};
+use super::{MAX_ADDRESS, MAX_CHARACTERS, MAX_HTML};
 use ui::render::render_to_string;
 
 /// Replace `removed` blocks at `first` with `added` blocks from the model.
@@ -32,6 +32,9 @@ enum Action<'a> {
     Select,
     Type(&'a str),
     Replace(&'a str),
+    PasteHtml(&'a str),
+    PasteText(&'a str),
+    ComposeStart,
     Enter,
     Soft,
     Backspace,
@@ -68,7 +71,13 @@ fn position(words: &mut std::str::Split<'_, char>, editor: &RichText) -> Option<
 /// names before changing the selection or document. Selection echoes and
 /// the end of an undo group send no block data.
 pub fn receive(editor: &mut RichText, message: &str) -> Result<Option<Patch>, Rejected> {
-    if message.len() > 4 * MAX_CHARACTERS + 128 {
+    if message.len() > MAX_HTML + 128 {
+        if message.starts_with("compose-end\n") && editor.draft.is_some() {
+            // As with a final candidate that does not fit, keep the last
+            // accepted draft and finish the step without taking this text.
+            editor.finish_draft();
+            return Err(Rejected::Edit(Refused::DocumentFull));
+        }
         return Err(Rejected::Message);
     }
     let (header, argument) = message.split_once('\n').unwrap_or((message, ""));
@@ -79,11 +88,21 @@ pub fn receive(editor: &mut RichText, message: &str) -> Result<Option<Patch>, Re
     let name = words.next().ok_or(Rejected::Message)?;
     let count = editor.document().blocks().len();
     match name {
+        "compose-update" | "compose-end" => {
+            if words.next().is_some() {
+                return Err(Rejected::Message);
+            }
+            return composition(editor, name, argument);
+        }
+        _ if editor.draft.is_some() && name != "sync" => return Err(Rejected::Message),
         "sync" | "close" | "undo" | "redo" => {
             if words.next().is_some() || !argument.is_empty() {
                 return Err(Rejected::Message);
             }
             if name == "sync" {
+                // A replacement slot can ask for the model while the old
+                // editor has an unfinished draft.
+                editor.compose_cancel();
                 return Ok(Some(Patch::repaint(editor)));
             }
             if name == "close" {
@@ -105,7 +124,7 @@ pub fn receive(editor: &mut RichText, message: &str) -> Result<Option<Patch>, Re
         let start = position(&mut words, editor).ok_or(Rejected::Message)?;
         let end = position(&mut words, editor).ok_or(Rejected::Message)?;
         if start > end || words.next().is_some()
-            || !matches!(name, "type" | "replace" | "enter" | "soft" | "backspace" | "delete")
+            || !matches!(name, "type" | "replace" | "enter" | "soft" | "backspace" | "delete" | "compose-start")
         {
             return Err(Rejected::Message);
         }
@@ -116,11 +135,14 @@ pub fn receive(editor: &mut RichText, message: &str) -> Result<Option<Patch>, Re
     let action = match name {
         "type" if !argument.is_empty() && argument.chars().count() <= MAX_CHARACTERS => Action::Type(argument),
         "replace" if target.is_some() && argument.chars().count() <= MAX_CHARACTERS => Action::Replace(argument),
+        "paste-html" if argument.len() <= MAX_HTML => Action::PasteHtml(argument),
+        "paste-text" => Action::PasteText(argument),
         "kind" => Action::Kind(kind(argument).ok_or(Rejected::Message)?),
         "link" if argument.is_empty() => Action::Link(None),
         "link" if argument.len() <= MAX_ADDRESS => Action::Link(Some(Link::new(argument).ok_or(Rejected::Message)?)),
         _ if !argument.is_empty() => return Err(Rejected::Message),
         "select" => Action::Select,
+        "compose-start" => Action::ComposeStart,
         "enter" => Action::Enter,
         "soft" => Action::Soft,
         "backspace" => Action::Backspace,
@@ -139,9 +161,15 @@ pub fn receive(editor: &mut RichText, message: &str) -> Result<Option<Patch>, Re
     let (mut first, mut last) = (start.block, end.block);
     let result = match action {
         Action::Select => return Ok(None),
+        Action::ComposeStart => {
+            editor.compose_over(range);
+            return Ok(None);
+        }
         Action::Replace(text) => replace(editor, range, text),
         Action::Type(text) if start != selection.start() || end != selection.end() => replace(editor, range, text),
         Action::Type(text) => editor.insert_text(text),
+        Action::PasteHtml(html) => editor.paste_html(html),
+        Action::PasteText(text) => editor.paste_text(text),
         Action::Enter | Action::Soft => {
             if start != selection.start() || end != selection.end() {
                 editor.select(range);
@@ -173,6 +201,22 @@ pub fn receive(editor: &mut RichText, message: &str) -> Result<Option<Patch>, Re
     };
     result.map_err(Rejected::Edit)?;
     Ok(Some(changed(editor, count, first, last)))
+}
+
+fn composition(editor: &mut RichText, name: &str, text: &str) -> Result<Option<Patch>, Rejected> {
+    let draft = editor.draft.as_ref().ok_or(Rejected::Message)?;
+    if name == "compose-update" {
+        editor.compose(text).map_err(Rejected::Edit)?;
+        return Ok(None);
+    }
+    // The browser has never received a paint of the draft. Express the
+    // delta relative to the blocks that preceded the whole composition.
+    let first = draft.start.block;
+    let current = draft.end.block - first + 1;
+    let before = draft.replaced.as_ref().map_or(current, Vec::len);
+    let displayed = editor.document().blocks().len() - current + before;
+    editor.compose_end(text).map_err(Rejected::Edit)?;
+    Ok(Some(changed(editor, displayed, first, first + before - 1)))
 }
 
 fn changed(editor: &RichText, before: usize, first: usize, last: usize) -> Patch {

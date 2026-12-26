@@ -39,6 +39,18 @@ def key(chrome, name, code, *, text="", modifiers=0, command=None):
         chrome.page("Input.dispatchKeyEvent", params)
 
 
+def compose(chrome, text, replace=None):
+    length = len(text.encode("utf-16-le")) // 2
+    params = {"text": text, "selectionStart": length, "selectionEnd": length}
+    if replace is not None:
+        params["replacementStart"], params["replacementEnd"] = replace
+    chrome.page("Input.imeSetComposition", params)
+
+
+def commit(chrome, text):
+    chrome.page("Input.insertText", {"text": text})
+
+
 def run(chrome, url):
     chrome.page("Page.bringToFront")
     chrome.page("Page.navigate", {"url": url})
@@ -114,7 +126,7 @@ def run(chrome, url):
     check(chrome, "Array.from(one.children).slice(1, 4).map(p => p.textContent)", ["", "a", "שלום"])
     check(chrome, "two.firstChild.textContent", "Other editor")
 
-    # Use Chrome's real clipboard. Paste is suppressed while copy/cut work.
+    # Use Chrome's real clipboard for copy, cut and paste.
     chrome.send("Browser.grantPermissions", {
         "origin": url.removesuffix("/"), "permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"]})
     check(chrome, "at(one.children[3].firstChild, 2, one.children[3].firstChild, 0); true", True)
@@ -132,11 +144,16 @@ def run(chrome, url):
         if (event.isTrusted) window.pastes++;
     }, true); true""", True)
     key(chrome, "v", "KeyV", modifiers=2, command="Paste")
-    check(chrome, "[pastes, one.children[3].textContent]", [1, "ום"])
-    chrome.page("Input.imeSetComposition", {"text": "日", "selectionStart": 1, "selectionEnd": 1})
-    check(chrome, "one.children[3].textContent.includes('日')", True)
-    chrome.page("Input.insertText", {"text": "日本"})
-    chrome.wait("one.children[3].textContent", "ום", "composition repaired")
+    check(chrome, "[pastes, one.children[3].textContent]", [1, "שלום"])
+    check(chrome, "clickId('undo'); one.children[3].textContent", "ום")
+    check(chrome, "window.beforeCompose = notes.length; true", True)
+    compose(chrome, "日")
+    check(chrome, "one.children[3].textContent.includes('日') && notes.length === beforeCompose", True)
+    commit(chrome, "日本")
+    chrome.wait("notes.length", chrome.evaluate("beforeCompose + 1"), "composition committed")
+    check(chrome, "one.children[3].textContent", "日本ום")
+    key(chrome, "z", "KeyZ", modifiers=2, command="Undo")
+    check(chrome, "one.children[3].textContent", "ום")
 
     # With no plain argument, let the browser make its correction. Only
     # a bare text-node correction is accepted. Structure changes are discarded.
@@ -176,7 +193,7 @@ def run(chrome, url):
     key(chrome, "Enter", "Enter", modifiers=8)
     check(chrome, "two.firstChild.querySelector('br') !== null && two.childElementCount === 1", True)
     check(chrome, "clickId('unmount'); !one.isConnected && !two.isConnected", True)
-    print("rich text: trusted editing, undo/redo, clipboard, composition guard, repair and unmount passed")
+    print("rich text: trusted editing, undo/redo, clipboard, composition, repair and unmount passed")
 
 
 def integration(chrome, url):
@@ -223,6 +240,147 @@ def integration(chrome, url):
     key(chrome, "x", "KeyX", text="x")
     check(chrome, "one.lastChild.getBoundingClientRect().height > one.clientHeight && caretVisible()", True)
     print("rich text: app event forwarding, cancellation and caret scrolling passed")
+
+
+def transfers(chrome, url):
+    chrome.page("Page.navigate", {"url": url})
+    chrome.wait("document.querySelector('#second > div')?.textContent", "Other editor", "transfer editor ready")
+    chrome.send("Browser.grantPermissions", {
+        "origin": url.removesuffix("/"), "permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"]})
+    check(chrome, """(async () => {
+        window.target = document.querySelector('#second > div');
+        target.focus();
+        getSelection().collapse(target.firstChild.firstChild, 0);
+        const html = new Blob(['<strong>Rich</strong>'], {type:'text/html'});
+        const plain = new Blob(['Plain'], {type:'text/plain'});
+        await navigator.clipboard.write([new ClipboardItem({'text/html':html, 'text/plain':plain})]);
+        return true;
+    })()""", True)
+    key(chrome, "v", "KeyV", modifiers=2, command="Paste")
+    check(chrome, "[target.textContent, target.querySelector('strong')?.textContent]", ["RichOther editor", "Rich"])
+    key(chrome, "z", "KeyZ", modifiers=2, command="Undo")
+    check(chrome, "target.textContent", "Other editor")
+    check(chrome, """(() => {
+        const data = new DataTransfer();
+        data.setData('text/html', '');
+        data.setData('text/plain', 'Unexpected fallback');
+        target.dispatchEvent(new ClipboardEvent('paste', {clipboardData:data, cancelable:true}));
+        return target.textContent;
+    })()""", "Other editor")
+    check(chrome, "navigator.clipboard.writeText('First\\nSecond').then(() => true)", True)
+    key(chrome, "v", "KeyV", modifiers=2, command="Paste")
+    check(chrome, "Array.from(target.children, p => p.textContent)", ["First", "SecondOther editor"])
+    key(chrome, "z", "KeyZ", modifiers=2, command="Undo")
+
+    x, y = chrome.evaluate("""(() => {
+        const last = target.firstChild.firstChild, range = document.createRange();
+        target.scrollIntoView({block:'center'});
+        getSelection().collapse(last, 0);
+        range.setStart(last, last.length - 1);
+        range.setEnd(last, last.length);
+        const rect = range.getBoundingClientRect();
+        return [rect.right - 1, (rect.top + rect.bottom) / 2];
+    })()""")
+    data = {"items": [{"mimeType": "text/plain", "data": "!"}], "dragOperationsMask": 1}
+    for action in ("dragEnter", "dragOver", "drop"):
+        chrome.page("Input.dispatchDragEvent", {"type": action, "x": x, "y": y, "data": data})
+    check(chrome, "target.textContent", "Other editor!")
+    key(chrome, "z", "KeyZ", modifiers=2, command="Undo")
+    check(chrome, "target.textContent", "Other editor")
+    check(chrome, """(() => {
+        const data = new DataTransfer();
+        data.items.add(new File(['ignored'], 'file.txt'));
+        target.dispatchEvent(new DragEvent('drop', {dataTransfer:data, cancelable:true}));
+        return target.textContent;
+    })()""", "Other editor")
+    print("rich text: HTML clipboard, plain clipboard and pointed drop passed")
+
+
+def input_methods(chrome, url):
+    chrome.page("Page.navigate", {"url": url})
+    chrome.wait("document.querySelector('#second > div')?.textContent", "Other editor", "IME editor ready")
+    check(chrome, """window.ime = document.querySelector('#second > div'); window.imePatches = [];
+        document.addEventListener('editor-patch', e => imePatches.push(e.detail));
+        ime.focus(); getSelection().collapse(ime.firstChild.firstChild, 0); true""", True)
+    # A dead-key-sized draft. Two further letters use a fresh composition
+    # for every character, as with an Android keyboard.
+    for draft, final in [("´", "é"), ("a", "a"), ("b", "b")]:
+        count = chrome.evaluate("imePatches.length")
+        compose(chrome, draft)
+        check(chrome, "imePatches.length", count)
+        commit(chrome, final)
+        chrome.wait("imePatches.length", count + 1, "one composition paint")
+        check(chrome, "imePatches.at(-1).blocks.length", 1)
+    check(chrome, "ime.textContent", "éabOther editor")
+    key(chrome, "z", "KeyZ", modifiers=2, command="Undo")
+    check(chrome, "ime.textContent", "éaOther editor")
+    key(chrome, "z", "KeyZ", modifiers=2, command="Undo")
+    check(chrome, "ime.textContent", "éOther editor")
+    key(chrome, "z", "KeyZ", modifiers=2, command="Undo")
+    check(chrome, "ime.textContent", "Other editor")
+
+    # Chrome selects the replacement word before starting the composition.
+    check(chrome, "getSelection().collapse(ime.firstChild.firstChild, 5); true", True)
+    count = chrome.evaluate("imePatches.length")
+    compose(chrome, "Ót", replace=(0, 5))
+    check(chrome, "ime.textContent", "Ót editor")
+    commit(chrome, "Óther")
+    chrome.wait("imePatches.length", count + 1, "word replacement committed")
+    check(chrome, "ime.textContent", "Óther editor")
+    key(chrome, "z", "KeyZ", modifiers=2, command="Undo")
+    check(chrome, "[ime.textContent, getSelection().toString()]", ["Other editor", "Other"])
+
+    # The browser reports the current draft when focus leaves.
+    check(chrome, "getSelection().collapse(ime.firstChild.firstChild, 5); true", True)
+    count = chrome.evaluate("imePatches.length")
+    compose(chrome, "字")
+    check(chrome, "ime.textContent", "Other字 editor")
+    x, y = chrome.evaluate("""(() => {
+        const button = document.createElement('button');
+        button.id = 'outside';
+        button.textContent = 'Outside editor';
+        button.style.cssText = 'position:fixed; top:4px; left:4px; z-index:1';
+        ime.closest('main').before(button);
+        const rect = button.getBoundingClientRect();
+        return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+    })()""")
+    for kind in ("mousePressed", "mouseReleased"):
+        chrome.page("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1})
+    chrome.wait("imePatches.length", count + 1, "blur settled composition")
+    check(chrome, "[ime.textContent, document.activeElement.id]", ["Other字 editor", "outside"])
+    check(chrome, "ime.focus(); document.getElementById('second').command('undo'); ime.textContent", "Other editor")
+
+    # Cancel a backward range crossing blocks. Chrome's draft can remove
+    # those blocks from the DOM, so the original selection must be rebuilt.
+    check(chrome, """window.front = document.querySelector('#first > div'); front.focus();
+        getSelection().setBaseAndExtent(front.children[2].firstChild, 2, front.querySelector('strong').firstChild, 1); true""", True)
+    count = chrome.evaluate("imePatches.length")
+    compose(chrome, "あ")
+    check(chrome, "imePatches.length", count)
+    compose(chrome, "")
+    chrome.wait(f"imePatches.length > {count}", True, "cancel restored the document")
+    check(chrome, """[front.firstChild.textContent, front.children[2].textContent,
+        getSelection().direction, getSelection().anchorOffset, getSelection().focusOffset,
+        imePatches.at(-1).undo]""", ["bold😀tail", "שלום", "backward", 2, 1, False])
+
+    # Also exercise a native target range that differs from the live selection.
+    count = chrome.evaluate("imePatches.length")
+    check(chrome, """(() => {
+        const text = ime.firstChild.firstChild;
+        ime.focus();
+        getSelection().collapse(text, 5);
+        ime.dispatchEvent(new CompositionEvent('compositionstart'));
+        const range = new StaticRange({startContainer:text, startOffset:0, endContainer:text, endOffset:5});
+        ime.dispatchEvent(new InputEvent('beforeinput', {
+            inputType:'insertCompositionText', data:'Ó', isComposing:true, targetRanges:[range]}));
+        ime.dispatchEvent(new CompositionEvent('compositionend', {data:'Óther'}));
+        return true;
+    })()""", True)
+    chrome.wait("imePatches.length", count + 1, "composition applied the input range")
+    check(chrome, "ime.textContent", "Óther editor")
+    key(chrome, "z", "KeyZ", modifiers=2, command="Undo")
+    check(chrome, "[ime.textContent, getSelection().isCollapsed, getSelection().focusOffset]", ["Other editor", True, 5])
+    print("rich text: native composition, per-letter drafts, recomposition, blur and cancellation passed")
 
 
 def shadow(chrome):
@@ -281,5 +439,7 @@ if __name__ == "__main__":
                 run(chrome, f"http://127.0.0.1:{server.server_port}/")
                 shadow(chrome)
                 integration(chrome, f"http://127.0.0.1:{server.server_port}/")
+                transfers(chrome, f"http://127.0.0.1:{server.server_port}/")
+                input_methods(chrome, f"http://127.0.0.1:{server.server_port}/")
             finally:
                 chrome.close()
