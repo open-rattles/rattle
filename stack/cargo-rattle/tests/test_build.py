@@ -24,6 +24,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -996,6 +997,17 @@ class Build(Base):
                                              "--archives", os.path.relpath(self.tmp, folder))
                 self.assertEqual(code, 0, out + err)
                 self.assertTrue((folder / "target/packages/extra-1.2.3/src/lib.rt").is_file())
+
+    def test_a_panic_message_is_found_in_one_pass_as_the_pattern_finds_it(self):
+        for text in ("", "panicked", "panicked: x", "the thread 'main' panicked at a.rt:1:2:\nboom\n", "a panicked at b:\n",
+                     "panicked at a.rt:1:2:", "panicked at b\n:\n", "panicked at b: c\n", "a:\npanicked at b\n",
+                     "panicked at a:\r\n", "panicked at :\n"):
+            with self.subTest(text):
+                self.assertEqual(cargo_rattle._tells_of_a_panic(text), bool(cargo_rattle._PANIC_ANYWHERE.search(text)))
+        # A quadratic search takes minutes for this one.
+        started = time.monotonic()
+        self.assertFalse(cargo_rattle._tells_of_a_panic("panicked at " * 100_000))
+        self.assertLess(time.monotonic() - started, 5)
 
     def test_an_archive_from_archives_has_to_pass_the_checks_of_a_downloaded_one(self):
         entry = self.packed("1.2.3", "pub fn good() {}\n")

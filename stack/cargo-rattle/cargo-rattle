@@ -4158,8 +4158,15 @@ def _output_of(done):
     return (done.stdout or "") + (done.stderr or "")
 
 
+def _tells_of_a_panic(text):
+    """Whether _PANIC_ANYWHERE finds something, in one pass: a program may print any text, and that
+    pattern reads the rest of a line again at each "panicked at " in it."""
+    return "panicked: " in text or any(
+        line.endswith(":") and "panicked at " in line for line in text.split("\n")[:-1])
+
+
 def _trap_note(status, stderr=""):
-    if -status != getattr(signal, "SIGTRAP", None) or _PANIC_ANYWHERE.search(stderr):
+    if -status != getattr(signal, "SIGTRAP", None) or _tells_of_a_panic(stderr):
         return ""
     return ("note: if no panic message is printed above, the program probably ran out of stack or "
             "heap or hit another runtime limit. A call to breakpoint() can also cause SIGTRAP.\n")
