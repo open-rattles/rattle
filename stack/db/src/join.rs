@@ -11,9 +11,9 @@
 //!
 //! The work of the joins is bounded before it is done: each pair of rows
 //! looked at costs the columns of the joined row plus the nodes of the `ON`
-//! condition, and a SELECT's joins cost `MAX_JOIN_WORK` at most in all. An
-//! `ON` that is one equality between two columns of the same type looks the
-//! new table's rows up by value, so only the pairs that match are counted.
+//! condition, and a SELECT's joins cost `MAX_JOIN_WORK` at most in all.
+//! For a single equality between columns of the same type, the join counts
+//! one key per right row to build the lookup table, plus the matching pairs.
 //! A left row without a match in a LEFT JOIN costs the width of the row
 //! built with NULLs, even when there were no pairs to try.
 
@@ -161,7 +161,7 @@ pub fn joined(
     params: &[Value],
 ) -> Result<Table, String> {
     if joins.len() > MAX_JOINS {
-        return Err(format!("a SELECT joins {MAX_JOINS} tables at most"));
+        return Err(format!("a SELECT may have at most {MAX_JOINS} JOIN clauses"));
     }
     let find = |name: &str| tables.get(name).ok_or_else(|| format!("no table {name}"));
     let mut sources: Vec<Source> = Vec::new();
@@ -198,6 +198,7 @@ pub fn joined(
         let mut by_value: HashMap<&Value, Vec<&Vec<Value>>> = HashMap::new();
         let pairs = match key {
             Some((old, new)) => {
+                spent = charge(spent, table.rows.len(), 1)?;
                 for row in table.rows.iter().filter(|row| row[new] != Value::Null) {
                     by_value.entry(&row[new]).or_default().push(row);
                 }

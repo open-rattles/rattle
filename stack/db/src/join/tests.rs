@@ -269,8 +269,20 @@ fn a_join_is_bounded_in_work_width_and_number() {
     refused(&mut t, "SELECT count(*) FROM a p JOIN a q ON p.x < q.x", &MAX_JOIN_WORK.to_string());
     // The same tables matched by key look at 6000 pairs.
     assert_eq!(rows(&mut t, "SELECT count(*) FROM a p JOIN a q ON p.x = q.x"), vec![vec![int(6000)]]);
-    let many: Vec<String> = (0..=MAX_JOINS).map(|i| format!("JOIN a t{i} ON 1")).collect();
-    refused(&mut t, &format!("SELECT count(*) FROM a {}", many.join(" ")), "tables at most");
+
+    // The first table does not count toward the limit on JOIN clauses.
+    run(&mut t, "CREATE TABLE b (x INTEGER)").unwrap();
+    let joins: Vec<String> = (0..MAX_JOINS).map(|i| format!("JOIN b t{i} ON 1")).collect();
+    let sql = format!("SELECT count(*) FROM b {}", joins.join(" "));
+    assert_eq!(rows(&mut t, &sql), vec![vec![int(0)]]);
+    refused(&mut t, &format!("{sql} JOIN b extra ON 1"), "JOIN clauses");
+
+    // Every key is NULL, so the left join builds 6000 rows of width 2.
+    // The next join costs 6 per pair (3 columns and 3 nodes in ON).
+    // 6000 * (2 + 833 * 6) uses the whole budget even without the 833 key reads.
+    run(&mut t, &format!("INSERT INTO b VALUES {}", vec!["(NULL)"; 833].join(","))).unwrap();
+    refused(&mut t, "SELECT count(*) FROM a LEFT JOIN b ON a.x = b.x JOIN b c ON 0 = 1", &MAX_JOIN_WORK.to_string());
+
     let wide: Vec<String> = (0..MAX_JOIN_COLUMNS / 2 + 1).map(|i| format!("c{i} INTEGER")).collect();
     run(&mut t, &format!("CREATE TABLE w ({})", wide.join(","))).unwrap();
     refused(&mut t, "SELECT count(*) FROM w p JOIN w q ON 1", "columns at most");
