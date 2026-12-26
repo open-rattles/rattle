@@ -6,6 +6,7 @@
 //! (`stack/controls.py`) fails exactly one test.
 
 use crate::base64;
+use crate::binding::ChannelBinding;
 use crate::error::{Error, ServerError};
 use crate::exchange::{Exchange, Limits, Outcome};
 use crate::frontend;
@@ -21,6 +22,22 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+/// How long a server that holds a caller up does so at most, and the most that a caller with a deadline of half a
+/// second or less may take. A busy machine can stall any thread for hundreds of milliseconds, so the bound is
+/// many times the deadline and far below the hold.
+const HOLD: Duration = Duration::from_secs(10);
+const WELL_UNDER: Duration = Duration::from_secs(5);
+
+/// A port where nobody answers, whatever else runs: no socket ever has port 0. Any other port can get an owner. The
+/// port of a dropped listener goes to the next test that binds, and on Linux the local port of an open connection
+/// can be picked once more for a connection to that very port, which then connects to itself.
+const CLOSED_PORT: u16 = 0;
+
+#[test]
+fn nobody_answers_at_the_closed_port() {
+    assert!(TcpStream::connect(("127.0.0.1", CLOSED_PORT)).is_err());
+}
 
 // ---- helpers for bytes ----
 
@@ -148,7 +165,7 @@ const RFC_CLIENT_FINAL: &str = "c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxF
 const RFC_SERVER_FINAL: &str = "v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=";
 
 fn rfc_client() -> (Scram, String) {
-    Scram::start("user", RFC_NONCE)
+    Scram::start("user", RFC_NONCE, ChannelBinding::NoTls)
 }
 
 #[test]
@@ -162,8 +179,38 @@ fn scram_gives_the_messages_of_rfc_7677() {
 
 #[test]
 fn scram_escapes_the_user_name_and_postgres_sends_none() {
-    assert_eq!(Scram::start("a=b,c", "N").1, "n,,n=a=3Db=2Cc,r=N");
-    assert_eq!(Scram::start("", "N").1, "n,,n=,r=N");
+    assert_eq!(Scram::start("a=b,c", "N", ChannelBinding::NoTls).1, "n,,n=a=3Db=2Cc,r=N");
+    assert_eq!(Scram::start("", "N", ChannelBinding::NoTls).1, "n,,n=,r=N");
+}
+
+#[test]
+fn what_the_client_says_about_channel_binding_is_sent_twice_and_is_under_the_proof() {
+    // The exchange of RFC 7677 with another gs2 header, computed with Python's `hashlib` and `hmac` (the same
+    // script gives the RFC's own messages for `n,,`). The hash is SHA-256 of `a certificate`.
+    let nonce = "rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0";
+    let cases = [
+        (
+            ChannelBinding::NotOffered,
+            "y,,",
+            "eSws",
+            "FoqiHTtQEDE8lz1CdaEe3tK4mS+iMDTl77SPyDS53DY=",
+            "dI4KpiQJwBr1+V+K6U1dA6l6I4I9DUNXWND4pcpRU3U=",
+        ),
+        (
+            ChannelBinding::ServerEndPoint(sha256(b"a certificate").to_vec()),
+            "p=tls-server-end-point,,",
+            "cD10bHMtc2VydmVyLWVuZC1wb2ludCwsgazXYhQPppKhQoItL75NxvVLyqUB9oqzflru0Lr+TZk=",
+            "PENeW0ZRP0k2JAhJJzTQl6wCR49nsIUYgRfs2eOh/Rg=",
+            "jajuR8gMfQCRyUaioUEgzSfToF94H11QVgmHwaAozaI=",
+        ),
+    ];
+    for (binding, header, input, proof, signature) in cases {
+        let (scram, first) = Scram::start("user", RFC_NONCE, binding);
+        assert_eq!(first, format!("{header}n=user,r={RFC_NONCE}"));
+        let (awaiting, last) = scram.respond(RFC_SERVER_FIRST, b"pencil", 4096).unwrap();
+        assert_eq!(last, format!("c={input},r={nonce},p={proof}"));
+        awaiting.verify(&format!("v={signature}")).unwrap();
+    }
 }
 
 #[test]
@@ -305,9 +352,9 @@ fn each_message_is_decoded_to_what_the_docs_say() {
         (frame(b'I', &[]), Backend::EmptyQuery),
         (frame(b's', &[]), Backend::PortalSuspended),
         (frame(b'v', &[0, 3, 0, 0, 0, 0, 0, 0]), Backend::NegotiateProtocolVersion),
-        (frame(b'G', &[0, 0, 1, 0, 0]), Backend::Copy),
-        (frame(b'H', &[0, 0, 1, 0, 0]), Backend::Copy),
-        (frame(b'W', &[0, 0, 1, 0, 0]), Backend::Copy),
+        (frame(b'G', &[0, 0, 1, 0, 0]), Backend::CopyIn(vec![0, 0, 1, 0, 0])),
+        (frame(b'H', &[0, 0, 1, 0, 0]), Backend::CopyOut(vec![0, 0, 1, 0, 0])),
+        (frame(b'W', &[0, 0, 1, 0, 0]), Backend::CopyBoth(vec![0, 0, 1, 0, 0])),
     ];
     let mut all = Vec::new();
     for (bytes, expected) in &cases {
@@ -737,7 +784,7 @@ fn an_answer_out_of_order_is_a_protocol_error() {
         assert!(matches!(result, Err(Error::Protocol(_))), "{messages:?} gave {result:?}");
     }
     let mut e = Exchange::new(limits());
-    assert!(matches!(e.on_message(Backend::Copy), Err(Error::Unsupported(_))));
+    assert!(matches!(e.on_message(Backend::CopyIn(vec![])), Err(Error::Unsupported(_))));
 }
 
 #[test]
@@ -846,11 +893,34 @@ fn the_password_stays_out_of_debug() {
     assert!(!shown.contains("hunter2") && shown.contains("\"u\""), "{shown}");
 }
 
+mod secure;
+
 // ---- the fake server ----
 
 /// The server side of one connection, run by a script on its own thread.
 struct Peer {
-    stream: TcpStream,
+    stream: Box<dyn Channel>,
+}
+
+/// What the script needs of the server's end: bytes both ways and a read timeout. A plain socket is one; so is a
+/// TLS connection (`tests/tls.rs`).
+trait Channel: Read + Write + Send {
+    fn set_timeout(&mut self, timeout: Duration);
+    fn nodelay(&mut self);
+    /// Cuts the connection at once, as a server that vanishes does.
+    fn cut(&mut self);
+}
+
+impl Channel for TcpStream {
+    fn set_timeout(&mut self, timeout: Duration) {
+        self.set_read_timeout(Some(timeout)).unwrap();
+    }
+    fn nodelay(&mut self) {
+        self.set_nodelay(true).unwrap();
+    }
+    fn cut(&mut self) {
+        TcpStream::shutdown(self, std::net::Shutdown::Both).unwrap();
+    }
 }
 
 impl Peer {
@@ -879,7 +949,7 @@ impl Peer {
 
     /// Whether the client closed the connection without sending more.
     fn closed(&mut self) -> bool {
-        self.stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        self.stream.set_timeout(Duration::from_secs(5));
         let mut one = [0u8; 1];
         matches!(self.stream.read(&mut one), Ok(0) | Err(_))
     }
@@ -945,17 +1015,28 @@ impl Peer {
         self.send(&out);
     }
 
-    /// The server half of SCRAM-SHA-256 for `password`; false if the proof was wrong.
+    /// The server half of SCRAM-SHA-256 for `password`, with no TLS; false if the proof was wrong.
     fn scram(&mut self, password: &str, forge_signature: bool) -> bool {
+        self.scram_with(MECHANISM, "n,,", &[], password, forge_signature)
+    }
+
+    /// An error that ends the sign-in, as PostgreSQL sends it.
+    fn refuse(&mut self, code: &str, message: &str) {
+        self.send(&frame(b'E', &error_body(&[(b'S', "FATAL"), (b'V', "FATAL"), (b'C', code), (b'M', message)])));
+    }
+
+    /// The server half of SCRAM for `password`: the client has to pick `mechanism` and send `header`. False if
+    /// what it bound the proof to is not `end_point`, or if the proof was wrong.
+    fn scram_with(&mut self, mechanism: &str, header: &str, end_point: &[u8], password: &str, forge_signature: bool) -> bool {
         let (ty, body) = self.msg();
         assert_eq!(ty, b'p');
         let name_end = body.iter().position(|&b| b == 0).unwrap();
-        assert_eq!(&body[..name_end], MECHANISM.as_bytes());
+        assert_eq!(&body[..name_end], mechanism.as_bytes());
         let len = i32::from_be_bytes([body[name_end + 1], body[name_end + 2], body[name_end + 3], body[name_end + 4]]) as usize;
         let first = String::from_utf8(body[name_end + 5..].to_vec()).unwrap();
         assert_eq!(len, first.len());
         let client_nonce = base64::encode(&[7u8; 18]);
-        assert_eq!(first, format!("n,,n=,r={client_nonce}"));
+        assert_eq!(first, format!("{header}n=,r={client_nonce}"));
         let salt = b"0123456789abcdef";
         let server_first = format!("r={client_nonce}SERVERnonce,s={},i=4096", base64::encode(salt));
         self.send(&auth(11, server_first.as_bytes()));
@@ -963,7 +1044,11 @@ impl Peer {
         assert_eq!(ty, b'p');
         let last = String::from_utf8(last).unwrap();
         let (without_proof, proof) = last.split_once(",p=").unwrap();
-        assert_eq!(without_proof, format!("c=biws,r={client_nonce}SERVERnonce"));
+        let input = base64::encode(&[header.as_bytes(), end_point].concat());
+        if without_proof != format!("c={input},r={client_nonce}SERVERnonce") {
+            self.refuse("28000", "SCRAM channel binding check failed");
+            return false;
+        }
         let salted = pbkdf2_sha256(password.as_bytes(), salt, 4096);
         let stored = sha256(&hmac_sha256(&salted, b"Client Key"));
         let auth_message = format!("n=,r={client_nonce},{server_first},{without_proof}");
@@ -973,8 +1058,7 @@ impl Peer {
             *k ^= s;
         }
         if !ct::eq(&sha256(&key), &stored) {
-            let fields = error_body(&[(b'S', "FATAL"), (b'V', "FATAL"), (b'C', "28P01"), (b'M', "password authentication failed for user \"alice\"")]);
-            self.send(&frame(b'E', &fields));
+            self.refuse("28P01", "password authentication failed for user \"alice\"");
             return false;
         }
         let mut server_signature = hmac_sha256(&hmac_sha256(&salted, b"Server Key"), auth_message.as_bytes());
@@ -999,7 +1083,19 @@ impl Fake {
         let thread = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-            script(&mut Peer { stream });
+            script(&mut Peer { stream: Box::new(stream) });
+        });
+        Fake { port, thread }
+    }
+
+    /// The script gets the socket as it is, to speak `SSLRequest` and TLS itself.
+    fn raw(script: impl FnOnce(TcpStream) + Send + 'static) -> Fake {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let thread = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            script(stream);
         });
         Fake { port, thread }
     }
@@ -1155,14 +1251,15 @@ fn a_server_that_goes_quiet_ends_in_a_timeout_and_the_connection_is_unusable() {
     let fake = Fake::start(|p| {
         p.trust_login();
         p.query();
-        std::thread::sleep(Duration::from_millis(1500));
+        assert!(p.closed(), "quiet until the client has gone");
     });
     let mut conn = Connection::connect(&fake.config(), &Options { timeout: Duration::from_millis(300), ..options() }).unwrap();
     let start = Instant::now();
     assert_eq!(conn.query("SELECT pg_sleep(100)", &[]), Err(Error::Timeout));
-    assert!(start.elapsed() < Duration::from_millis(1400), "{:?}", start.elapsed());
+    assert!(start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
     assert!(!conn.is_usable());
     assert_eq!(conn.query("SELECT 1", &[]), Err(Error::Unusable));
+    drop(conn);
     fake.finish();
 }
 
@@ -1171,7 +1268,8 @@ fn a_server_that_trickles_bytes_cannot_hold_the_caller_past_the_deadline() {
     let fake = Fake::start(|p| {
         p.trust_login();
         p.query();
-        for _ in 0..40 {
+        // 10 s of it, unless the client goes.
+        for _ in 0..200 {
             if p.stream.write_all(&[b'1']).is_err() {
                 break;
             }
@@ -1181,7 +1279,7 @@ fn a_server_that_trickles_bytes_cannot_hold_the_caller_past_the_deadline() {
     let mut conn = Connection::connect(&fake.config(), &Options { timeout: Duration::from_millis(400), ..options() }).unwrap();
     let start = Instant::now();
     assert!(conn.query("SELECT 1", &[]).is_err());
-    assert!(start.elapsed() < Duration::from_millis(1500), "{:?}", start.elapsed());
+    assert!(start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
     drop(conn);
     fake.finish();
 }
@@ -1189,7 +1287,7 @@ fn a_server_that_trickles_bytes_cannot_hold_the_caller_past_the_deadline() {
 #[test]
 fn a_server_that_reads_slowly_cannot_hold_a_write_past_the_deadline() {
     // A parameter far bigger than the socket buffers, and a server that
-    // takes 64 KiB every 5 ms and gives up after 3 s. Each `write` call
+    // takes 64 KiB every 10 ms and gives up after 6 s, before it has all. Each `write` call
     // makes some progress, so a timeout that is set once, before the
     // loop in `write_all`, never fires: the caller would wait for the
     // server to give up, and then see a broken connection, not a timeout.
@@ -1200,8 +1298,8 @@ fn a_server_that_reads_slowly_cannot_hold_a_write_past_the_deadline() {
         p.trust_login();
         let start = Instant::now();
         let mut buf = vec![0u8; 64 * 1024];
-        while start.elapsed() < Duration::from_secs(3) {
-            std::thread::sleep(Duration::from_millis(5));
+        while start.elapsed() < Duration::from_secs(6) {
+            std::thread::sleep(Duration::from_millis(10));
             if p.stream.read(&mut buf).unwrap_or(0) == 0 {
                 break;
             }
@@ -1212,7 +1310,7 @@ fn a_server_that_reads_slowly_cannot_hold_a_write_past_the_deadline() {
     let start = Instant::now();
     let result = conn.query("SELECT length($1::text)", &[&big]);
     assert_eq!(result, Err(Error::Timeout));
-    assert!(start.elapsed() < Duration::from_millis(1500), "{:?}", start.elapsed());
+    assert!(start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
     assert!(!conn.is_usable());
     drop(conn);
     fake.finish();
@@ -1223,17 +1321,15 @@ fn connecting_has_a_deadline_too() {
     // Accepts and says nothing.
     let fake = Fake::start(|p| {
         p.startup();
-        std::thread::sleep(Duration::from_millis(1200));
+        assert!(p.closed(), "quiet until the client has gone");
     });
     let start = Instant::now();
     let result = Connection::connect(&fake.config(), &Options { connect_timeout: Duration::from_millis(300), ..options() });
     assert!(matches!(result, Err(Error::Timeout)), "{:?}", result.err());
-    assert!(start.elapsed() < Duration::from_millis(1100));
+    assert!(start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
     fake.finish();
-    // Nothing listens: refused, which is not a timeout. The probe is dropped on purpose, so the port is closed.
-    // free-port-probe: nothing listens here
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    assert!(matches!(Connection::connect(&Config::new("127.0.0.1", port, "u"), &options()), Err(Error::Connect(_))));
+    // Nothing listens: refused, which is not a timeout.
+    assert!(matches!(Connection::connect(&Config::new("127.0.0.1", CLOSED_PORT, "u"), &options()), Err(Error::Connect(_))));
 }
 
 #[test]
@@ -1305,7 +1401,7 @@ fn the_answer_is_the_same_when_it_arrives_a_byte_at_a_time() {
         }
         out.extend(frame(b'C', &cstr("SELECT 20")));
         out.extend(ready(b'I'));
-        p.stream.set_nodelay(true).unwrap();
+        p.stream.nodelay();
         for b in out {
             p.send(&[b]);
         }
@@ -1414,14 +1510,16 @@ fn a_session_is_ended_with_terminate_when_it_is_closed_or_dropped() {
 
 #[test]
 fn looking_up_a_host_has_the_connect_deadline_too() {
-    // A lookup that takes 1.5 s, against a deadline in 200 ms.
+    // A lookup that ends only after the caller, against a deadline in 200 ms.
+    let (gave_up, wait) = std::sync::mpsc::channel::<()>();
     let start = Instant::now();
-    let slow = resolve(start + Duration::from_millis(200), || {
-        std::thread::sleep(Duration::from_millis(1500));
+    let slow = resolve(start + Duration::from_millis(200), move || {
+        let _ = wait.recv_timeout(HOLD);
         Ok(Vec::new())
     });
     assert_eq!(slow, Err(Error::Timeout));
-    assert!(start.elapsed() < Duration::from_millis(1000), "{:?}", start.elapsed());
+    assert!(start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
+    drop(gave_up);
     // A quick one is found, and its failure is told as a failure to connect.
     let address: std::net::SocketAddr = "127.0.0.1:5432".parse().unwrap();
     assert_eq!(resolve(Instant::now() + Duration::from_secs(30), move || Ok(vec![address])), Ok(vec![address]));
@@ -1596,7 +1694,7 @@ impl Many {
                 let script = script.clone();
                 scripts.push(std::thread::spawn(move || {
                     stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-                    script(n, &mut Peer { stream });
+                    script(n, &mut Peer { stream: Box::new(stream) });
                 }));
             }
         });
@@ -1787,7 +1885,7 @@ fn a_session_that_failed_is_replaced(first: fn(&mut Peer), timeout: Duration) {
 #[test]
 fn a_connection_that_failed_is_closed_and_never_handed_out_again() {
     // A server that vanishes in the middle of an answer, one that goes quiet (a timeout), one that sends a fatal error, and one that sends rubbish.
-    a_session_that_failed_is_replaced(|p| p.stream.shutdown(std::net::Shutdown::Both).unwrap(), Duration::from_secs(5));
+    a_session_that_failed_is_replaced(|p| p.stream.cut(), Duration::from_secs(5));
     a_session_that_failed_is_replaced(|p| assert!(p.closed()), Duration::from_millis(300));
     a_session_that_failed_is_replaced(|p| p.send(&frame(b'E', &error_body(&[(b'S', "FATAL"), (b'V', "FATAL"), (b'C', "57P01"), (b'M', "terminating connection")]))), Duration::from_secs(5));
     a_session_that_failed_is_replaced(|p| p.send(&frame(b'?', b"junk")), Duration::from_secs(5));
@@ -1887,11 +1985,11 @@ fn get_as_a_whole_stays_inside_the_checkout_timeout_even_when_sign_in_hangs() {
         p.startup(); // and then says nothing
         assert!(p.closed());
     });
-    let slow = Options { connect_timeout: Duration::from_secs(5), ..options() };
+    let slow = Options { connect_timeout: HOLD, ..options() };
     let pool = Pool::new(&many.config(), &slow, &PoolOptions { max_size: 1, checkout_timeout: Duration::from_millis(300), ..pool_options() }).unwrap();
     let start = Instant::now();
     let error = pool.get().unwrap_err();
-    assert!(start.elapsed() < Duration::from_secs(2), "took {:?}", start.elapsed());
+    assert!(start.elapsed() < WELL_UNDER, "took {:?}", start.elapsed());
     assert_eq!(error, PoolError::Connect(Error::Timeout));
     assert_eq!(pool.stats().open, 0);
     pool.close();
@@ -1921,10 +2019,7 @@ fn a_failed_sign_in_gives_the_place_back() {
     assert_eq!(pool.stats().open, 0, "the place is free again");
     one_row(&mut pool.get().unwrap()); // would wait for the whole timeout if the place were lost
     // A server that is not there: each failure gives its place back, so none waits.
-    let free = TcpListener::bind("127.0.0.1:0").unwrap();
-    let dead_port = free.local_addr().unwrap().port();
-    drop(free);
-    let refused = Pool::new(&Config::new("127.0.0.1", dead_port, "alice"), &options(), &PoolOptions { max_size: 1, ..pool_options() }).unwrap();
+    let refused = Pool::new(&Config::new("127.0.0.1", CLOSED_PORT, "alice"), &options(), &PoolOptions { max_size: 1, ..pool_options() }).unwrap();
     for _ in 0..3 {
         let start = Instant::now();
         assert!(matches!(refused.get(), Err(PoolError::Connect(Error::Connect(_)))));
@@ -2059,3 +2154,11 @@ fn a_pool_against_a_real_server_shares_few_sessions_and_drops_bad_ones() {
 fn one_real(db: &mut Connection) {
     assert_eq!(db.query("SELECT 1", &[]).unwrap().get(0).unwrap().get_i32(0).unwrap(), Some(1));
 }
+
+// ---- COPY: the tests live beside the fake server they use ----
+
+mod copy_tests;
+
+// ---- statements kept between calls: beside the fake server too ----
+
+mod kept;

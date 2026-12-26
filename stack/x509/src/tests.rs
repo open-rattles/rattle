@@ -23,9 +23,17 @@ fn with_exts(exts: Vec<Vec<u8>>) -> Parts {
 
 mod algorithm;
 mod certificate;
+mod client;
 mod der;
 mod extensions;
+mod constraints;
+mod hostname;
+mod limbo;
 mod name;
 mod recorded;
 mod robust;
 mod time;
+mod trust;
+mod verify;
+mod verify_paths;
+mod verify_recorded;

@@ -92,6 +92,11 @@ impl ExtendedKeyUsage<'_> {
     pub fn allows_server_auth(&self) -> bool {
         self.purposes.iter().any(|&p| p == oid::SERVER_AUTH || p == oid::ANY_EXTENDED_KEY_USAGE)
     }
+
+    /// `id-kp-clientAuth`, or `anyExtendedKeyUsage`.
+    pub fn allows_client_auth(&self) -> bool {
+        self.purposes.iter().any(|&p| p == oid::CLIENT_AUTH || p == oid::ANY_EXTENDED_KEY_USAGE)
+    }
 }
 
 /// `nameConstraints`: the names a CA may and may not issue for.
@@ -111,6 +116,11 @@ pub struct Extensions<'a> {
     /// Whether the subject alternative name was marked critical.
     pub subject_alt_name_critical: bool,
     pub name_constraints: Option<NameConstraints<'a>>,
+    /// Whether the name constraints were marked critical.
+    pub name_constraints_critical: bool,
+    /// The value of the `nameConstraints` extension as it is in the certificate (the DER of the
+    /// `NameConstraints`), for a trust anchor to keep (`name_constraints_of_value` reads it again).
+    pub name_constraints_value: Option<&'a [u8]>,
     pub authority_key_id: Option<&'a [u8]>,
     pub subject_key_id: Option<&'a [u8]>,
 }
@@ -167,6 +177,8 @@ impl<'a> Extensions<'a> {
             self.subject_alt_name_critical = critical;
         } else if id == oid::NAME_CONSTRAINTS {
             self.name_constraints = Some(name_constraints(whole(value, tag::SEQUENCE)?.content)?);
+            self.name_constraints_critical = critical;
+            self.name_constraints_value = Some(value);
         } else if id == oid::AUTHORITY_KEY_IDENTIFIER {
             if critical {
                 return Err(Error::BadExtension);
@@ -268,6 +280,11 @@ fn general_names(content: &[u8], use_: Use) -> Result<Vec<GeneralName<'_>>> {
         return Err(Error::BadExtension);
     }
     Ok(names)
+}
+
+/// Reads the value of a `nameConstraints` extension again: what `Extensions::name_constraints_value` holds.
+pub fn name_constraints_of_value(value: &[u8]) -> Result<NameConstraints<'_>> {
+    name_constraints(whole(value, tag::SEQUENCE)?.content)
 }
 
 fn name_constraints(content: &[u8]) -> Result<NameConstraints<'_>> {

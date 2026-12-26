@@ -251,7 +251,7 @@ impl Route {
     /// A socket function: `run` gets the WebSocket once the handshake is
     /// done, on the connection's thread, and the connection ends when it
     /// returns. It is mounted at `GET /rpc/NAME`.
-    pub fn socket(name: &'static str, run: impl Fn(ws::blocking::Socket<std::net::TcpStream>) + Send + Sync + 'static) -> Route {
+    pub fn socket(name: &'static str, run: impl Fn(ws::blocking::Socket<Box<dyn http::response::Wire>>) + Send + Sync + 'static) -> Route {
         Route { name, format: Format::Json, kind: Kind::Socket(std::sync::Arc::new(run)), checks: Vec::new(), layers: Vec::new(), state: Default::default() }
     }
 
@@ -323,7 +323,7 @@ impl Route {
         let mut response = Response::new(200)
             .header("content-type", self.format.content_type())
             .expect("a format's content type is a valid field");
-        response.body = self.format.encode(&Value::Object(vec![(key.to_string(), value)]));
+        response.body = self.format.encode(&Value::Object(vec![(key.to_string(), value)].into()));
         cx.apply(response)
     }
 

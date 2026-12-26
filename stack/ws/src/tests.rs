@@ -10,9 +10,12 @@ mod autobahn;
 mod blocking;
 mod close;
 mod connection;
+mod deflate;
 mod encode;
 mod frames;
 mod handshake;
+mod hub;
+mod pieces;
 
 use crate::close::Error;
 use crate::decode::{Decoder, Event, Limits, Message, Role};

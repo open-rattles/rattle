@@ -6,8 +6,9 @@
 //! Every format carries the same `Value`s: a number that is not finite
 //! is written as `null` in all three, as JSON must, so a call gives one
 //! result whatever its format. The binary formats write a whole number
-//! within ±2^53 as an integer and any other number as a 64-bit float.
+//! within `json::wire::EXACT` as an integer and any other number as a 64-bit float.
 
+use json::wire::EXACT;
 use json::Value;
 use std::collections::HashSet;
 
@@ -61,7 +62,7 @@ impl Format {
     }
 }
 
-/// How a binary format writes a number: a whole one within ±2^53 as an
+/// How a binary format writes a number: a whole one within `EXACT` as an
 /// integer, any other finite one as a float, and a non-finite one as null.
 pub(crate) enum Number {
     Positive(u64),
@@ -74,7 +75,7 @@ pub(crate) enum Number {
 pub(crate) fn number(n: f64) -> Number {
     if !n.is_finite() {
         Number::Null
-    } else if n.fract() == 0.0 && n.abs() <= json::wire::EXACT && !(n == 0.0 && n.is_sign_negative()) {
+    } else if n.fract() == 0.0 && n.abs() <= EXACT as f64 && !(n == 0.0 && n.is_sign_negative()) {
         if n >= 0.0 { Number::Positive(n as u64) } else { Number::Negative((-n) as u64 - 1) }
     } else {
         Number::Float(n)
@@ -85,9 +86,15 @@ pub(crate) fn number(n: f64) -> Number {
 pub(crate) struct Reader<'a> {
     pub bytes: &'a [u8],
     pub at: usize,
+    /// Heads that the arrays and maps read so far said they hold.
+    promised: u64,
 }
 
 impl<'a> Reader<'a> {
+    pub fn new(bytes: &'a [u8]) -> Reader<'a> {
+        Reader { bytes, at: 0, promised: 0 }
+    }
+
     pub fn fail<T>(&self, why: &'static str) -> Result<T, Malformed> {
         Err(Malformed { at: self.at, why })
     }
@@ -116,6 +123,25 @@ impl<'a> Reader<'a> {
         if n > (self.bytes.len() - self.at) as u64 { self.fail("a length longer than the input") } else { Ok(n as usize) }
     }
 
+    /// The `n` heads an array or a map says it holds: one for each item of an
+    /// array, two for each pair of a map. Every item and key starts with a
+    /// head byte of its own, so the heads that all the arrays and maps of one
+    /// input promise, nested ones included, add up to fewer than its bytes.
+    /// Refused when they would not, before anything is allocated: one array
+    /// inside another could each claim the rest of the input, and then each
+    /// level of nesting would reserve room for it again. So an input of
+    /// `n` bytes never has room reserved for more than `n` `Value`s.
+    pub fn heads(&mut self, n: u64) -> Result<usize, Malformed> {
+        let n = self.count(n)?;
+        match self.promised.checked_add(n as u64) {
+            Some(promised) if promised < self.bytes.len() as u64 => {
+                self.promised = promised;
+                Ok(n)
+            }
+            _ => self.fail("more items than the input has bytes"),
+        }
+    }
+
     pub fn text(&mut self, n: u64) -> Result<String, Malformed> {
         let n = self.count(n)?;
         let start = self.at;
@@ -126,13 +152,13 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// An integer read from the wire, as a `Value` number, refused when an
-    /// `f64` could not hold it exactly.
+    /// An integer read from the wire, as a `Value` number, refused when a
+    /// typed reader would refuse the number.
     pub fn whole(&self, n: u64, negative: bool) -> Result<Value, Malformed> {
-        // -1 - n must be at least -2^53, and n at most 2^53.
-        let limit = if negative { (1u64 << 53) - 1 } else { 1u64 << 53 };
+        // -1 - n must be at least -EXACT, and n at most EXACT.
+        let limit = if negative { EXACT - 1 } else { EXACT };
         if n > limit {
-            return self.fail("an integer beyond 2^53");
+            return self.fail("an integer beyond 2^53 - 1");
         }
         Ok(Value::Number(if negative { -1.0 - n as f64 } else { n as f64 }))
     }
@@ -163,6 +189,6 @@ impl Object {
     }
 
     pub fn finish(self) -> Value {
-        Value::Object(self.entries)
+        Value::Object(self.entries.into())
     }
 }
