@@ -5,7 +5,7 @@
     python3 -B .github/scripts/ci_controls.py --list    # name them
     python3 -B .github/scripts/ci_controls.py --changed REV
         # only those of the files that differ from REV, and the rows that REV
-        # doesn't have: what the pre-push hook runs. The repo checks job runs all.
+        # doesn't have, for a quick look. The repo checks job runs all.
 
 Each control is (file under .github/, exact text, replacement, test module,
 the one test that must fail, or a tuple of the tests that must all fail when
@@ -391,10 +391,25 @@ CONTROLS = [
     (ANTT, "stack_(scope|browser)", "stack_(scope)",
      "test_ci_queue", "test_a_pull_request_opens_a_browser_only_for_the_crates_it_reaches"),
     # Every push to main runs every planted bug again: three machine-hours a merge.
-    (ANTT, """          printf '%s\\n' "$files" | python3 -B .github/scripts/stack_scope.py --base "$BASE" >> "$GITHUB_OUTPUT"\n""",
+    (ANTT, """          printf '%s\\n' "$files" | python3 -B .github/scripts/stack_scope.py --base "$BASE" ${passed:+--passed $passed} >> "$GITHUB_OUTPUT"\n""",
      """          all=; if [ "$EVENT" != pull_request ] && [ "$REF" = main ]; then all=--all; fi\n"""
      """          printf '%s\\n' "$files" | python3 -B .github/scripts/stack_scope.py --base "$BASE" $all >> "$GITHUB_OUTPUT"\n""",
-     "test_ci_queue", "test_a_push_to_main_runs_only_its_scope"),
+     "test_ci_queue", ("test_a_merge_that_git_does_not_know_proves_nothing", "test_a_push_to_main_runs_only_its_scope",
+                       "test_main_plants_no_bug_again_that_a_merged_pull_request_caught",
+                       "test_what_changed_beside_the_tested_commit_is_planted_again")),
+    # Main plants again every bug that the merged pull requests' own runs caught.
+    (ANTT, 'ci_queue.py passed-merges antt.yml "$BASE") || passed=', 'ci_queue.py passed-merges antt.yml "$BASE" > /dev/null) || passed=',
+     "test_ci_queue", ("test_main_plants_no_bug_again_that_a_merged_pull_request_caught",
+                       "test_what_changed_beside_the_tested_commit_is_planted_again")),
+    # A pull request's run counts for a crate that main has changed since, or that builds on one.
+    ("scripts/stack_scope.py", "(set(graph) if ran is None else ran) - differs", "(set(graph) if ran is None else ran)",
+     "test_ci_queue", "test_what_changed_beside_the_tested_commit_is_planted_again"),
+    # A green run started by hand, on a branch whose workflow says what it likes, counts as the pull request's.
+    ("scripts/ci_queue.py", 'for run in runs_of(tested) if run.get("event") == event\n                        and run', 'for run in runs_of(tested) if run',
+     "test_ci_queue", "test_only_the_run_that_let_a_merge_in_counts"),
+    # The run no longer says which main it was tested on, so everything that landed beside it is planted again.
+    (ANTT, "[on main at {1}]", "[{1}]",
+     "test_ci_queue", "test_a_pull_request_counts_as_it_was_merged_for_its_test"),
     # The run of a day is judged by its files like any other, so nothing ever runs every planted bug.
     (ANTT, '          if [ "$WHOLE" = true ]; then everything; fi\n', "",
      "test_ci_queue", "test_a_run_asked_to_be_whole_runs_everything"),
