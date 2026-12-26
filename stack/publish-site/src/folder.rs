@@ -78,15 +78,28 @@ pub fn read(path: &Path) -> Result<Vec<u8>, Error> {
 
 #[cfg(unix)]
 fn libc_o_nofollow() -> i32 {
-    #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "aarch64"))]
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64")
+    ))]
     {
         0x8000
     }
-    #[cfg(all(any(target_os = "linux", target_os = "android"), not(target_arch = "aarch64")))]
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        not(any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64"))
+    ))]
     {
         0x20000
     }
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))]
     {
         0x0100
     }
@@ -97,7 +110,8 @@ fn libc_o_nofollow() -> i32 {
         target_os = "ios",
         target_os = "freebsd",
         target_os = "openbsd",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        target_os = "dragonfly"
     )))]
     {
         0
