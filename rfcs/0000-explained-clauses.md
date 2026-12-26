@@ -4,7 +4,7 @@
 
 # Summary
 
-Keep the reason for a contract next to the contract. A named clause gets one line of plain English in its function's doc comment, with the ID of the requirement that it states, if there is one. A command, `rattle clauses`, lists clauses with those lines and warns when the two disagree. Nothing changes in the language, in what a contract means or in any proof.
+Keep the reason for a contract next to the contract. A named clause gets one line of plain English in its function's doc comment, with the ID of the requirement that it states, if there is one. A command, `rattle clauses`, lists clauses with those lines and warns when a line names a clause that the function doesn't have. It can't tell whether a line says what its clause means. Nothing changes in the language, in what a contract means or in any proof.
 
 # Motivation
 
@@ -56,11 +56,24 @@ A test is listed if its own doc comment mentions the clause as `` `halves.pay_12
 
 **The convention.** A doc comment's list item that starts with a clause's name in backquotes and a colon explains that clause. An ID in parentheses at the end is a requirement. An ID is one or more capital letters, a hyphen and digits. An unnamed clause can't be explained this way, so it is listed as `(no name)`.
 
+Clauses of different kinds can share a name. `greet`, in the same test program as `halves`, has `requires io`, `always io` and `ensures io`. So what identifies a clause is its kind and its name together. A list item can give both, and has to when the name alone fits more than one clause:
+
+```rattle
+/// - `requires io`: Nothing has been read or written before.
+/// - `always io`: It makes at most one system call.
+/// - `ensures io`: It has made exactly one when it returns.
+```
+
+A name alone is short for the only clause that has it. A test follows the same rule: `` `halves.pay_12` ``, or `` `greet.ensures.io` `` where the name is shared.
+
 **The command.** It reads only the source, and runs no proof. It warns about:
 
-- an explanation whose name matches no clause of the function, which is what a rename leaves behind;
-- two explanations of one clause;
-- a test that mentions a clause which doesn't exist.
+- an explanation that matches no clause of the function, which is what a rename leaves behind;
+- an explanation whose name alone fits more than one clause;
+- two explanations of one clause, by kind and name;
+- a test that mentions a clause which doesn't exist, or a name that fits more than one.
+
+These compare names only. None of them checks that a sentence agrees with its clause.
 
 A clause with no explanation is listed but gives no warning, so nothing changes for a crate that doesn't use this.
 
@@ -115,3 +128,4 @@ These can wait:
 # Revisions
 
 - 2026-12-26: first draft.
+- 2026-12-26: after review, a clause is identified by its kind and its name, and the summary says that the warnings compare names, not meaning.
