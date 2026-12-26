@@ -2539,6 +2539,7 @@ pub fn compile_function(
     foreign_adapters: &HashSet<u64>,
     armv80_atomics: bool,
     short_branches: bool,
+    optimize_integers: bool,
 ) -> Result<CodeBuf, String> {
     // A table of methods has a generic method without the arguments that only a call knows.
     if generic_args.len() < func.generics.parameter_count as usize {
@@ -2546,6 +2547,7 @@ pub fn compile_function(
     }
     let made = generate(
         types, func, generic_args, interner, foreign_adapters, armv80_atomics, short_branches,
+        optimize_integers,
     );
     match made {
         Ok(code) => Ok(code),
@@ -2563,6 +2565,7 @@ fn generate(
     foreign_adapters: &HashSet<u64>,
     armv80_atomics: bool,
     short_branches: bool,
+    optimize_integers: bool,
 ) -> Result<CodeBuf, Stop> {
     let env = types
         .instantiate(&func.generics, generic_args).map_err(no_value)?;
@@ -2711,6 +2714,7 @@ fn generate(
     let ranges: Vec<(u64, u64)> = ctx.homes.iter().map(|h| (h.depth, h.size)).collect();
     ctx.b.promote(entry, &ranges);
     ctx.b.simplify_copies();
+    if optimize_integers { ctx.b.fold_integers(); }
     ctx.b.resolve_labels();
     Ok(ctx.b)
 }

@@ -418,6 +418,7 @@ impl<'a, 'c> Round<'a, 'c> {
             self.index.adapters(),
             matches!(self.cpu, Arm64Cpu::Armv80A),
             self.short_branches,
+            self.index.optimize_integers,
         )?;
         let mentions = self.cache.canon.mentions(&interner, &self.types, &mut self.known)?;
         Code::of_function(&buf, mentions)
