@@ -25,6 +25,7 @@ pub struct Cron {
     weekdays: u64,
     any_day: bool,
     any_weekday: bool,
+    reboot: bool,
 }
 
 /// Why a cron time was refused.
@@ -58,7 +59,20 @@ const HORIZON: i64 = 9 * 366 * 86_400;
 
 impl Cron {
     pub fn parse(text: &str) -> Result<Cron, CronError> {
-        let text = match text.trim() {
+        let text = text.trim();
+        if text.eq_ignore_ascii_case("@reboot") {
+            return Ok(Cron {
+                minutes: 0,
+                hours: 0,
+                days: 0,
+                months: 0,
+                weekdays: 0,
+                any_day: true,
+                any_weekday: true,
+                reboot: true,
+            });
+        }
+        let text = match text {
             "@yearly" | "@annually" => "0 0 1 1 *",
             "@monthly" => "0 0 1 * *",
             "@weekly" => "0 0 * * 0",
@@ -82,6 +96,7 @@ impl Cron {
             weekdays,
             any_day: day.starts_with('*'),
             any_weekday: weekday.starts_with('*'),
+            reboot: false,
         };
         // Only the day of the month can rule out every date: a weekday
         // comes every week. 29 February counts, as leap years come.
@@ -91,8 +106,17 @@ impl Cron {
         Ok(cron)
     }
 
+    /// Whether this cron time is `@reboot`: a task that runs once, when
+    /// the scheduler starts, and never again.
+    pub fn is_reboot(&self) -> bool {
+        self.reboot
+    }
+
     /// Whether a wall-clock date and time match.
     pub fn matches(&self, date: Date, hour: u32, minute: u32) -> bool {
+        if self.reboot {
+            return false;
+        }
         self.matches_day(date) && self.hours & 1 << hour != 0 && self.minutes & 1 << minute != 0
     }
 
@@ -104,6 +128,9 @@ impl Cron {
     /// past it, does not run that day. One that happens twice, because the
     /// clocks go back, runs the first time only.
     pub fn next_after(&self, t: i64, zone: &Zone) -> Option<i64> {
+        if self.reboot {
+            return None;
+        }
         let end = t.checked_add(HORIZON)?;
         // A whole local minute need not start on a whole UTC minute.
         let mut at = t.checked_add(1)?;

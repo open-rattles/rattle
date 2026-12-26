@@ -99,7 +99,6 @@ fn cron_times_are_read_and_the_next_one_found_in_a_zone() {
     for (text, error) in [
         ("* * * *", CronError::Fields(4)),
         ("* * * * * *", CronError::Fields(6)),
-        ("@reboot", CronError::Fields(1)),
         ("60 * * * *", CronError::Field("minute")),
         ("* 24 * * *", CronError::Field("hour")),
         ("* * 0 * *", CronError::Field("day")),

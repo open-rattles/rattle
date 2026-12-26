@@ -20,6 +20,8 @@ struct Entry {
     cron: Cron,
     make: Make,
     next: Option<i64>,
+    reboot: bool,
+    reboot_done: bool,
 }
 
 /// The tasks and when each runs next. `due` is the whole rule, so it can
@@ -37,13 +39,14 @@ impl Scheduler {
     /// Adds a task that first runs at the first time of `cron` after `now`
     /// (seconds since the epoch).
     pub fn add(&mut self, cron: Cron, now: i64, make: impl Fn() -> Job + Send + 'static) {
-        let next = cron.next_after(now, &self.zone);
-        self.entries.push(Entry { cron, make: Box::new(make), next });
+        let reboot = cron.is_reboot();
+        let next = if reboot { None } else { cron.next_after(now, &self.zone) };
+        self.entries.push(Entry { cron, make: Box::new(make), next, reboot, reboot_done: false });
     }
 
     /// The soonest time a task is due, if any task has one.
     pub fn next(&self) -> Option<i64> {
-        self.entries.iter().filter_map(|entry| entry.next).min()
+        self.entries.iter().filter_map(|entry| if entry.reboot { None } else { entry.next }).min()
     }
 
     /// The jobs of every task due at `now`, in the order the tasks were
@@ -51,9 +54,19 @@ impl Scheduler {
     pub fn due(&mut self, now: i64) -> Vec<Job> {
         let mut jobs = Vec::new();
         for entry in &mut self.entries {
-            if entry.next.is_some_and(|next| next <= now) {
+            let is_due = if entry.reboot {
+                !entry.reboot_done
+            } else {
+                entry.next.is_some_and(|next| next <= now)
+            };
+            if is_due {
                 jobs.push((entry.make)());
-                entry.next = entry.cron.next_after(now, &self.zone);
+                if entry.reboot {
+                    entry.reboot_done = true;
+                    entry.next = None;
+                } else {
+                    entry.next = entry.cron.next_after(now, &self.zone);
+                }
             }
         }
         jobs

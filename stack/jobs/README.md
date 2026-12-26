@@ -26,13 +26,13 @@ A job is a name and a function given its try number (1 for the first). An `Err` 
 
 ## Cron times
 
-Five fields, `minute hour day month weekday`, as in most Unix crons: `*`, `5`, `1-5`, `*/15`, `1-30/2`, `5/20` (5 to the end, every 20), lists joined by commas, three-letter English names for months and weekdays, and Sunday as 0 or 7. When both the day of the month and the weekday are given (neither starts with `*`), either one matching is enough. `@yearly`, `@monthly`, `@weekly`, `@daily` and `@hourly` stand for their five fields. A time that no date has (`0 0 30 2 *`) is refused.
+Five fields, `minute hour day month weekday`, as in most Unix crons: `*`, `5`, `1-5`, `*/15`, `1-30/2`, `5/20` (5 to the end, every 20), lists joined by commas, three-letter English names for months and weekdays, and Sunday as 0 or 7. When both the day of the month and the weekday are given (neither starts with `*`), either one matching is enough. `@yearly`, `@monthly`, `@weekly`, `@daily` and `@hourly` stand for their five fields. `@reboot` runs a task once, on the first call of `due` after the scheduler is made, and never again. A time that no date has (`0 0 30 2 *`) is refused.
 
 Times are wall-clock times in the scheduler's zone (see [`datetime`](../datetime/README.md)). When the clocks go forward past a time, it does not run that day; when they go back over it, it runs the first time only.
 
 ## Scheduling
 
-`due(now)` returns the job of each task whose time has come, in the order the tasks were added, and moves each to its first time after `now`. A task asleep past several of its times (the machine slept) runs once, not once per missed time. The thread from `spawn` reads its clock every second; `Running::stop` (or dropping it) stops it.
+`due(now)` returns the job of each task whose time has come, in the order the tasks were added, and moves each to its first time after `now`. A task asleep past several of its times (the machine slept) runs once, not once per missed time. An `@reboot` task runs on the first call of `due`, so a process that restarts makes a fresh scheduler and runs it again. The thread from `spawn` reads its clock every second; `Running::stop` (or dropping it) stops it.
 
 ## Durable queue
 
@@ -48,7 +48,7 @@ Only one opener at a time: the system holds a lock on `<path>.lock`, and a secon
 
 - **Share one queue between machines**: `queue` lives in memory and `durable` allows one process at a time. A database is the place for that.
 - **Async jobs**: a job is a plain function on a worker thread.
-- **Seconds or years** in cron times, and `@reboot`.
+- **Seconds or years** in cron times. `@reboot` is not a point in time and is not durable: it runs again after a process restart, when a new scheduler is made.
 
 ## Tests
 
