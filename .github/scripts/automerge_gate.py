@@ -56,7 +56,8 @@ REASONS = {
     "invisible": "it adds invisible or direction-changing characters",
     "non-ascii": "it adds a letter that looks like a Latin one (Cyrillic, Greek, fullwidth) to code",
     "opaque": "it adds a very long line of code or a long encoded blob",
-    "path": "a file name is unusual (non-ASCII, a leading dash, a .git part, or a case clash)",
+    "path": "a file name is unusual (non-ASCII, a leading dash or dot, or a case clash)",
+    "guidance": "it is a file of instructions for agents below the root",
     "link": "it links to a web host the tree does not already link to",
     "list": "it removes or rewrites an entry of a shared list (MISTAKES.yaml, NAMING.yaml), which may be what guards a rule",
     "unproved": "it changes proved Rattle code, and the bot can't see a proof run of this commit: a maintainer lands it after that run",
@@ -78,7 +79,7 @@ TRANSIENT = {"off", "main-red", "ci", "too-new", "rate", "state", "moved"}
 # What an approval answers: each of these asks a person to look, and one has.
 # The rest are facts that no approval changes, so a reason added above holds
 # everyone until it is listed here on purpose.
-BY_APPROVAL = {"owned", "mode", "build-file", "size", "binary", "opaque", "path", "link", "list", "axiom", "unsafe",
+BY_APPROVAL = {"owned", "mode", "build-file", "size", "binary", "opaque", "path", "guidance", "link", "list", "axiom", "unsafe",
                "identity", "rate"}
 
 REQUIRED_CHECKS = ("ci-ok", "trusted-base")
@@ -92,6 +93,8 @@ BUILD_NAMES = {
 BUILD_GLOBS = ("rust-toolchain*", "*.bzl", "MODULE.bazel*", "WORKSPACE*", "REPO.bazel",
                "lakefile.*", "*.mk", "requirements*.txt", "Dockerfile.*", "Containerfile.*")
 BUILD_DIRS = {".cargo"}
+# Files that agents read as instructions, in lower case. The root's have an owner; a person looks at one below it.
+GUIDANCE = {"agents.md", "agents.override.md", "claude.md", "claude.local.md", "gemini.md", "skill.md"}
 
 # The bot's own checklist PR.
 RECONCILE_BRANCH = "bot/redtest-checklist"
@@ -456,7 +459,7 @@ def _bad_path(path, tree_lower):
     for part in path.split("/"):
         low = part.lower()
         if part in ("", ".", "..") or part.startswith("-") \
-                or (low.startswith(".git") and low != ".github"):
+                or (low.startswith(".") and path.split("/")[0] != ".github"):
             return True
     other = tree_lower.get(path.lower())
     if other is not None and other != path:
@@ -530,6 +533,8 @@ def file_reasons(f, ctx):
         out.add("mode")
     if _is_build_file(path):
         out.add("build-file")
+    if "/" in path and path.rpartition("/")[2].lower() in GUIDANCE:
+        out.add("guidance")
     data = f.get("data")
     f["text"] = None
     if data is not None:
