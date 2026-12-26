@@ -108,7 +108,8 @@ CONTROLS = [
     ("scripts/rustc_uses.py", "if old_places and now > was:", "if old_places and now > was + 1:",
      "test_rustc_uses", "test_the_list_only_gets_shorter"),
     # The job gets its compiler some other way than the one script.
-    (ANTT, 'run: python3 -B .github/scripts/rattle_compiler.py fetch "$RUNNER_TEMP/rattle"', 'run: stack/fetch.sh "$RUNNER_TEMP/rattle"',
+    (ANTT, 'run: python3 -B .github/scripts/rattle_compiler.py fetch "$RUNNER_TEMP/rattle"\n      # Nothing is proved here.',
+     'run: stack/fetch.sh "$RUNNER_TEMP/rattle"\n      # Nothing is proved here.',
      "test_rattle_compiler", "test_the_job_gets_its_compiler_here_and_nowhere_else"),
     # A pull request that moves the pin does not try the new compiler on the stack.
     (ANTT, "|\\.github/rattle-compiler\\.json$)')", ")')",
