@@ -705,10 +705,20 @@ CONTROLS = [
      "test_automerge_gate", "test_the_owners_own_paths_need_the_owner_too"),
     # The bot merges proved Rattle code that no proof run has read.
     (G, '        reasons.add("unproved")\n', "        pass\n",
-     "test_automerge_gate", "test_proved_code_waits_for_its_proof_run_whoever_approved"),
+     "test_automerge_gate", ("test_proved_code_waits_for_its_proof_run_whoever_approved",
+                             "test_a_proved_crate_is_proved_code_wherever_it_lies")),
+    # Only the compiler and the library count as proved code.
+    (G, '    return packages.get(folder, False) and "tests" not in path.split("/")\n', "    return False\n",
+     "test_automerge_gate", "test_a_proved_crate_is_proved_code_wherever_it_lies"),
     # A lesson loses the test that guards it, and nobody looks.
     (G, "    if path in SHARED_LISTS and removed_lines(f):\n", "    if False:\n",
      "test_automerge_gate", "test_a_lesson_that_loses_its_guard_is_held"),
+    # The gate holds only the dot names of git.
+    (G, 'low.startswith(".") and path.split("/")[0] != ".github"', 'low.startswith(".git") and low != ".github"',
+     "test_automerge_gate", ("test_bad_path_names_are_held", "test_each_build_file_name_is_held")),
+    # A file of instructions below the root is not held.
+    (G, '        out.add("guidance")\n', "        pass\n",
+     "test_automerge_gate", "test_a_file_of_instructions_is_held_below_the_root"),
     # A check that passed hides the failure of another run of the same name.
     (G, 'return [c for c in checks if c.get("conclusion") != "cancelled"', 'return [c for c in checks if c.get("conclusion") == "success"',
      "test_automerge_gate", "test_a_newer_run_of_that_name_does_not_hide_a_failure"),
@@ -1149,6 +1159,9 @@ CONTROLS = [
     ("workflows/crypto-proofs.yml", "key: ${{ steps.sources.outputs.key }}",
      "key: compiler-Linux-${{ hashFiles('rattle/**', 'x86-model/**') }}",
      "test_compiler_key.Workflows", "test_every_compiler_in_the_cache_has_this_key"),
+    # Every run saves the cache of the proofs.
+    ("workflows/crypto-proofs.yml", "github.ref == 'refs/heads/main' && steps.disk", "steps.disk",
+     "test_compiler_key.Workflows", "test_the_cache_of_the_proofs_is_saved_on_main_right_after_them"),
     # A push that changes antt leaves main without a compiler of its own.
     ("workflows/bootstrap.yml", '      - "antt/**"\n', "",
      "test_compiler_key.Workflows", "test_a_push_starts_the_build_for_exactly_the_sources"),
