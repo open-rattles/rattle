@@ -94,7 +94,7 @@ pub fn receive(editor: &mut RichText, message: &str) -> Result<Option<Patch>, Re
             }
             return composition(editor, name, argument);
         }
-        _ if editor.draft.is_some() && name != "sync" => return Err(Rejected::Message),
+        _ if editor.draft.is_some() && !matches!(name, "sync" | "undo" | "redo") => return Err(Rejected::Message),
         "sync" | "close" | "undo" | "redo" => {
             if words.next().is_some() || !argument.is_empty() {
                 return Err(Rejected::Message);
@@ -109,6 +109,8 @@ pub fn receive(editor: &mut RichText, message: &str) -> Result<Option<Patch>, Re
                 editor.end_step();
                 return Ok(None);
             }
+            // Finishing the draft can add the undo step and discard all redo steps.
+            editor.finish_draft();
             let redo = name == "redo";
             let Some((first, last)) = editor.history.affected(redo) else { return Ok(None) };
             if redo { editor.redo(); } else { editor.undo(); }
