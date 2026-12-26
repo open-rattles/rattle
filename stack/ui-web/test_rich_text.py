@@ -260,13 +260,28 @@ def transfers(chrome, url):
     check(chrome, "[target.textContent, target.querySelector('strong')?.textContent]", ["RichOther editor", "Rich"])
     key(chrome, "z", "KeyZ", modifiers=2, command="Undo")
     check(chrome, "target.textContent", "Other editor")
-    check(chrome, """(() => {
+    check(chrome, """window.pasteHtml = (html, plain) => {
         const data = new DataTransfer();
-        data.setData('text/html', '');
-        data.setData('text/plain', 'Unexpected fallback');
+        data.setData('text/html', html);
+        data.setData('text/plain', plain);
         target.dispatchEvent(new ClipboardEvent('paste', {clipboardData:data, cancelable:true}));
         return target.textContent;
-    })()""", "Other editor")
+    }; pasteHtml('', 'Fallback')""", "FallbackOther editor")
+    key(chrome, "z", "KeyZ", modifiers=2, command="Undo")
+
+    # Use the actual Rust limit and a multibyte comment to check UTF-8 bytes.
+    check(chrome, """(() => {
+        const prefix = '<strong>Bound</strong><!--', suffix = '-->';
+        const bytes = Number(target.parentElement.dataset.maxHtml) - prefix.length - suffix.length;
+        window.boundaryHtml = extra => prefix + 'é'.repeat(Math.floor(bytes / 2))
+            + ' '.repeat(bytes % 2 + extra) + suffix;
+        return pasteHtml(boundaryHtml(0), 'Fallback');
+    })()""", "BoundOther editor")
+    check(chrome, "target.querySelector('strong')?.textContent", "Bound")
+    key(chrome, "z", "KeyZ", modifiers=2, command="Undo")
+    check(chrome, "pasteHtml(boundaryHtml(1), 'Oversized fallback')", "Oversized fallbackOther editor")
+    key(chrome, "z", "KeyZ", modifiers=2, command="Undo")
+
     check(chrome, "navigator.clipboard.writeText('First\\nSecond').then(() => true)", True)
     key(chrome, "v", "KeyV", modifiers=2, command="Paste")
     check(chrome, "Array.from(target.children, p => p.textContent)", ["First", "SecondOther editor"])
@@ -383,6 +398,63 @@ def input_methods(chrome, url):
     print("rich text: native composition, per-letter drafts, recomposition, blur and cancellation passed")
 
 
+def model_paint_during_composition(chrome, url):
+    for after_preview in (False, True):
+        chrome.page("Page.navigate", {"url": url})
+        chrome.wait("document.querySelector('#first strong')?.textContent", "bold", "model edit fixture ready")
+        check(chrome, """window.editor = document.getElementById('first');
+            window.draft = editor.firstElementChild;
+            draft.focus(); getSelection().collapse(draft.querySelector('strong').firstChild, 2);
+            window.imeMessages = [];
+            editor.addEventListener('rich-text', e => imeMessages.push(e.detail.split(/[ \\n]/)[0]));
+            draft.dispatchEvent(new CompositionEvent('compositionstart'));
+            window.preview = data => draft.dispatchEvent(new InputEvent('beforeinput',
+                {inputType:'insertCompositionText', data, isComposing:true}));
+            true""", True)
+        if after_preview:
+            check(chrome, "preview('x'); imeMessages.at(-1)", "compose-update")
+        check(chrome, """editor.dispatchEvent(new CustomEvent('test-edit', {bubbles:true}));
+            draft.children[2].textContent""", "שלום")
+        check(chrome, """preview('y');
+            draft.dispatchEvent(new CompositionEvent('compositionend', {data:'z'})); true""", True)
+        expected = "boxld" if after_preview else "bozld"
+        chrome.wait("draft.querySelector('strong')?.textContent", expected, "composition settled after model paint")
+        check(chrome, "[draft.children[2].textContent, imeMessages.slice(-2)]", ["לום", ["compose-end", "sync"]])
+    print("rich text: app paints before and after the first composition preview passed")
+
+
+def deletion_during_composition(chrome, url):
+    chrome.page("Page.navigate", {"url": url})
+    chrome.wait("document.querySelector('#second > div')?.textContent", "Other editor", "deletion fixture ready")
+    check(chrome, """window.deleteWhileComposing = withInsertion => {
+        window.draft = document.querySelector('#second > div');
+        draft.focus();
+        const text = draft.firstChild.firstChild;
+        getSelection().setBaseAndExtent(text, 0, text, 5);
+        draft.dispatchEvent(new CompositionEvent('compositionstart'));
+        const range = new StaticRange({startContainer:text, startOffset:4, endContainer:text, endOffset:5});
+        draft.dispatchEvent(new InputEvent('beforeinput', {
+            inputType:'deleteContentBackward', isComposing:true, targetRanges:[range]}));
+        text.deleteData(4, 1);
+        draft.dispatchEvent(new InputEvent('input', {inputType:'deleteContentBackward', isComposing:true}));
+        if (withInsertion) {
+            const remaining = new StaticRange({startContainer:text, startOffset:0, endContainer:text, endOffset:4});
+            draft.dispatchEvent(new InputEvent('beforeinput', {
+                inputType:'insertCompositionText', data:'Othe', isComposing:true, targetRanges:[remaining]}));
+        }
+        draft.dispatchEvent(new CompositionEvent('compositionupdate', {data:'Othe'}));
+        draft.dispatchEvent(new CompositionEvent('compositionend', {data:'Othe'}));
+        return true;
+    }; true""", True)
+    for insertion in ("false", "true"):
+        check(chrome, f"deleteWhileComposing({insertion})", True)
+        chrome.wait("document.getElementById('undo').disabled", False, "deletion composition settled")
+        check(chrome, "draft.textContent", "Othe editor")
+        key(chrome, "z", "KeyZ", modifiers=2, command="Undo")
+        check(chrome, "[draft.textContent, getSelection().toString()]", ["Other editor", "Other"])
+    print("rich text: a composing deletion kept the original replacement range")
+
+
 def shadow(chrome):
     check(chrome, """(async () => {
         const [{define}, {richTextOutput, startRichText}] = await Promise.all([
@@ -441,5 +513,7 @@ if __name__ == "__main__":
                 integration(chrome, f"http://127.0.0.1:{server.server_port}/")
                 transfers(chrome, f"http://127.0.0.1:{server.server_port}/")
                 input_methods(chrome, f"http://127.0.0.1:{server.server_port}/")
+                model_paint_during_composition(chrome, f"http://127.0.0.1:{server.server_port}/")
+                deletion_during_composition(chrome, f"http://127.0.0.1:{server.server_port}/")
             finally:
                 chrome.close()

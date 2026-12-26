@@ -1,7 +1,7 @@
 //! Two editors with independent documents and an ordinary app patch.
 use json::Value;
 use ui::element::{Element, Node};
-use ui_primitives::rich_text::{browser, Block, Document, Kind, Marks, RichText, Run};
+use ui_primitives::rich_text::{browser, Block, Document, Kind, Marks, Position, RichText, Run, MAX_HTML};
 use ui_state::events::{Control, Event};
 use ui_state::runtime::{App, Outbox};
 
@@ -33,8 +33,12 @@ fn publish(id: &str, editor: &RichText, patch: browser::Patch) {
 }
 
 fn slot(id: &str, label: &str) -> Element {
-    Element::node(Node::new("rattle-rich-text").unwrap().attr("id", id).unwrap()
-        .attr("aria-label", label).unwrap().attr("data-on-rich-text", id).unwrap())
+    let mut node = Node::new("rattle-rich-text").unwrap().attr("id", id).unwrap()
+        .attr("aria-label", label).unwrap().attr("data-on-rich-text", id).unwrap();
+    if cfg!(rich_text_tests) {
+        node = node.attr("data-max-html", &MAX_HTML.to_string()).unwrap();
+    }
+    Element::node(node)
 }
 
 impl App for Example {
@@ -65,6 +69,11 @@ impl App for Example {
             }
             return;
         }
+        if cfg!(rich_text_tests) && name == "edit-other-block" {
+            state.first.delete_range(Position::new(2, 0), Position::new(2, 1));
+            publish("first", &state.first, browser::Patch { first: 2, removed: Some(1), added: 1 });
+            return;
+        }
         let Event::Custom { name: "rich-text", detail } = event else { return };
         let editor = match name {
             "first" => &mut state.first,
@@ -88,6 +97,7 @@ impl App for Example {
             for event in ["keydown", "click", "pointerdown", "focusin", "focusout"] {
                 section = section.attr(&format!("data-on-{event}"), "around-editor").unwrap();
             }
+            section = section.attr("data-on-test-edit", "edit-other-block").unwrap();
         }
         Element::node(section.child(Element::node(patch)).unwrap()
             .child(slot("first", &format!("First document ({})", state.count))).unwrap()

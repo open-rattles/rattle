@@ -3,6 +3,8 @@
 // CustomEvent("rich-text") and the app's emit callback.
 
 const blockTag = "p,h1,h2,h3,h4,h5,h6,li";
+// Match rich_text::MAX_HTML in Rust. The browser test checks the UTF-8 boundary.
+const MAX_HTML = 4 * 1024 * 1024;
 const isText = node => node.nodeType === Node.TEXT_NODE;
 const scalars = text => Array.from(text).length;
 const input = new Map([
@@ -315,8 +317,8 @@ class RichText extends HTMLElement {
     #preview(text, target) {
         const pending = this.#composing;
         if (!pending.started) {
-            pending.target = target;
-            this.#send("compose-start", pending.selection, target);
+            pending.target = pending.changedBeforeStart ? null : target;
+            this.#send("compose-start", pending.selection, pending.target);
             pending.started = true;
         }
         pending.candidate = text;
@@ -328,6 +330,9 @@ class RichText extends HTMLElement {
 
     #compositionRecords(records) {
         const pending = this.#composing;
+        // A native deletion can change the DOM before the first insertion.
+        // Later ranges then refer to that preview, not the model's old text.
+        if (!pending.started && records.length) pending.changedBeforeStart = true;
         const [a, , b] = pending.target ?? pending.selection;
         // Structural changes can detach a block or alter a list wrapper.
         // Such a draft needs a full paint before the saved DOM can be reused.
@@ -381,7 +386,7 @@ class RichText extends HTMLElement {
         const composing = event.isComposing || type.includes("Composition");
         if (pending && (composing || (type === "insertText" &&
             (pending.end === undefined || (pending.end && pending.end === event.data))))) {
-            if (pending.end === undefined) {
+            if (pending.end === undefined && (pending.started || type.startsWith("insert"))) {
                 const [range] = event.getTargetRanges?.() ?? [];
                 this.#preview(event.data ?? pending.candidate, this.#inputRange(range));
             } else if (type === "insertFromComposition" && event.data != null) {
@@ -426,7 +431,7 @@ class RichText extends HTMLElement {
         const [block, offset] = point ?? [];
         const target = point && [block, offset + change.from, block, offset + change.end];
         if (this.#composing) {
-            if (!this.#composing.started) {
+            if (!this.#composing.started && event.inputType.startsWith("insert")) {
                 const text = event.data ?? (this.#composing.candidate || change?.text || "");
                 this.#preview(text, text === change?.text ? target : null);
             }
@@ -462,8 +467,9 @@ class RichText extends HTMLElement {
         event.stopPropagation();
         event.preventDefault();
         const data = event.clipboardData ?? event.dataTransfer;
-        const html = data?.types.includes("text/html");
-        const text = data?.getData(html ? "text/html" : "text/plain");
+        const html = data?.getData("text/html");
+        const useHtml = html && html.length <= MAX_HTML && new TextEncoder().encode(html).length <= MAX_HTML;
+        const text = useHtml ? html : data?.getData("text/plain");
         if (!text) return;
         const coordinates = event.type === "drop" ? [event.clientX, event.clientY] : null;
         const queued = !!this.#composing;
@@ -475,7 +481,7 @@ class RichText extends HTMLElement {
                 selection = [...point, ...point];
                 this.#surface.focus({preventScroll: true});
             }
-            if (selection) this.#send(html ? "paste-html" : "paste-text", selection, null, text);
+            if (selection) this.#send(useHtml ? "paste-html" : "paste-text", selection, null, text);
         };
         if (this.#composing) this.#composing.queued.push(edit);
         else edit();
@@ -541,7 +547,11 @@ class RichText extends HTMLElement {
     }
 
     write({first, removed, blocks, selection, undo, redo}) {
-        if (this.#composing || this.#holdPaint) return;
+        if (this.#composing) {
+            this.#composing.redraw = true;
+            return;
+        }
+        if (this.#holdPaint) return;
         if (!this.#surface) this.#begin();
         const template = this.ownerDocument.createElement("template");
         // These blocks are rendered and escaped by rich_text::browser.
