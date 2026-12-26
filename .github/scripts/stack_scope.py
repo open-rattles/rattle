@@ -17,13 +17,15 @@ join in (controls.py: that crate; test.sh: that crate and its dependents). Any
 other change to a shared file in stack/ runs everything. A push to main is
 judged the same way, by what main changed since its last green run; after a red
 run, and in the whole run that main-whole.yml asks for once a day, every control
-runs (--all). cargo-rattle/ and stack/README.md are read by no control.
+runs (--all). A push to main leaves out what a merged pull request's own green
+run already caught, where the crate, all it builds on and its controls are the
+same on main as in that run (--passed, from ci_queue.py). cargo-rattle/ and stack/README.md are read by no control.
 
 The browser tests (stack_browser.py) follow the same rule: one runs when the
 change reaches its own crate or a crate that it builds. They are found by what
 they say, not listed, so a new one cannot be forgotten.
 
-    git diff --name-only --no-renames BASE HEAD | stack_scope.py [--all] [--base BASE]
+    git diff --name-only --no-renames BASE HEAD | stack_scope.py [--all] [--base BASE] [--passed MERGE:TESTED ...]
 prints four lines for $GITHUB_OUTPUT:
     stack_crates=NAMES     space separated; empty means every crate
     stack_controls=true    false when no control is in scope (the tests still run)
@@ -115,15 +117,20 @@ def changed_crates(old, new):
     return {row[1] for row in rows} if all(rows) else None
 
 
-def compare(base, files):
-    """What the shared files changed since the commit `base`: {file: crates, or None for everything}."""
+def text_at(commit, name):
+    return subprocess.run(["git", "show", f"{commit}:{name}"], cwd=ROOT, capture_output=True, check=True).stdout.decode("utf-8")
+
+
+def compare(base, files, new=None):
+    """What the shared files changed from the commit `base` to `new` (the files here when None):
+    {file: crates, or None for everything}."""
     out = {}
     for name, differ in (("stack/controls.py", changed_controls), ("stack/test.sh", changed_crates)):
         if name not in files:
             continue
         try:
-            old = subprocess.run(["git", "show", f"{base}:{name}"], cwd=ROOT, capture_output=True, check=True).stdout
-            out[name] = differ(old.decode("utf-8"), (ROOT / name).read_text(encoding="utf-8"))
+            now = text_at(new, name) if new else (ROOT / name).read_text(encoding="utf-8")
+            out[name] = differ(text_at(base, name), now)
         except Exception as e:  # a text that cannot be read or compared: run everything
             print(f"stack_scope.py: {name} cannot be compared with {base}: {e}", file=sys.stderr)
             out[name] = None
@@ -164,12 +171,40 @@ def parts(controls, per_part=PER_PART):
     return list(range(1, max(1, math.ceil(controls / per_part)) + 1))
 
 
-def plan(files, graph, per_crate, everything=False, per_part=PER_PART, shared=None):
-    """(crate names for controls.py, whether controls run, the parts matrix)."""
+def reach_between(old, new, graph):
+    """scope() of what changed from one commit to another."""
+    files = subprocess.run(["git", "diff", "--name-only", "--no-renames", old, new], cwd=ROOT,
+                           capture_output=True, text=True, check=True).stdout.split()
+    return scope(files, graph, compare(old, files, new))
+
+
+def proved(passed, graph, reach=reach_between):
+    """The crates whose controls a merged pull request's green run has caught as they are now.
+
+    passed: [(merge, tested)], a merge on main and the commit or tree whose run was green. That run
+    covered what the merge changes. What differs between that and HEAD, and all that is
+    built on it, does not count: there only a new run can tell.
+    """
+    out = set()
+    for merge, tested in passed:
+        try:
+            ran, differs = reach(f"{merge}^1", merge, graph), reach(tested, "HEAD", graph)
+        except (OSError, subprocess.SubprocessError) as e:  # nothing is known of it: its crates run
+            print(f"stack_scope.py: {merge} proves nothing: {e}", file=sys.stderr)
+            continue
+        if differs is not None:
+            out |= (set(graph) if ran is None else ran) - differs
+    return out
+
+
+def plan(files, graph, per_crate, everything=False, per_part=PER_PART, shared=None, done=frozenset()):
+    """(crate names for controls.py, whether controls run, the parts matrix). `done`: what proved() found."""
     reach = None if everything else scope(files, graph, shared)
+    if reach is None and done and not everything:
+        reach = set(per_crate)
     if reach is None:
         return [], True, parts(sum(per_crate.values()), per_part)
-    wanted = sorted(f for f in reach if per_crate.get(f))
+    wanted = sorted(f for f in reach - done if per_crate.get(f))
     if not wanted:
         return [], False, [1]
     return wanted, True, parts(sum(per_crate[f] for f in wanted), per_part)
@@ -199,7 +234,11 @@ def main(argv):
     files = sys.stdin.read().split()
     shared = compare(argv[argv.index("--base") + 1], files) if "--base" in argv else None
     everything = "--all" in argv[1:]
-    names, run, parts = plan(files, graph, per_crate, everything, shared=shared)
+    passed = [pair.split(":") for pair in argv[argv.index("--passed") + 1:]] if "--passed" in argv else []
+    done = proved(passed, graph)
+    names, run, parts = plan(files, graph, per_crate, everything, shared=shared, done=done)
+    if done:
+        print(f"stack_scope.py: controls that a merged pull request's green run caught: {' '.join(sorted(done))}", file=sys.stderr)
     browser = browser_plan(files, graph, browser_tests(ROOT / "stack", graph), everything, shared)
     print(f"stack_crates={' '.join(names)}")
     print(f"stack_controls={'true' if run else 'false'}")
