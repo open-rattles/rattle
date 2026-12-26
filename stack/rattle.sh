@@ -258,6 +258,9 @@ for spec in "${CRATES[@]}"; do
   if [ -n "$blocked" ]; then
     echo "blocked:$blocked" > "$out/log/$name.lib"; echo "  $folder: not built, since $blocked did not build"; continue
   fi
+  # The same folder may hold links to a clean build, from a run with another change: writing through one would
+  # change the clean build.
+  rm -f "$out/lib/$name".rt?
   if build_crate "$name" "$here/$folder/src/lib.rs" "$out/lib" > "$out/log/$name.lib.log" 2>&1; then
     echo ok > "$out/log/$name.lib"; echo "  $folder: ok"
   else
