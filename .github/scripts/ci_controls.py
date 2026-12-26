@@ -631,7 +631,7 @@ CONTROLS = [
      "test_automerge_gate", "test_a_lesson_that_loses_its_guard_is_held"),
     # The gate holds only the dot names of git.
     (G, 'low.startswith(".") and path.split("/")[0] != ".github"', 'low.startswith(".git") and low != ".github"',
-     "test_automerge_gate", "test_bad_path_names_are_held"),
+     "test_automerge_gate", ("test_bad_path_names_are_held", "test_each_build_file_name_is_held")),
     # A file of instructions below the root is not held.
     (G, '        out.add("guidance")\n', "        pass\n",
      "test_automerge_gate", "test_a_file_of_instructions_is_held_below_the_root"),
