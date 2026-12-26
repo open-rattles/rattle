@@ -59,6 +59,8 @@ enforcement:
   - test:.github/scripts/test_compiler_key.py::test_a_push_starts_the_build_for_exactly_the_sources
   the-merge-queue-tests-main-as-it-will-be:
   - test:.github/scripts/test_merge_queue.py::test_both_required_checks_run_in_the_queue
+  - test:.github/scripts/test_merge_queue.py::test_a_hold_put_on_in_the_queue_fails_the_required_check
+  - test:.github/scripts/test_trusted_base.py::test_a_change_that_undoes_the_one_ahead_in_the_queue_is_seen
   - gate:.github/scripts/ci_controls.py
   a-red-run-holds-every-merge:
   - gate:.github/scripts/red_runs.py

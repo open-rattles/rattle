@@ -92,6 +92,7 @@ workflows:
   trusted-base.yml: light
   x86-run.yml: light
   pr-closed.yml: light
+  queue-hold.yml: light
   automerge.yml: no-pr
   bootstrap.yml: no-pr
   check-branch.yml: no-pr

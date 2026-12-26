@@ -774,7 +774,9 @@ class Workflows(unittest.TestCase):
     def test_every_workflow_that_can_pile_up_has_a_group(self):
         for name, on in self.on.items():
             if set(on) & {"push", "pull_request", "schedule", "workflow_run"}:
-                self.assertIsNotNone(concurrency(self.texts[name]), f"{name} has no concurrency group")
+                text = self.texts[name]  # one for the whole workflow, or each job its own
+                self.assertTrue(concurrency(text) or all("    concurrency:\n" in body for body in jobs(text).values()),
+                                f"{name} has no concurrency group")
 
     def test_the_required_checks_always_report(self):
         # Never a path filter on the workflow of a required check: the check

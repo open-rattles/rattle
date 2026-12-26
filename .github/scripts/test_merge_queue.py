@@ -87,14 +87,14 @@ class Workflows(unittest.TestCase):
             self.assertEqual([j for j, body in found.items() if "statuses: write" in body], ["queue-status"])
             self.assertNotIn("statuses: write", self.texts[name].split("\njobs:\n")[0])
 
-    def read(self, ref, parents=(BASE, HEAD), event_name="merge_group", number="", sha=GROUP):
+    def read(self, ref, parents=(BASE, HEAD), event_name="merge_group", number="", sha=GROUP, labels="[]"):
         """Run trusted-base.yml's first step with a stand-in for gh: (its exit code, its outputs)."""
         with tempfile.TemporaryDirectory() as tmp:
             stub = Path(tmp, "gh")
             stub.write_text(f"""#!/bin/sh
 case "$2" in
   */commits/{GROUP}) case "$4" in .parents\\[0*) echo {parents[0]} ;; *) echo {parents[1]} ;; esac ;;
-  */pulls/7) echo '{{"head": {{"sha": "{HEAD}"}}, "base": {{"sha": "{'0' * 40}", "ref": "main"}}}}' ;;
+  */pulls/7) echo '{{"head": {{"sha": "{HEAD}"}}, "base": {{"sha": "{'0' * 40}", "ref": "main"}}, "labels": {labels}}}' ;;
   */git/ref/heads/main) echo {BASE} ;;
   *) exit 1 ;;
 esac
@@ -111,6 +111,41 @@ esac
     def test_the_queue_judges_the_pull_request_its_branch_names(self):
         for kind, number in (("merge_group", ""), ("workflow_dispatch", "7")):
             self.assertEqual(self.read(REF, event_name=kind, number=number), (0, f"ahead={BASE}\nnumber=7\nbase={BASE}\n"))
+
+    def test_a_hold_put_on_in_the_queue_fails_the_required_check(self):
+        """Before the check ends the bot's pass may not have come, and the queue would merge it."""
+        for name in ("hold", "Hold"):
+            for kind, number in (("merge_group", ""), ("workflow_dispatch", "7")):
+                self.assertEqual(self.read(REF, event_name=kind, number=number, labels=f'[{{"name": "{name}"}}]')[0], 1)
+        self.assertEqual(self.read(REF, labels='[{"name": "on hold?"}]')[0], 0)
+        # Outside the queue the label holds the bot and not the check: it says nothing about the change.
+        self.assertEqual(self.read("7/merge", event_name="pull_request", number="7", labels='[{"name": "hold"}]')[0], 0)
+
+    def test_the_label_hold_starts_the_job_that_takes_it_out(self):
+        texts = workflow_texts()
+        tells, bot = texts["queue-hold.yml"], texts["automerge.yml"]
+        self.assertIn("types: [labeled]", triggers(tells)["pull_request"])
+        self.assertIn('\nrun-name: "label ${{ github.event.label.name }}"\n', tells)
+        self.assertIn("\npermissions: {}\n", tells)
+        self.assertRegex(triggers(bot)["workflow_run"], r"workflows: \[.*\bqueue-hold\]")
+        job = jobs(bot)["hold"]
+        self.assertIn("workflow_run.name == 'queue-hold' && github.event.workflow_run.display_title == 'label hold'\n", job)
+        self.assertIn("run: python3 -B .github/scripts/automerge_bot.py hold\n", job)
+        self.assertIn("      group: automerge-hold\n", job)  # in the bot's group it would wait for a whole pass
+
+    def test_what_the_change_ahead_changed_is_judged_too(self):
+        text = self.texts["trusted-base.yml"]
+        step = text[text.index("- name: A change to the trusted base says why"):]
+        self.assertIn("          AHEAD: ${{ steps.pr.outputs.ahead }}\n", step[:step.index("        run: |")])
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp, "git")
+            stub.write_text('#!/bin/sh\necho "$@"\n')
+            stub.chmod(0o755)
+            command = re.search(r"(?m)^        run: (git fetch .*refs/pr/head.*)$", text)[1]
+            for ahead in ("", BASE):
+                env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", PR="7", AHEAD=ahead)
+                said = subprocess.run(["bash", "-e", "-c", command], env=env, capture_output=True, text=True).stdout.split()
+                self.assertEqual(said[-1], ahead or "+refs/pull/7/head:refs/pr/head")
 
     def test_the_owners_are_those_of_the_change_ahead(self):
         """A change ahead gives a path an owner: this one is judged by that list, and by main's own scripts."""
@@ -158,9 +193,9 @@ esac
 class Bot(unittest.TestCase):
     """merge() when main has the queue."""
 
-    def go(self, bodies=(), waiting=(), owed=(), refused=False, held=(), gates_fail=False):
+    def go(self, bodies=(), waiting=(), owed=(), refused=False, held=(), gates_fail=False, closed=(), by_bot=True, act="merge"):
         facts = {"head_sha": HEAD, "author_id": 1, "author_login": "someone"}
-        seen = {"ran": [], "said": [], "thanked": [], "gates": [], "log": [], "read": [], "out": [], "today": []}
+        seen = {"ran": [], "said": [], "thanked": [], "gates": [], "log": [], "read": [], "out": [], "today": [], "order": []}
 
         def run(cmd, **_):
             seen["ran"].append(cmd)
@@ -188,6 +223,7 @@ class Bot(unittest.TestCase):
             return "auto", []
 
         def merged(found):
+            seen["order"].append("day")
             found.extend(owed)
             return {}, 0
         with mock.patch.multiple(
@@ -195,12 +231,12 @@ class Bot(unittest.TestCase):
                 base_context=lambda: {"policy": {"merges_per_run": 5}}, main_red=lambda: False, merges_today=merged,
                 open_prs=lambda: [
                     {"number": n, "node_id": f"ID{n}", "user": {"id": 1}, "labels": [{"name": "Hold"}] if n in held else []}
-                    for n in {7, *waiting}], checklist_stale=lambda: (False, b""),
+                    for n in {7, *waiting} - set(closed)], checklist_stale=lambda: (False, b""),
                 pr_facts=lambda raw: seen["read"].append(raw["number"]) or facts,
                 note_conflict=lambda number, facts: False, read_files=lambda *a: [], head_checks=lambda sha: [],
                 broken_by_merge=lambda head: None, clear=lambda number: None, start_queued=mock.DEFAULT,
                 bot_comments=lambda number: [{"body": b} for b in bodies],
-                queue_entries=lambda: [entry(n) for n in waiting], time=mock.DEFAULT,
+                queue_entries=lambda: seen["order"].append("queue") or [entry(n, by_bot=by_bot) for n in waiting], time=mock.DEFAULT,
                 gh_pages=lambda path: [{"filename": "antt/x.rs"}], dispatch_main_gates=dispatch,
                 say=lambda number, text, mark=B.MARK: seen["said"].append((mark, text)),
                 subprocess=mock.Mock(run=run, CalledProcessError=subprocess.CalledProcessError)), \
@@ -209,7 +245,7 @@ class Bot(unittest.TestCase):
             if gates_fail:
                 self.assertRaises(subprocess.CalledProcessError, B.merge)
             else:
-                self.assertEqual(B.merge(), 0)
+                self.assertEqual(getattr(B, act)(), 0)
         return seen
 
     def test_the_bot_queues_the_commit_it_judged_and_says_so(self):
@@ -227,6 +263,18 @@ class Bot(unittest.TestCase):
     def test_what_waits_in_the_queue_is_in_the_days_allowance(self):
         self.assertEqual(self.go()["today"], [(0, 0)])
         self.assertEqual(self.go(waiting=[5, 6])["today"], [(2, 2)])
+
+    def test_what_merges_while_the_bot_counts_is_in_the_days_allowance(self):
+        """Read after the day's merges, one that merged in between was in neither, and the cap let one more through."""
+        self.assertEqual(self.go(waiting=[5])["order"][:2], ["queue", "day"])
+        # It is no open pull request any more, so nobody knows whose it was.
+        self.assertEqual(self.go(waiting=[5], closed=[5])["today"], [(0, 1)])
+
+    def test_a_hold_takes_out_what_anyone_queued_as_soon_as_it_is_put_on(self):
+        for by_bot in (True, False):
+            seen = self.go(waiting=[5, 7], held=[7], by_bot=by_bot, act="hold")
+            self.assertEqual([args[-1] for args in seen["out"]], ["id=ID7"])
+            self.assertEqual((seen["ran"], seen["read"], seen["said"]), ([], [], []))  # and it does nothing else
 
     def test_a_hold_takes_what_the_bot_queued_out_again(self):
         seen = self.go(waiting=[5, 7], held=[7])

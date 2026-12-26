@@ -1,7 +1,10 @@
 """Tests for trusted_base.py: which paths are trusted, and what counts as a reason."""
+import contextlib
+import io
 import os
 import shutil
 import unittest
+from unittest import mock
 
 import trusted_base as T
 from test_automerge_gate import Repo, criss_cross, git
@@ -51,6 +54,32 @@ class MergeResult(unittest.TestCase):
         self.addCleanup(repo.tmp.cleanup)
         core = criss_cross(repo.dir)
         self.assertIn(core, T.changed_files("main", "evil", cwd=repo.dir))
+
+    def test_a_change_that_undoes_the_one_ahead_in_the_queue_is_seen(self):
+        repo = Repo()
+        self.addCleanup(repo.tmp.cleanup)
+        git(repo.dir, "checkout", "-q", "-b", "ahead", "main")
+        before = (repo.dir / "docs/guide.md").read_text()
+        repo.write("docs/guide.md", "the owner's change\n")
+        git(repo.dir, "commit", "-qam", "ahead")
+        git(repo.dir, "checkout", "-q", "-b", "undo")
+        repo.write("docs/guide.md", before)
+        repo.write("docs/other.md", "x\n")
+        git(repo.dir, "add", "-A")
+        git(repo.dir, "commit", "-qm", "undo")
+        with mock.patch.dict(os.environ, AHEAD=""):
+            self.assertEqual(T.files_to_judge("main", "undo", cwd=repo.dir), ["docs/other.md"])
+        with mock.patch.dict(os.environ, AHEAD="ahead"):
+            self.assertEqual(sorted(T.files_to_judge("main", "undo", cwd=repo.dir)), ["docs/guide.md", "docs/other.md"])
+
+    def test_the_owners_paths_are_judged_on_what_is_ahead(self):
+        """main() itself asks for them: a file that only the change ahead has made different still needs the owner."""
+        def changed(onto, head, cwd=None):
+            return ["tools/check.py"] if onto == "AHEAD" else ["docs/guide.md"]
+        with mock.patch.multiple(T, changed_files=changed, commit=lambda rev: "a" * 40):
+            for ahead, code in (("", 0), ("AHEAD", 1)):
+                with mock.patch.dict(os.environ, AHEAD=ahead, PR_BODY=""), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(T.judge(["main", "HEAD"], lambda sha: []), code)
 
     def test_a_conflict_is_refused(self):
         repo = Repo()
@@ -125,7 +154,7 @@ class CoreSelfMerge(unittest.TestCase):
         """trusted_base.main() for a PR that changes `files` and whose head has `statuses`."""
         import io, contextlib
         saved = (T.changed_files, T.commit), os.environ.get("PR_AUTHOR"), os.environ.get("PR_BODY")
-        T.changed_files, T.commit = lambda base, head: files, lambda rev: "a" * 40
+        T.changed_files, T.commit = lambda base, head, cwd=None: files, lambda rev: "a" * 40
         os.environ["PR_BODY"], os.environ["PR_AUTHOR"] = body, author
         try:
             with contextlib.redirect_stdout(io.StringIO()) as out:

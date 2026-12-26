@@ -217,13 +217,13 @@ class LandQueue(unittest.TestCase):
         self.assertEqual([it["number"] for it in queue.open_pulls(ask)], [1, 2])
         self.assertEqual(len(asked), 2)
 
-    def proofs(self, runs, refused=None, start=True):
+    def proofs(self, runs, refused=None, start=True, made=""):
         """What proofs() says when landing_proofs.py misses a proof, and what it asked GitHub to start."""
         started = []
 
         def ask(*args):
             if args[:2] == ("run", "list"):
-                self.assertIn(">=2026-12-01T00:00:00Z", args)  # all since the pull request was opened
+                self.since = args[args.index("--created") + 1]
                 return json.dumps(runs)
             if refused and args[0] == "api":
                 raise OSError(refused)
@@ -235,7 +235,7 @@ class LandQueue(unittest.TestCase):
                 f"ref=refs/heads/prove-{HEAD[:9]} -f sha={'b' * 40}%0A  gh workflow run prove-crates.yml -R {queue.REPO} "
                 f"-f commit={HEAD} -f crates=\"stack/a, stack/b\" --ref prove-{HEAD[:9]}%0A  gh repo delete {queue.REPO}")
         clone.run = lambda *command, **env: self.ran.append(command) or subprocess.CompletedProcess(
-            command, int(command[0] == "python3"), text)
+            command, int(command[0] == "python3"), made if command[:2] == ("git", "show") else text)
         return clone.proofs(pull(), start), started
 
     def test_a_missing_proof_is_started_once(self):
@@ -248,6 +248,13 @@ class LandQueue(unittest.TestCase):
             said, started = self.proofs([{"displayTitle": title, "conclusion": conclusion}])
             self.assertIn(reason, said)
             self.assertEqual(started, [])
+
+    def test_a_proof_that_ran_before_the_pull_request_was_opened_is_read(self):
+        for made, since in (("1764547200", ">=2025-12-01T00:00:00Z"),   # the commit is older than the pull request
+                            ("1893456000", ">=2026-12-01T00:00:00Z"),   # it was pushed later
+                            ("", ">=2026-12-01T00:00:00Z")):
+            self.proofs([], made=made)
+            self.assertEqual(self.since, since)
 
     def test_a_cut_history_never_starts_a_second_run(self):
         said, started = self.proofs([{"displayTitle": "prove stack/c at other", "conclusion": ""}] * queue.HISTORY)

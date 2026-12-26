@@ -85,9 +85,14 @@ jobs:
               PR=${REF#gh-readonly-queue/main/pr-}; PR=${PR%%-*}
               echo "ahead=$(gh api "repos/$GH_REPO/commits/$SHA" --jq '.parents[0].sha')" >> "$GITHUB_OUTPUT"
               SHA=$(gh api "repos/$GH_REPO/commits/$SHA" --jq '.parents[1].sha')
-              EVENT=workflow_dispatch ;;
+              EVENT=workflow_dispatch; QUEUED=1 ;;
           esac
           gh api "repos/$GH_REPO/pulls/$PR" > "$RUNNER_TEMP/pr.json"
+          # The label may be put on after the pull request was queued (queue-hold.yml takes it out at once).
+          if [ -n "${QUEUED:-}" ] && jq -e 'any(.labels[]?; .name | ascii_downcase == "hold")' "$RUNNER_TEMP/pr.json" > /dev/null; then
+            echo "::error::PR $PR has the hold label: it does not merge until the label is off and it is queued again"
+            exit 1
+          fi
           # A dispatched run reports its result on the commit it ran for:
           # that must be the PR's head, or the PR would show a stale verdict.
           head=$(jq -r .head.sha "$RUNNER_TEMP/pr.json")
@@ -124,10 +129,12 @@ jobs:
       - name: Fetch the PR's commits as data
         env:
           PR: ${{ steps.pr.outputs.number }}
-        run: git fetch --quiet --filter=blob:none origin "+refs/pull/$PR/head:refs/pr/head"
+          AHEAD: ${{ steps.pr.outputs.ahead }}
+        run: git fetch --quiet --filter=blob:none origin "+refs/pull/$PR/head:refs/pr/head" ${AHEAD:+"$AHEAD"}
       - name: A change to the trusted base says why it is sound
         env:
           BASE: ${{ steps.pr.outputs.base }}
+          AHEAD: ${{ steps.pr.outputs.ahead }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR: ${{ steps.pr.outputs.number }}

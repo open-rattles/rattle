@@ -338,6 +338,7 @@ class IncompleteSearch(unittest.TestCase):
         opened = mock.Mock()
         with mock.patch.multiple(B, git=mock.DEFAULT, log=mock.DEFAULT,
                                  base_context=lambda: {"policy": {}}, main_red=lambda: False,
+                                 gh=lambda path: [],  # main has no merge queue
                                  merges_today=mock.Mock(side_effect=B.SearchIncomplete("page 2")),
                                  open_prs=opened):
             self.assertEqual(B.merge(), 0)

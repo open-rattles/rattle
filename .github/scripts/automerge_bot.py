@@ -7,7 +7,7 @@ GITHUB_TOKEN in GH_TOKEN. It reads PRs as data (git objects and API JSON) and
 never runs a file from one. The decisions are automerge_gate.py's; this file
 only gathers the inputs and acts on the verdicts.
 
-Usage: automerge_bot.py approve-ci | boxes | merge | reconcile
+Usage: automerge_bot.py approve-ci | boxes | merge | reconcile | hold
 Environment: GH_REPO (owner/name), AUTOMERGE (`on` to act), DRY_RUN (`true`
 to only report), GITHUB_STEP_SUMMARY (optional).
 """
@@ -611,12 +611,12 @@ def finish(owed):
 
 
 def held_back(prs, entries):
-    """The entries left once each pull request that the bot queued and a person has put `hold` on since is out."""
+    """The entries left once each queued pull request that a person has put `hold` on is out, whoever queued it."""
     held = {p["number"]: p["node_id"] for p in prs if any(x["name"].lower() == "hold" for x in p.get("labels") or [])}
     left = []
     for entry in entries:
         number = entry["number"]
-        if not (entry["by_bot"] and number in held and acting()):
+        if not (number in held and acting()):
             left.append(entry)
             continue
         try:
@@ -626,6 +626,13 @@ def held_back(prs, entries):
             log(f"queue: #{number} has the hold label and was not taken out: {(e.stderr or '').strip()[:300]}")
             left.append(entry)
     return left
+
+
+def hold():
+    """Right after a label was put on a pull request (queue-hold.yml), rather than on the next pass."""
+    if merge_queue.is_on(gh(f"repos/{REPO}/rules/branches/main")):
+        held_back(open_prs(), queue_entries())
+    return 0
 
 
 def checklist_stale():
@@ -639,6 +646,9 @@ def merge():
     ctx = base_context()
     policy = ctx["policy"]
     ctx["main_red"] = main_red()
+    queue = merge_queue.is_on(gh(f"repos/{REPO}/rules/branches/main"))
+    # Read before the day's merges: one that merges in between then counts twice, and never not at all.
+    entries = queue_entries() if queue else []
     owed = []
     try:
         per_author, total = merges_today(owed)
@@ -647,16 +657,15 @@ def merge():
         return 0
     if acting():
         finish(owed)
-    queue = merge_queue.is_on(gh(f"repos/{REPO}/rules/branches/main"))
     prs = open_prs()
-    entries = held_back(prs, queue_entries()) if queue else []
+    entries = held_back(prs, entries)
     start_queued(entries)
     waiting = {e["number"] for e in entries}
     # What the bot queued merges without asking again, so it is in the day's allowance already.
     by_bot = {e["number"] for e in entries if e["by_bot"]}
+    total += len(by_bot)
     for author in [p["user"]["id"] for p in prs if p["number"] in by_bot]:
         per_author[author] = per_author.get(author, 0) + 1
-        total += 1
     stale, fresh = checklist_stale()
     ctx["regenerated"] = fresh
     merged = 0
@@ -753,7 +762,7 @@ def merge():
 if __name__ == "__main__":
     if not REPO:
         sys.exit("GH_REPO is not set")
-    table = {"approve-ci": approve_ci, "boxes": boxes, "merge": merge, "reconcile": reconcile}
+    table = {"approve-ci": approve_ci, "boxes": boxes, "merge": merge, "reconcile": reconcile, "hold": hold}
     if len(sys.argv) != 2 or sys.argv[1] not in table:
         sys.exit(__doc__)
     sys.exit(table[sys.argv[1]]())

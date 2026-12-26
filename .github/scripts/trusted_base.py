@@ -29,6 +29,11 @@ passed (landing_proofs.py) and a red or unfinished run of another workflow at
 the head (red_runs.py): this is the one required check that no account may
 pass over.
 
+In the merge queue main is not yet what the PR merges into: $AHEAD names the
+commit of the change ahead. What the PR changes there counts for the paths as
+well, or a PR could undo a change ahead to an owner's path and look as if it
+touched nothing.
+
 Usage: trusted_base.py BASE_REV HEAD_REV   (PR body in $PR_BODY, its number in $PR)
        trusted_base.py --paths FILE...     (print the trusted ones; for tests)
 """
@@ -199,6 +204,17 @@ def changed_files(base, head, cwd=ROOT):
     return [f for f in diff.split("\0") if f]
 
 
+def files_to_judge(base, head, cwd=ROOT):
+    """What merging head changes in base and, in the merge queue, in the change ahead ($AHEAD). None on a conflict."""
+    files = {}
+    for onto in filter(None, (base, os.environ.get("AHEAD"))):
+        found = changed_files(onto, head, cwd)
+        if found is None:
+            return None
+        files.update(dict.fromkeys(found))
+    return list(files)
+
+
 def review_holds(head):
     """1 when a request for changes still holds the PR that $PR names, else 0. By hand there is no $PR."""
     number = os.environ.get("PR", "")
@@ -263,7 +279,7 @@ def judge(argv, statuses):
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
         return 2
-    files = changed_files(argv[0], argv[1])
+    files = files_to_judge(argv[0], argv[1])
     if files is None:
         print("trusted-base: the PR does not merge cleanly into its base; merge main into it first")
         return 1
