@@ -231,6 +231,9 @@ enforcement:
   - test:.github/scripts/test_ci_slots.py::test_the_landing_gate_is_the_long_job_the_bot_waits_for
   - test:.github/scripts/test_ci_slots.py::test_a_matrix_takes_two_machines_at_once
   - test:.github/scripts/test_ci_slots.py::test_the_tree_keeps_to_its_budget
+  main-proved-again-what-a-pull-request-had-proved:
+  - test:.github/scripts/test_ci_queue.py::test_main_plants_no_bug_again_that_a_merged_pull_request_caught
+  - test:.github/scripts/test_ci_queue.py::test_what_changed_beside_the_tested_commit_is_planted_again
   main-red-read-cancelled-runs-as-green:
   - test:.github/scripts/test_automerge_gate.py::test_only_cancelled_or_no_runs_is_red
   - test:.github/scripts/test_automerge_gate.py::test_a_page_of_cancelled_runs_is_read_past
@@ -709,6 +712,10 @@ lessons:
     cause: The landing gate (70 minutes median, 98 at most) was a job of the test workflow, so it started on every push that touched antt, before the tests had passed, kept one of about 7 machines each and kept main's run open for over an hour; matrices started every part at once
     prevention: A job limited above long_minutes lives in a workflow of kind long (landing.yml), which on a pull request is skipped with no machine until the sweep starts it, only after that commit's tests passed and at most long_jobs at a time while tests wait; the merge bot still requires the landing check to have passed for antt code, so a skipped one never merges; every matrix sets max-parallel to matrix_parallel
     guards: [ci_slots.py check in the repo checks job, .github/scripts/test_ci_slots.py lane and budget tests and their planted bugs in ci_controls.py]
+  main-proved-again-what-a-pull-request-had-proved:
+    cause: 'After a merge, main planted every bug of the changed crates again, although the green run that let the pull request in had caught the same bugs in the same code. After a change to a shared file that was all of them: 15 parts of about 16 minutes, two at a time, while everything that waits for main waited (26 Dec 2026).'
+    prevention: 'A gate asks first whether a green run already gave this answer for the same inputs, and says what makes the inputs the same: here the crate, all it builds on and its planted bugs, compared with the tree that the run tested. One whole run a day stays as the net below that.'
+    guards: [test_ci_queue.py, its planted bugs in ci_controls.py, main-whole.yml]
   main-red-read-cancelled-runs-as-green:
     cause: All main runs of antt.yml shared one concurrency group, so a newer pending run replaced an older one and most ended cancelled; main_red read five runs, skipped the cancelled ones and called main green when none was left, and it counted dispatch runs on other branches
     prevention: Read only push runs of main in this repo, read past the cancelled ones page by page, and treat no finished run as red so the bot pauses instead of guessing; pushes to main share one group again (see ci-queue-grew-unbounded), where a run that started is never cancelled
