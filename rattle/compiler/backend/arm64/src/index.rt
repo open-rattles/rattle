@@ -24,6 +24,7 @@ struct Place {
 
 #[derive(Drop)]
 pub(crate) struct Index {
+    pub(crate) optimize_integers: bool,
     limits: CompilationConfig,
     functions: HashMap<u64, Place>,
     /// Statics and thread-locals.
@@ -37,6 +38,7 @@ pub(crate) struct Index {
 impl Index {
     pub(crate) fn new(limits: CompilationConfig) -> Self {
         Index {
+            optimize_integers: false,
             limits,
             functions: HashMap::new(),
             data: HashMap::new(),

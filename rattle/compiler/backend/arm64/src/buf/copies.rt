@@ -3,6 +3,8 @@
 // Copy propagation inside straight-line stretches. Unknown encodings and
 // branch targets end a stretch. Only a register-to-register MOV can be erased.
 mod doubles;
+mod integer;
+mod integer_loop;
 
 use super::{BranchKind, BranchPatch, CodeBuf};
 use crate::arm64::*;
