@@ -105,3 +105,118 @@ fn browser_rejects_bad_messages_before_editing() {
     assert!(receive(&mut edit, &format!("type 0 0 0 0\n{too_many}")).is_err());
     assert_eq!(edit, before);
 }
+
+#[test]
+fn browser_paste_uses_the_requested_format_and_one_history_step() {
+    let mut edit = paragraph("abc");
+    patch(&mut edit, "paste-html 0 2 0 1\n<strong>X</strong>", 0, 1, 1);
+    assert_eq!(short(edit.document()), "a*X*c");
+    patch(&mut edit, "undo", 0, 1, 1);
+    assert_eq!(short(edit.document()), "abc");
+    assert_eq!(edit.selection(), Selection::new(Position::new(0, 2), Position::new(0, 1)));
+    patch(&mut edit, "paste-text 0 2 0 1\nx\ny", 0, 1, 2);
+    assert_eq!(short(edit.document()), "ax\nyc");
+    patch(&mut edit, "undo", 0, 2, 1);
+    assert_eq!(short(edit.document()), "abc");
+}
+
+#[test]
+fn browser_paste_rejects_bad_coordinates_and_excess_html() {
+    let mut edit = paragraph("abc");
+    let before = edit.clone();
+    for bad in ["paste-html 0 0 0 4\nhello", "paste-text 0 0 0 0 0 0 0 0\nhello"] {
+        assert!(receive(&mut edit, bad).is_err(), "accepted {bad:?}");
+        assert_eq!(edit, before);
+    }
+    let oversized = "a".repeat(crate::rich_text::MAX_HTML + 1);
+    assert!(receive(&mut edit, &format!("paste-html 0 3 0 3\n{oversized}")).is_err());
+    assert_eq!(edit, before);
+}
+
+#[test]
+fn browser_composition_targets_an_existing_word_and_undo_restores_the_caret() {
+    let mut edit = paragraph("one two");
+    assert_eq!(receive(&mut edit, "compose-start 0 7 0 7 0 4 0 7"), Ok(None));
+    patch(&mut edit, "compose-end\ntwó", 0, 1, 1);
+    assert_eq!(short(edit.document()), "one twó");
+    patch(&mut edit, "undo", 0, 1, 1);
+    assert_eq!(short(edit.document()), "one two");
+    assert_eq!(at(&edit), (0, 7));
+    assert!(!edit.can_undo());
+    patch(&mut edit, "redo", 0, 1, 1);
+    assert_eq!(short(edit.document()), "one twó");
+}
+
+#[test]
+fn browser_composition_delta_is_relative_to_the_blocks_before_the_preview() {
+    let mut edit = editor(vec![plain(Kind::Paragraph, "abc"), plain(Kind::Paragraph, "שלום")]);
+    assert_eq!(receive(&mut edit, "compose-start 1 2 0 1"), Ok(None));
+    assert_eq!(receive(&mut edit, "compose-update\n日"), Ok(None));
+    assert_eq!(edit.document().blocks().len(), 1);
+    patch(&mut edit, "compose-end\n日本", 0, 2, 1);
+    assert_eq!(short(edit.document()), "a日本ום");
+}
+
+#[test]
+fn browser_undo_uses_the_new_step_of_an_active_composition() {
+    let mut edit = editor(vec![plain(Kind::Paragraph, "old"), plain(Kind::Paragraph, "abc"), plain(Kind::Paragraph, "def")]);
+    patch(&mut edit, "type 0 3 0 3\n!", 0, 1, 1);
+    assert_eq!(receive(&mut edit, "compose-start 2 2 1 1"), Ok(None));
+    assert_eq!(receive(&mut edit, "compose-update\n日"), Ok(None));
+    assert_eq!(shown(&edit), "old!\na日f");
+
+    patch(&mut edit, "undo", 1, 1, 2);
+    assert_eq!(shown(&edit), "old!\nabc\ndef");
+    assert_eq!(edit.selection(), Selection::new(Position::new(2, 2), Position::new(1, 1)));
+    assert!(receive(&mut edit, "compose-end\nlate").is_err());
+    patch(&mut edit, "redo", 1, 2, 1);
+    assert_eq!(shown(&edit), "old!\na日f");
+}
+
+#[test]
+fn browser_redo_finishes_a_composition_before_looking_for_a_step() {
+    let initial = vec![plain(Kind::Paragraph, "old"), plain(Kind::Paragraph, "abc")];
+    for candidate in ["日", "b"] {
+        let mut edit = editor(initial.clone());
+        patch(&mut edit, "type 0 3 0 3\n!", 0, 1, 1);
+        patch(&mut edit, "undo", 0, 1, 1);
+        assert_eq!(receive(&mut edit, "compose-start 1 1 1 2"), Ok(None));
+        assert_eq!(receive(&mut edit, &format!("compose-update\n{candidate}")), Ok(None));
+
+        if candidate == "b" {
+            patch(&mut edit, "redo", 0, 1, 1);
+            assert_eq!(shown(&edit), "old!\nabc");
+        } else {
+            assert_eq!(receive(&mut edit, "redo"), Ok(None));
+            assert_eq!(shown(&edit), "old\na日c");
+            assert!(!edit.can_redo());
+            patch(&mut edit, "undo", 1, 1, 1);
+            assert_eq!(shown(&edit), "old\nabc");
+        }
+        assert!(receive(&mut edit, "compose-end\nlate").is_err());
+    }
+}
+
+#[test]
+fn browser_rejects_unpaired_or_invalid_composition_messages() {
+    let mut edit = paragraph("abc");
+    let before = edit.clone();
+    for bad in ["compose-end\nx", "compose-update\nx", "compose-start 0 5 0 0",
+                "compose-start 0 1 0 1 0 2 0 1", "compose-start 0 1 0 1\nx"] {
+        assert!(receive(&mut edit, bad).is_err(), "accepted {bad:?}");
+        assert_eq!(edit, before);
+    }
+    assert_eq!(receive(&mut edit, "compose-start 0 3 0 3"), Ok(None));
+    let draft = edit.clone();
+    for bad in ["compose-end 0 0", "compose-update 0 0\nx", "compose-start 0 0 0 0",
+                "type 0 0 0 0\nx", "undo 0", "redo\nx", "close", "paste-text 0 0 0 0\nx"] {
+        assert!(receive(&mut edit, bad).is_err(), "accepted {bad:?}");
+        assert_eq!(edit, draft);
+    }
+    assert_eq!(receive(&mut edit, "sync"), Ok(Some(Patch::repaint(&edit))));
+    assert_eq!(short(edit.document()), "abc");
+    assert!(receive(&mut edit, "compose-end\nx").is_err());
+    assert_eq!(receive(&mut edit, "compose-start 0 3 0 3"), Ok(None));
+    patch(&mut edit, "compose-end", 0, 1, 1);
+    assert!(!edit.can_undo());
+}

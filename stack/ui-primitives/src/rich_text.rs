@@ -431,9 +431,20 @@ impl RichText {
     /// any other edit makes the text so far final, and what the input
     /// method still says of it is ignored.
     pub fn compose_start(&mut self) {
+        self.compose_over(self.selection);
+    }
+
+    /// An input method can mark a word around a caret for replacement.
+    /// Keep the original directed selection for cancellation and undo.
+    fn compose_over(&mut self, range: Selection) {
         self.finish_draft();
-        let (start, end) = (self.selection.start(), self.selection.end());
-        self.draft = Some(Draft { start, end, marks: self.marks(), before: self.selection, replaced: None });
+        let (start, end) = (range.start(), range.end());
+        let marks = if start == self.selection.start() && end == self.selection.end() {
+            self.marks()
+        } else {
+            self.document.blocks()[start.block].marks_at(start.offset, start != end)
+        };
+        self.draft = Some(Draft { start, end, marks, before: self.selection, replaced: None });
     }
 
     /// The text composed so far, in place of the one before.

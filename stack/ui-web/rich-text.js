@@ -3,10 +3,12 @@
 // CustomEvent("rich-text") and the app's emit callback.
 
 const blockTag = "p,h1,h2,h3,h4,h5,h6,li";
+// Match rich_text::MAX_HTML in Rust. The browser test checks the UTF-8 boundary.
+const MAX_HTML = 4 * 1024 * 1024;
 const isText = node => node.nodeType === Node.TEXT_NODE;
 const scalars = text => Array.from(text).length;
 const input = new Map([
-    ["insertText", "type"], ["insertReplacementText", "replace"],
+    ["insertText", "type"], ["insertReplacementText", "replace"], ["insertFromComposition", "replace"],
     ["insertParagraph", "enter"], ["insertLineBreak", "soft"],
     ["historyUndo", "undo"], ["historyRedo", "redo"],
     ["formatBold", "bold"], ["formatItalic", "italic"],
@@ -113,15 +115,16 @@ class RichText extends HTMLElement {
     #blocks = [];
     #last;
     #before;
-    #composing = false;
+    #composing;
+    #holdPaint = false;
     #observer;
     #life;
 
     connectedCallback() {
         queueMicrotask(() => {
             if (!this.isConnected) return;
-            if (this.#surface) this.#restore(this.#last);
-            else this.start();
+            if (!this.#surface) this.start();
+            else if (!this.#composing) this.#restore(this.#last);
         });
     }
 
@@ -136,7 +139,8 @@ class RichText extends HTMLElement {
             this.#observer.disconnect();
             this.#surface.remove();
             this.#surface = this.#last = this.#before = undefined;
-            this.#composing = false;
+            clearTimeout(this.#composing?.timer);
+            this.#composing = undefined;
             this.#blocks = [];
         });
     }
@@ -151,7 +155,11 @@ class RichText extends HTMLElement {
 
     // Commands can also be invoked from app-owned buttons and menus.
     command(action, argument = "") {
-        if (!this.#surface || this.#composing) return;
+        if (!this.#surface) return;
+        if (this.#composing) {
+            this.#composing.queued.push(() => this.command(action, argument));
+            return;
+        }
         const selection = this.#selection() ?? this.#last;
         this.#surface.focus({preventScroll: true});
         this.#send(action, action === "undo" || action === "redo" ? null : selection, null, argument);
@@ -212,6 +220,8 @@ class RichText extends HTMLElement {
     #forward(event) {
         event.stopPropagation();
         if (crossings.has(event.type) && event.relatedTarget instanceof Node && this.contains(event.relatedTarget)) return;
+        if (event instanceof KeyboardEvent && (event.isComposing || event.keyCode === 229)) return;
+        if (event.type === "keydown" && this.#composing?.end !== undefined) this.#finishComposition();
         // The app's indexed tree ends at the slot. Dispatch from there so
         // the host can resolve the path, including any ancestor handlers.
         if (!this.dispatchEvent(new event.constructor(event.type, event))) {
@@ -226,13 +236,12 @@ class RichText extends HTMLElement {
         if (event.type === "click" && event.target.closest?.("a")) event.preventDefault();
         if (event.type === "focusout") {
             if (this.#composing) {
-                this.#composing = false;
-                this.#before = undefined;
-                this.#send("sync");
+                this.#composing.blurred = true;
+                this.#settle(this.#composing.end === undefined ? 80 : 0);
             } else {
                 this.#select(this.#selection(false));
+                this.#send("close");
             }
-            this.#send("close");
         }
     }
 
@@ -247,37 +256,49 @@ class RichText extends HTMLElement {
         const options = {signal: this.#life.signal};
         const stop = event => event.stopPropagation();
         const block = event => { stop(event); event.preventDefault(); };
-        const finish = () => {
-            this.#composing = false;
-            this.#before = undefined;
-            this.#send("sync");
-        };
         surface.addEventListener("beforeinput", event => this.#beforeInput(event), options);
         surface.addEventListener("input", event => this.#afterInput(event), options);
         surface.addEventListener("cut", event => this.#cut(event), options);
         const capture = {...options, capture: true};
         for (const type of forwarded) surface.addEventListener(type, event => this.#forward(event), capture);
-        for (const type of ["paste", "dragstart", "drop"]) surface.addEventListener(type, block, options);
+        surface.addEventListener("dragstart", block, options);
+        surface.addEventListener("dragover", event => {
+            stop(event);
+            if (Array.from(event.dataTransfer?.types ?? []).some(type => type === "text/html" || type === "text/plain")) {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "copy";
+            }
+        }, options);
+        for (const type of ["paste", "drop"]) surface.addEventListener(type, event => this.#transfer(event), options);
         // Enter and leave already fire for the slot itself.
-        for (const type of ["pointerenter", "pointerleave", "mouseenter", "mouseleave", "copy", "selectstart", "compositionupdate"]) {
+        for (const type of ["pointerenter", "pointerleave", "mouseenter", "mouseleave", "copy", "selectstart"]) {
             surface.addEventListener(type, stop, capture);
         }
         surface.addEventListener("compositionstart", event => {
             stop(event);
+            if (this.#composing) this.#finishComposition();
             const selection = this.#selection();
-            if (selection) this.#send("select", selection);
-            this.#composing = true;
+            if (selection) this.#composing = {selection, candidate: "", queued: []};
+        }, options);
+        surface.addEventListener("compositionupdate", event => {
+            stop(event);
+            if (this.#composing) this.#composing.candidate = event.data;
         }, options);
         surface.addEventListener("compositionend", event => {
             stop(event);
-            setTimeout(() => { if (!options.signal.aborted && this.#composing) finish(); }, 0);
+            if (this.#composing) {
+                this.#composing.end = event.data;
+                this.#settle(0);
+            }
         }, options);
         doc.addEventListener("selectionchange", () => {
             if (!this.#composing) this.#select(this.#selection());
         }, options);
         this.append(surface);
         this.#observer = new MutationObserver(records => {
-            if (!this.#composing && records.some(record => this.#edited(record))) this.#send("sync");
+            const edits = records.filter(record => this.#edited(record));
+            if (this.#composing) this.#compositionRecords(edits);
+            else if (edits.length) this.#send("sync");
         });
         this.#observer.observe(surface, {subtree: true, childList: true, characterDataOldValue: true, attributes: true});
     }
@@ -293,23 +314,101 @@ class RichText extends HTMLElement {
         }
     }
 
+    #preview(text, target) {
+        const pending = this.#composing;
+        if (!pending.started) {
+            pending.target = pending.changedBeforeStart ? null : target;
+            this.#send("compose-start", pending.selection, pending.target);
+            pending.started = true;
+        }
+        pending.candidate = text;
+        if (pending.sent !== text) {
+            pending.sent = text;
+            this.#send("compose-update", null, null, text);
+        }
+    }
+
+    #compositionRecords(records) {
+        const pending = this.#composing;
+        // A native deletion can change the DOM before the first insertion.
+        // Later ranges then refer to that preview, not the model's old text.
+        if (!pending.started && records.length) pending.changedBeforeStart = true;
+        const [a, , b] = pending.target ?? pending.selection;
+        // Structural changes can detach a block or alter a list wrapper.
+        // Such a draft needs a full paint before the saved DOM can be reused.
+        pending.redraw ||= records.some(({target}) => {
+            const element = isText(target) ? target.parentElement : target;
+            const block = this.#blocks.indexOf(element?.closest?.(blockTag));
+            return block < Math.min(a, b) || block > Math.max(a, b);
+        });
+    }
+
+    #settle(delay) {
+        const pending = this.#composing;
+        clearTimeout(pending.timer);
+        // Gecko can send another input after compositionend. On blur,
+        // give the browser time to send its end event before using the draft.
+        pending.timer = setTimeout(() => {
+            if (this.isConnected && this.#composing === pending) this.#finishComposition();
+        }, delay);
+    }
+
+    #finishComposition() {
+        const pending = this.#composing;
+        clearTimeout(pending.timer);
+        this.#compositionRecords(this.#observer.takeRecords().filter(record => this.#edited(record)));
+        if (!pending.started) this.#send("compose-start", pending.selection);
+        this.#composing = this.#before = undefined;
+        this.#holdPaint = pending.redraw;
+        const text = pending.end ?? pending.candidate;
+        try {
+            this.#send("compose-end", null, null, text);
+        } finally {
+            this.#holdPaint = false;
+        }
+        if (pending.redraw) {
+            this.#send("sync");
+            if (text) this.#reveal();
+        }
+        if (pending.blurred) this.#send("close");
+        for (const edit of pending.queued) {
+            if (this.isConnected) edit();
+        }
+    }
+
+    #inputRange(range) {
+        return range && this.#points(range.startContainer, range.startOffset, range.endContainer, range.endOffset);
+    }
+
     #beforeInput(event) {
         event.stopPropagation();
-        const type = event.inputType;
-        this.#before = undefined;
-        if (this.#composing || event.isComposing || type.includes("Composition")) {
+        const type = event.inputType, pending = this.#composing;
+        const composing = event.isComposing || type.includes("Composition");
+        if (pending && (composing || (type === "insertText" &&
+            (pending.end === undefined || (pending.end && pending.end === event.data))))) {
+            if (pending.end === undefined && (pending.started || type.startsWith("insert"))) {
+                const [range] = event.getTargetRanges?.() ?? [];
+                this.#preview(event.data ?? pending.candidate, this.#inputRange(range));
+            } else if (type === "insertFromComposition" && event.data != null) {
+                pending.end = event.data;
+            }
+            return;
+        }
+        if ((pending && pending.end === undefined) || (composing && type !== "insertFromComposition")) {
             event.preventDefault();
             return;
         }
+        if (pending) this.#finishComposition();
+        this.#before = undefined;
         const selection = this.#selection(), transfer = event.dataTransfer;
         const argument = event.data ?? (transfer?.types.includes("text/plain") ? transfer.getData("text/plain") : null);
-        const ranges = event.getTargetRanges?.() ?? [];
-        if (!event.cancelable || (type === "insertReplacementText" && (argument == null || !ranges.length))) {
+        const ranges = pending ? [] : event.getTargetRanges?.() ?? [];
+        let action = input.get(type);
+        if (!event.cancelable || (action === "replace" && (argument == null || !ranges.length))) {
             this.#before = selection;
             return;
         }
         event.preventDefault();
-        let action = input.get(type);
         if (/^delete(Content|Word|SoftLine|HardLine)/.test(type)) {
             action = type.endsWith("Backward") ? "backspace" : "delete";
         }
@@ -317,7 +416,7 @@ class RichText extends HTMLElement {
         if (action === "undo" || action === "redo") return this.#send(action);
         if (action === "bold" || action === "italic") return this.#send(action, selection);
         const range = ranges[0];
-        const target = range ? this.#points(range.startContainer, range.startOffset, range.endContainer, range.endOffset) : null;
+        const target = this.#inputRange(range);
         if (ranges.length > 1 || (range && !target)) return;
         this.#send(action, selection, target, argument ?? "");
     }
@@ -327,20 +426,25 @@ class RichText extends HTMLElement {
         const records = this.#observer.takeRecords().filter(record => this.#edited(record));
         const selection = this.#before ?? this.#last;
         this.#before = undefined;
-        if (this.#composing) return;
-        if (!event.isComposing && ["insertText", "insertReplacementText"].includes(event.inputType)) {
-            const change = replacement(records);
-            const point = change && this.#point(change.target, 0);
-            if (point) {
-                const [block, offset] = point;
-                return this.#send("replace", selection, [block, offset + change.from, block, offset + change.end], change.text);
+        const change = replacement(records);
+        const point = change && this.#point(change.target, 0);
+        const [block, offset] = point ?? [];
+        const target = point && [block, offset + change.from, block, offset + change.end];
+        if (this.#composing) {
+            if (!this.#composing.started && event.inputType.startsWith("insert")) {
+                const text = event.data ?? (this.#composing.candidate || change?.text || "");
+                this.#preview(text, text === change?.text ? target : null);
             }
+            this.#compositionRecords(records);
+        } else if (!event.isComposing && target && ["insertText", "insertReplacementText", "insertFromComposition"].includes(event.inputType)) {
+            this.#send("replace", selection, target, change.text);
+        } else {
+            this.#send("sync");
         }
-        this.#send("sync");
     }
 
     #key(event) {
-        if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing || this.#composing) return;
+        if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
         const key = event.key.toLowerCase();
         const action = key === "z" ? (event.shiftKey ? "redo" : "undo") :
             key === "y" ? "redo" : key === "b" ? "bold" : key === "i" ? "italic" : null;
@@ -350,9 +454,43 @@ class RichText extends HTMLElement {
         }
     }
 
+    #dropAt(x, y) {
+        const doc = this.ownerDocument, root = this.getRootNode();
+        const caret = doc.caretPositionFromPoint?.(x, y, root === doc ? {} : {shadowRoots: [root]});
+        const point = caret && this.#point(caret.offsetNode, caret.offset);
+        if (point) return point;
+        const range = doc.caretRangeFromPoint?.(x, y);
+        return range && this.#point(range.startContainer, range.startOffset);
+    }
+
+    #transfer(event) {
+        event.stopPropagation();
+        event.preventDefault();
+        const data = event.clipboardData ?? event.dataTransfer;
+        const html = data?.getData("text/html");
+        const useHtml = html && html.length <= MAX_HTML && new TextEncoder().encode(html).length <= MAX_HTML;
+        const text = useHtml ? html : data?.getData("text/plain");
+        if (!text) return;
+        const coordinates = event.type === "drop" ? [event.clientX, event.clientY] : null;
+        const queued = !!this.#composing;
+        const edit = () => {
+            let selection = this.#selection() ?? (queued ? this.#last : null);
+            if (coordinates) {
+                const point = this.#dropAt(...coordinates);
+                if (!point) return;
+                selection = [...point, ...point];
+                this.#surface.focus({preventScroll: true});
+            }
+            if (selection) this.#send(useHtml ? "paste-html" : "paste-text", selection, null, text);
+        };
+        if (this.#composing) this.#composing.queued.push(edit);
+        else edit();
+    }
+
     #cut(event) {
         event.stopPropagation();
         event.preventDefault();
+        if (this.#composing) return;
         const selection = this.#selection();
         const native = this.ownerDocument.getSelection();
         if (!selection || native.isCollapsed || !event.clipboardData) return;
@@ -402,7 +540,18 @@ class RichText extends HTMLElement {
         surface.insertBefore(fragment, before);
     }
 
+    #reveal() {
+        if (this.getRootNode().activeElement !== this.#surface) return;
+        const [, , focus, offset] = this.#last;
+        reveal(this.#surface, boundary(this.#blocks[focus], offset));
+    }
+
     write({first, removed, blocks, selection, undo, redo}) {
+        if (this.#composing) {
+            this.#composing.redraw = true;
+            return;
+        }
+        if (this.#holdPaint) return;
         if (!this.#surface) this.#begin();
         const template = this.ownerDocument.createElement("template");
         // These blocks are rendered and escaped by rich_text::browser.
@@ -417,10 +566,7 @@ class RichText extends HTMLElement {
         this.#observer.takeRecords();
         this.#last = selection;
         this.#restore(selection);
-        if (removed && this.getRootNode().activeElement === this.#surface) {
-            const [, , focus, offset] = selection;
-            reveal(this.#surface, boundary(this.#blocks[focus], offset));
-        }
+        if (removed) this.#reveal();
         this.dispatchEvent(new CustomEvent("rich-text-state", {detail: {undo, redo}}));
     }
 }

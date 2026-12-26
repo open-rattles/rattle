@@ -193,11 +193,20 @@ editor. [The example](examples/rich_text.rs) connects two documents to
 The editor supports typing, native caret motion and selection, Enter and
 Shift+Enter, deletion, copy, cut, and model undo and redo. It accepts a
 native correction when it can read it as a plain replacement of one text
-node. Browser paste, input methods and drag editing are pending. Paste and
-drop are blocked. Everything that arrives by composition is thrown away,
-including Chinese or Japanese input, accents by dead key (´ then e), and
-nearly all typing on Android. Wait for input method support before shipping
-the editor for those uses.
+node. Paste and text dropped from outside the editor use HTML up to 4 MiB
+and fall back to plain text when the HTML is empty or larger. Rust reads the
+HTML into the document's blocks and marks. Dragging text to move it within
+the editor stays disabled.
+
+Dead keys and input methods use the browser's native composition UI.
+The model tracks the draft and commits it as one undo step after the
+composition ends. Cancelling restores the previous selection and text.
+Editing commands and clipboard insertion wait for the composition to
+settle.
+An edit made directly by the app ends an active draft and keeps the text
+composed so far.
+Composition testing used Chrome through DevTools, with Firefox, Safari and
+physical Android still unverified.
 
 ## The user's languages
 
