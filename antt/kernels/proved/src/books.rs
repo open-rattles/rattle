@@ -274,16 +274,16 @@ pub fn answer(hand: &mut Hand, said: Result<(), Said>, out: &mut Vec<u8>) -> boo
         (&mut hand.m.h, &mut hand.m.memo),
         (&mut hand.draft.h, &mut hand.draft.memo),
     ] {
-        if store::used(h) > 1 << 24 {
-            if let Err(why) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if store::used(h) > 1 << 24
+            && let Err(why) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 store::reset(h, memo, 0);
-            })) {
-                if !why.is::<store::NoRoom>() {
-                    std::panic::resume_unwind(why);
-                }
-                reusable = false;
-                break;
+            }))
+        {
+            if !why.is::<store::NoRoom>() {
+                std::panic::resume_unwind(why);
             }
+            reusable = false;
+            break;
         }
     }
     reusable
