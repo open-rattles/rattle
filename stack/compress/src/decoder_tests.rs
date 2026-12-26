@@ -695,10 +695,13 @@ fn a_short_answer_does_not_keep_the_room_of_a_long_one() {
     assert!(inflate(&deflate(b"abc"), 3).unwrap().capacity() <= 66);
 }
 
-/// Reads a raw stream with one `Inflater`: its output, and how often it made the fixed codes.
+/// Reads a raw stream a byte at a time with one `Inflater`: its output, and how often it made the fixed codes.
 fn made_fixed(stream: &str) -> (Vec<u8>, usize) {
     let mut inflater = Inflater::new();
-    inflater.run(&mut hex(stream).as_slice(), &mut 100).unwrap();
+    let mut left = 100;
+    for byte in hex(stream) {
+        inflater.run(&mut &[byte][..], &mut left).unwrap();
+    }
     let mut output = vec![0; inflater.waiting()];
     inflater.take(&mut output);
     assert!(inflater.is_end());
