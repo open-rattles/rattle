@@ -6,6 +6,7 @@
 //! Each guard is tested in one place only, so that a planted bug in it
 //! (`stack/controls.py`) fails exactly one test.
 
+mod collections;
 mod secure;
 mod subscribe;
 #[cfg(unix)]
@@ -50,6 +51,10 @@ fn array(elements: &[Vec<u8>]) -> Vec<u8> {
         out.extend_from_slice(e);
     }
     out
+}
+
+fn args(words: &[&[u8]]) -> Vec<Vec<u8>> {
+    words.iter().map(|word| word.to_vec()).collect()
 }
 
 fn null_array() -> Vec<u8> {
