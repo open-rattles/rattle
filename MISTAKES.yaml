@@ -5,7 +5,7 @@ enforcement:
   a-check-ran-a-file-nobody-owns:
   - test:.github/scripts/test_tree_checks.py::test_every_file_a_check_runs_has_an_owner
   a-hook-failed-without-a-name:
-  - test:.github/scripts/test_pre_push_hook.py::test_a_failed_control_is_named_in_what_the_push_prints
+  - test:.github/scripts/test_pre_push_hook.py::test_a_push_runs_no_test_that_the_whole_check_runs
   - test:.github/scripts/test_ci_controls.py::test_a_push_runs_the_controls_of_what_it_changes_and_the_new_rows
   a-new-field-missed-a-test-that-only-an-on-demand-run-compiles:
   - test:rattle/compiler/backend/tests/pause/src/tests.rt::flat_pauses
@@ -91,7 +91,6 @@ enforcement:
   ci-queue-grew-unbounded:
   - workflow:.github/workflows/ci-sweep.yml::Sweep
   - gate:.github/scripts/ci_queue.py
-  - gate:tools/hooks/pre-push
   - test:.github/scripts/test_pr_closed.py::test_each_group_is_stopped
   - test:.github/scripts/test_pr_closed.py::test_the_sweep_starts_when_a_pull_request_closes
   - test:.github/scripts/test_ci_queue.py::test_a_closed_pull_requests_runs_are_cancelled
@@ -459,7 +458,6 @@ enforcement:
   - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   - gate:tools/hooks/pre-commit
   workflow-group-not-stopped:
-  - gate:tools/hooks/pre-push
   - test:.github/scripts/test_pr_closed.py::test_each_group_is_stopped
   workflow-lint-only-in-ci:
   - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
@@ -474,8 +472,8 @@ lessons:
     guards: [.github/scripts/test_tree_checks.py in the repo checks job]
   a-hook-failed-without-a-name:
     cause: 'The pre-push hook ran every planted bug, 15 minutes and more, on each push that touched one CI file, and threw the output away: a failed push named no control, so the whole run had to be made again to learn which one it was (26 Dec 2026)'
-    prevention: A hook runs what the push changes and prints the last lines of what failed; the repo checks job runs all of it
-    guards: [.github/scripts/test_pre_push_hook.py, .github/scripts/test_ci_controls.py, its planted bug in ci_controls.py]
+    prevention: A hook takes seconds and runs no test that the whole check runs too; tools/check.py shows each failure at the end, and the repo checks job runs all of it again
+    guards: [.github/scripts/test_pre_push_hook.py, .github/scripts/test_ci_controls.py]
   a-new-field-missed-a-test-that-only-an-on-demand-run-compiles:
     cause: '#1949 added a field to the options of the passes. One test crate built the struct field by field, and only the on-demand bootstrap run compiles it, so main carried the error from 25 Dec 2026 and every later bootstrap proof failed after hours on it (#1670)'
     prevention: A test that builds an options struct names only the fields it sets and takes the rest from the usual value (..Options::usual()), so a new field reaches it
@@ -575,7 +573,7 @@ lessons:
   ci-queue-grew-unbounded:
     cause: Every push to main had its own concurrency group and ran every heavy job whatever it changed, code scanning started six jobs for each pull request and push, and pr-closed.yml needed six runners of its own to stop a closed pull request's runs, each of which then still waited for a runner for its always() job; 434 runs stood in the queue and no run of main finished (#793)
     prevention: Stop a closed pull request's runs with no runner (pr-closed.yml only joins the gate's group, ci-sweep.yml cancels the rest through the API and force-cancels a run that still waits), let pushes to main share one group that never cancels a started run, judge a run of main by what main changed since the commit whose ci-ok last passed, and start nothing on a push to any other branch
-    guards: [.github/scripts/test_ci_queue.py and test_pr_closed.py in the repo checks job, .github/workflows/ci-sweep.yml every ten minutes and at each close, tools/hooks/pre-push]
+    guards: [.github/scripts/test_ci_queue.py and test_pr_closed.py in the repo checks job, .github/workflows/ci-sweep.yml every ten minutes and at each close]
   closed-port-by-dropping-a-listener:
     cause: Tests that wanted a port nobody listens on bound port 0, dropped the listener and connected; another test of the same run could be given that port, and then the connection was not refused. free_ports.py let them through, by its free-port-probe comment or because the drop was a line of its own (22 Dec 2026). The local port of a connection held open, used instead, was no closed port either, since Linux can pick it for a connection to that same port, which then connects to itself (three failed runs on 22 and 23 Dec 2026)
     prevention: Connect to port 0, which no socket ever has (CLOSED_PORT in stack/postgres/src/tests.rs), or to port 1 where a URL refuses 0; free_ports.py follows a named listener to its drop, also one that a helper made, and no comment excuses a probe; a test that knocks at a server it has stopped starts it with own_listener (stack/server/src/tests.rs), whose port no bind of port 0 is given
@@ -939,7 +937,7 @@ lessons:
   workflow-group-not-stopped:
     cause: stack-cloud.yml (#206) was added with no entry in pr-closed.yml, and x86-run.yml (fd21adf04) with no concurrency group at all, so test_pr_closed.py failed the repo checks on main
     prevention: Give every workflow that runs on pull requests a concurrency group that keeps one run per pull request; no list is kept in pr-closed.yml any more, since ci-sweep.yml cancels a closed pull request's runs of every workflow
-    guards: [tools/hooks/pre-push runs test_pr_closed.py and test_ci_queue.py when the push touches .github/workflows/, repo checks job in antt.yml]
+    guards: [.github/scripts/test_pr_closed.py and test_ci_queue.py in the repo checks job in antt.yml]
   workflow-lint-only-in-ci:
     cause: '#1129 and the platform gate split $CRATES and $LABELS into words on purpose, unquoted; actionlint''s shellcheck runs only in the repo checks job, which nobody ran before landing, so main failed repo checks and every open pull request with it (22 Dec 2026)'
     prevention: deliberate splitting carries a shellcheck disable=SC2086 line that says why; the pre-commit hook runs actionlint on the staged tree, written to a temporary folder, when a workflow is staged and actionlint is installed

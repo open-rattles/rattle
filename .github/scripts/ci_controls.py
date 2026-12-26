@@ -5,7 +5,7 @@
     python3 -B .github/scripts/ci_controls.py --list    # name them
     python3 -B .github/scripts/ci_controls.py --changed REV
         # only those of the files that differ from REV, and the rows that REV
-        # doesn't have: what the pre-push hook runs. The repo checks job runs all.
+        # doesn't have, for a quick look. The repo checks job runs all.
 
 Each control is (file under .github/, exact text, replacement, test module,
 the one test that must fail, or a tuple of the tests that must all fail when
