@@ -4105,18 +4105,18 @@ def package_root(start):
 
 def doc_crates(package):
     """(name, root file, direct dependencies) of each library crate of a package, by name."""
-    crates = _json_object(package / MANIFEST).get("crates")
-    if type(crates) is not dict:
+    manifest_file = package / MANIFEST
+    manifest = _json_object(manifest_file)
+    if "crates" not in manifest:  # a workspace root or a program's packages have no crates
         return []
+    crates = _crates_table(manifest, manifest_file)
     found = []
     for name in sorted(crates):
-        where = "the crate `%s` of %s" % (name, package / MANIFEST)
-        entry = crates[name] if type(crates[name]) is dict else {}
+        entry, where = _crate_entry(crates, name, manifest_file)
         deps, _ = _crate_deps(entry, where)
         folder = _crate_path(package, entry.get("path", "."), where)
         source_files(folder / "src", package)  # dies on a link or a pipe
-        root = next((folder / "src" / ("lib" + ext) for ext in (".rt", ".rs")
-                     if (folder / "src" / ("lib" + ext)).is_file()), None)
+        root = next((path for kind, path in _crate_roots(folder, where) if kind == "lib"), None)
         if root is not None:
             found.append((name, root, deps))
     return found
@@ -4709,11 +4709,11 @@ def cmd_bench(args):
     chosen = [(n, f) for n, f in targets
               if (not args.bench or any(fnmatch.fnmatchcase(n, w) for w in args.bench))
               and (not args.filter or args.filter in n)]
+    crates = {name: (root, deps) for name, root, deps in doc_crates(package)}
     if not chosen:
         print("cargo rattle: no benchmarks in %s%s" % (
             package, " match %r" % args.filter if args.filter and targets else ""))
         return
-    crates = {name: (root, deps) for name, root, deps in doc_crates(package)}
     compiler = compiler_for_programs(args.compiler, " to build %d benchmark%s"
                                      % (len(chosen), "" if len(chosen) == 1 else "s"))
     unknown = sorted({d for _, _, deps in doc_crates(package) for d in deps
@@ -6295,6 +6295,36 @@ def _crate_path(folder, text, where):
     return folder if text == "." else folder.joinpath(*[p for p in text.split("/") if p != "."])
 
 
+def _crates_table(manifest, manifest_file):
+    """The `crates` object of a manifest, with at least one crate, or die."""
+    crates = manifest.get("crates")
+    if type(crates) is not dict or not crates:
+        die("`crates` of %s has to be an object with at least one crate" % manifest_file)
+    return crates
+
+
+def _crate_entry(crates, name, manifest_file):
+    """The entry of one crate of `crates`, and the phrase that names it, or die."""
+    where = "the crate `%s` of %s" % (name, manifest_file)
+    entry = crates[name]
+    if type(entry) is not dict or not _CRATE_NAME.match(name):
+        die("%s has to be an object, named with lowercase letters, digits and `_`" % where)
+    return entry, where
+
+
+def _crate_roots(folder, where):
+    """[("bin", main), ("lib", lib)] of the roots in a crate's src/, or die when there is not
+    exactly one kind of them."""
+    found = [(kind, folder / "src" / (kind_file + ext))
+             for kind, kind_file in (("bin", "main"), ("lib", "lib")) for ext in (".rt", ".rs")
+             if (folder / "src" / (kind_file + ext)).is_file()]
+    if len({kind for kind, _ in found}) > 1:
+        die("%s has both src/main and src/lib: give the program a crate of its own" % where)
+    if not found:
+        die("%s has no src/main.rt and no src/lib.rt in %s" % (where, folder))
+    return found
+
+
 def _crate_deps(entry, where):
     """The `deps` and `test_deps` of a crate entry, both lists of crate names."""
     deps, test_deps = entry.get("deps", []), entry.get("test_deps", [])
@@ -6305,24 +6335,13 @@ def _crate_deps(entry, where):
 
 
 def _read_crates(project, package, manifest, manifest_file):
-    crates = manifest.get("crates")
-    if type(crates) is not dict or not crates:
-        die("`crates` of %s has to be an object with at least one crate" % manifest_file)
+    crates = _crates_table(manifest, manifest_file)
     for name in sorted(crates):
-        where = "the crate `%s` of %s" % (name, manifest_file)
-        entry = crates[name]
-        if type(entry) is not dict or not _CRATE_NAME.match(name):
-            die("%s has to be an object, named with lowercase letters, digits and `_`" % where)
+        entry, where = _crate_entry(crates, name, manifest_file)
         folder = _crate_path(package.folder, entry.get("path", "."), where)
         deps, test_deps = _crate_deps(entry, where)
         source_files(folder / "src", package.folder)  # dies on a link or a pipe, before anything runs
-        found = [(kind, folder / "src" / (kind_file + ext))
-                 for kind, kind_file in (("bin", "main"), ("lib", "lib")) for ext in (".rt", ".rs")
-                 if (folder / "src" / (kind_file + ext)).is_file()]
-        if len({kind for kind, _ in found}) > 1:
-            die("%s has both src/main and src/lib: give the program a crate of its own" % where)
-        if not found:
-            die("%s has no src/main.rt and no src/lib.rt in %s" % (where, folder))
+        found = _crate_roots(folder, where)
         if name in project.crates:
             die("two crates are named `%s` (%s and %s): a crate is known by its name alone"
                 % (name, project.crates[name].package.name, package.name))

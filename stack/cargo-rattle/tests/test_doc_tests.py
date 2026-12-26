@@ -14,6 +14,7 @@ Run: python3 -m unittest discover -s tests -v
 """
 
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -614,6 +615,54 @@ class Running(unittest.TestCase):
                 self.assertNotIn("Traceback", err)
                 self.assertEqual(self.calls(), [])
 
+    def test_invalid_crates_container_is_refused_before_any_doc_test_runs(self):
+        for label, value in (("null", "null"), ("list", "[]"),
+                             ("text", '"tiny"'), ("number", "5"), ("bool", "true"),
+                             ("empty", "{}")):
+            with self.subTest(container=label):
+                self.lib(("", "assert!(true);"))
+                text = '{"name": "tiny", "version": "0.1.0", "crates": %s}' % value
+                write(self.package, {"Rattle.json": text})
+                self.log.write_text("")
+                code, out, err = self.run_doc()
+                self.assertEqual((code, out), (1, ""), err)
+                self.assertIn("`crates` of", err)
+                self.assertIn("has to be an object with at least one crate", err)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(self.calls(), [])
+
+    def test_invalid_crate_entries_are_refused_before_any_doc_test_runs(self):
+        doc_lib = "/// ```\n/// assert!(true);\n/// ```\npub fn f() {}\n"
+        for label, crates, files, where, detail in (
+                ("number", '{"tiny": 5}', {"src/lib.rt": doc_lib},
+                 "the crate `tiny` of", "has to be an object, named"),
+                ("null", '{"tiny": null}', {"src/lib.rt": doc_lib},
+                 "the crate `tiny` of", "has to be an object, named"),
+                ("list", '{"tiny": []}', {"src/lib.rt": doc_lib},
+                 "the crate `tiny` of", "has to be an object, named"),
+                ("text", '{"tiny": "tiny"}', {"src/lib.rt": doc_lib},
+                 "the crate `tiny` of", "has to be an object, named"),
+                ("bad name", '{"Bad": {"path": ".", "deps": ["std"]}}', {"src/lib.rt": doc_lib},
+                 "the crate `Bad` of", "has to be an object, named"),
+                ("no root", '{"tiny": {"path": ".", "deps": ["std"]}}',
+                 {"src/other.rt": "pub fn f() {}\n"},
+                 "the crate `tiny` of", "has no src/main.rt and no src/lib.rt in"),
+                ("both roots", '{"tiny": {"path": ".", "deps": ["std"]}}',
+                 {"src/lib.rt": doc_lib, "src/main.rt": "fn main() {}\n"},
+                 "the crate `tiny` of", "has both src/main and src/lib")):
+            with self.subTest(entry=label):
+                shutil.rmtree(self.package, ignore_errors=True)
+                write(self.package, {"Rattle.json": '{"name": "tiny", "version": "0.1.0", '
+                                                   '"crates": %s}' % crates, **files})
+                self.log.write_text("")
+                code, out, err = self.run_doc()
+                self.assertEqual((code, out), (1, ""), err)
+                self.assertIn(where, err)
+                self.assertIn(detail, err)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(self.calls(), [])
+
+
     def test_the_other_crates_of_the_package_are_built_first(self):
         write(self.package, {
             "Rattle.json": '{"name": "tiny", "version": "0.1.0", "crates": {'
@@ -680,6 +729,22 @@ class AfterTheTargets(unittest.TestCase):
             code, out, err = run_cargo_rattle("test")
         self.assertEqual((code, out), (1, ""))
         self.assertIn("`test_deps` of the crate `tiny`", err)
+
+    def test_malformed_crates_are_refused_before_bazel_runs(self):
+        for crates, where, detail in (
+                ("[]", "`crates` of", "has to be an object with at least one crate"),
+                ("{}", "`crates` of", "has to be an object with at least one crate"),
+                ('{"tiny": 5}', "the crate `tiny` of", "has to be an object, named"),
+                ('{"Bad": {"path": "."}}', "the crate `Bad` of", "has to be an object, named")):
+            with self.subTest(crates=crates):
+                text = MANIFEST.replace('{"tiny": {"path": ".", "deps": ["std"]}}', crates)
+                write(self.root, {"Rattle.json": text})
+                cargo_rattle.run_bazel = lambda *args, **more: self.fail("Bazel ran")
+                with _cwd(self.root):
+                    code, out, err = run_cargo_rattle("test")
+                self.assertEqual((code, out), (1, ""), err)
+                self.assertIn(where, err)
+                self.assertIn(detail, err)
 
 
 REAL = os.environ.get("RATTLE_COMPILER")
