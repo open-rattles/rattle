@@ -26,6 +26,8 @@
 //!   layout RFC 9562 defines. `GeneratorV7` returns strictly
 //!   increasing UUIDs within one millisecond and when the clock goes
 //!   back.
+//! - `new_v5` is deterministic: the same namespace UUID and name bytes
+//!   always give the same UUID, via SHA-1 (RFC 9562).
 //! - Ordering is byte order: `u1 < u2` exactly when `u1.as_bytes() <
 //!   u2.as_bytes()`.
 
@@ -78,12 +80,53 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl AsRef<Uuid> for Uuid {
+    fn as_ref(&self) -> &Uuid {
+        self
+    }
+}
+
+
+
 impl Uuid {
     /// The nil UUID: all zero bits (RFC 9562).
     pub const NIL: Uuid = Uuid([0; 16]);
 
     /// The max UUID: all one bits.
     pub const MAX: Uuid = Uuid([0xFF; 16]);
+
+    /// The namespace for DNS names (RFC 9562, section 6.6):
+    /// `6ba7b810-9dad-11d1-80b4-00c04fd430c8`.
+    pub const NAMESPACE_DNS: Uuid = Uuid([
+        0x6b, 0xa7, 0xb8, 0x10, 0x9d, 0xad, 0x11, 0xd1,
+        0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8,
+    ]);
+    /// The namespace for URLs (RFC 9562, section 6.6):
+    /// `6ba7b811-9dad-11d1-80b4-00c04fd430c8`.
+    pub const NAMESPACE_URL: Uuid = Uuid([
+        0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1,
+        0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8,
+    ]);
+    /// The namespace for object identifiers (RFC 9562, section 6.6):
+    /// `6ba7b812-9dad-11d1-80b4-00c04fd430c8`.
+    pub const NAMESPACE_OID: Uuid = Uuid([
+        0x6b, 0xa7, 0xb8, 0x12, 0x9d, 0xad, 0x11, 0xd1,
+        0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8,
+    ]);
+    /// The namespace for X.500 distinguished names (RFC 9562, section 6.6):
+    /// `6ba7b814-9dad-11d1-80b4-00c04fd430c8`.
+    pub const NAMESPACE_X500: Uuid = Uuid([
+        0x6b, 0xa7, 0xb8, 0x14, 0x9d, 0xad, 0x11, 0xd1,
+        0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8,
+    ]);
+    /// Short alias for [`Uuid::NAMESPACE_DNS`].
+    pub const DNS: Uuid = Uuid::NAMESPACE_DNS;
+    /// Short alias for [`Uuid::NAMESPACE_URL`].
+    pub const URL: Uuid = Uuid::NAMESPACE_URL;
+    /// Short alias for [`Uuid::NAMESPACE_OID`].
+    pub const OID: Uuid = Uuid::NAMESPACE_OID;
+    /// Short alias for [`Uuid::NAMESPACE_X500`].
+    pub const X500: Uuid = Uuid::NAMESPACE_X500;
 
     /// The UUID from its 16 bytes, in big-endian order.
     pub fn from_bytes(bytes: [u8; 16]) -> Uuid {
@@ -211,6 +254,45 @@ impl Uuid {
     pub fn new_v7(unix_ts_ms: u64, random: [u8; 10]) -> Uuid {
         let ts = unix_ts_ms & 0x0000_FFFF_FFFF_FFFF;
         Uuid::from_parts(ts, random_to_parts(random))
+    }
+
+    /// Version 5 (name based, SHA-1) from a namespace UUID and the
+    /// name's bytes (RFC 9562). The same namespace and name always give
+    /// the same UUID. Pure, so a test can name the inputs.
+    pub fn new_v5<N, M>(namespace: N, name: M) -> Uuid
+    where
+        N: AsRef<Uuid>,
+        M: AsRef<[u8]>,
+    {
+        let namespace = namespace.as_ref();
+        let name = name.as_ref();
+        let mut message = Vec::with_capacity(16 + name.len());
+        message.extend_from_slice(namespace.as_bytes());
+        message.extend_from_slice(name);
+        let digest = crypto::sha1::sha1(&message);
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0F) | 0x50;
+        bytes[8] = bytes[8] & 0x3F | 0x80;
+        Uuid(bytes)
+    }
+
+    /// Alias for [`Uuid::new_v5`].
+    pub fn new_v5_from_name<N, M>(namespace: N, name: M) -> Uuid
+    where
+        N: AsRef<Uuid>,
+        M: AsRef<[u8]>,
+    {
+        Self::new_v5(namespace, name)
+    }
+
+    /// Alias for [`Uuid::new_v5`].
+    pub fn new_v5_from_bytes<N, M>(namespace: N, name: M) -> Uuid
+    where
+        N: AsRef<Uuid>,
+        M: AsRef<[u8]>,
+    {
+        Self::new_v5(namespace, name)
     }
 
     /// A UUIDv7 from its parts: the 48-bit Unix time in milliseconds and
@@ -343,6 +425,24 @@ impl Default for GeneratorV7 {
         GeneratorV7::new()
     }
 }
+
+/// The namespace for DNS names (RFC 9562, section 6.6).
+pub const NAMESPACE_DNS: Uuid = Uuid::NAMESPACE_DNS;
+/// The namespace for URLs (RFC 9562, section 6.6).
+pub const NAMESPACE_URL: Uuid = Uuid::NAMESPACE_URL;
+/// The namespace for object identifiers (RFC 9562, section 6.6).
+pub const NAMESPACE_OID: Uuid = Uuid::NAMESPACE_OID;
+/// The namespace for X.500 distinguished names (RFC 9562, section 6.6).
+pub const NAMESPACE_X500: Uuid = Uuid::NAMESPACE_X500;
+
+/// Short alias for [`NAMESPACE_DNS`].
+pub const DNS: Uuid = Uuid::NAMESPACE_DNS;
+/// Short alias for [`NAMESPACE_URL`].
+pub const URL: Uuid = Uuid::NAMESPACE_URL;
+/// Short alias for [`NAMESPACE_OID`].
+pub const OID: Uuid = Uuid::NAMESPACE_OID;
+/// Short alias for [`NAMESPACE_X500`].
+pub const X500: Uuid = Uuid::NAMESPACE_X500;
 
 #[cfg(test)]
 mod tests;

@@ -500,6 +500,28 @@ fn the_version_7_vector_of_appendix_a_is_built_from_its_fields() {
     assert_eq!(uuid.to_string(), "017f22e2-79b0-7cc3-98c4-dc0c0c07398f");
 }
 
+/// Version 5 from the RFC 9562 appendix A.4 example: the DNS namespace and
+/// the name "www.example.com".
+#[test]
+fn version5_from_the_appendix_a_example() {
+    let ns = Uuid::parse("6ba7b810-9dad-11d1-80b4-00c04fd430c8").unwrap();
+    let u = Uuid::new_v5(&ns, b"www.example.com");
+    assert_eq!(u.to_string(), "2ed6657d-e927-568b-95e1-2665a8aea6a2");
+    assert_eq!(u.version(), 5);
+    assert_eq!(u.variant(), Variant::Rfc9562);
+    // The same inputs give the same UUID.
+    assert_eq!(Uuid::new_v5(Uuid::NAMESPACE_DNS, "www.example.com"), u);
+}
+
+/// The four namespaces of RFC 9562 are the constants of the crate.
+#[test]
+fn the_four_namespaces_are_the_rfc_values() {
+    assert_eq!(Uuid::NAMESPACE_DNS.to_string(), "6ba7b810-9dad-11d1-80b4-00c04fd430c8");
+    assert_eq!(Uuid::NAMESPACE_URL.to_string(), "6ba7b811-9dad-11d1-80b4-00c04fd430c8");
+    assert_eq!(Uuid::NAMESPACE_OID.to_string(), "6ba7b812-9dad-11d1-80b4-00c04fd430c8");
+    assert_eq!(Uuid::NAMESPACE_X500.to_string(), "6ba7b814-9dad-11d1-80b4-00c04fd430c8");
+}
+
 /// The generator keeps the low 48 bits of a time, as `new_v7` does: one
 /// past them does not count as later.
 #[test]
