@@ -234,7 +234,8 @@ class Gate(Judging):
                      "antt/crates/.cargo/config.toml", "docs/requirements-dev.txt", "docs/Makefile",
                      "docs/conftest.py", "docs/Containerfile"):
             verdict, reasons = self.judge({name: "x = 1\n"}, checks=LANDED_CHECKS)
-            self.assertEqual((verdict, reasons), ("hold", ["build-file"]), name)
+            dotted = ["path"] if any(part.startswith(".") for part in name.split("/")) else []
+            self.assertEqual((verdict, reasons), ("hold", ["build-file", *dotted]), name)
 
     def test_too_many_files_is_held(self):
         files = self.repo.change({f"docs/f{i}.md": "a\n" for i in range(POLICY["max_files"] + 1)})
@@ -301,9 +302,16 @@ class Gate(Judging):
                          ("auto", []))
 
     def test_bad_path_names_are_held(self):
-        for name in ("docs/-rf.md", "docs/.gitattributes", "docs/caf\u00e9.md"):
+        for name in ("docs/-rf.md", "docs/.gitattributes", "docs/caf\u00e9.md", "docs/.rc", "docs/.tool.json",
+                     "rattle/examples/.tool/settings.json", "docs/.github/a.yml"):
             verdict, reasons = self.judge({name: "a\n"})
             self.assertEqual((verdict, reasons), ("hold", ["path"]), name)
+
+    def test_a_file_of_instructions_is_held_below_the_root(self):
+        for name in ("docs/CLAUDE.md", "docs/AGENTS.md", "docs/x/agents.md", "rattle/examples/Claude.local.md",
+                     "docs/skills/x/SKILL.md"):
+            self.assertEqual(self.judge({name: "a\n"}), ("hold", ["guidance"]), name)
+        self.assertEqual(self.judge({"docs/claude.txt": "a\n", "docs/about-agents.md": "a\n"}), ("auto", []))
 
     def test_case_clash_is_a_bad_path(self):
         # Checked directly: a case-insensitive test machine cannot hold both names.

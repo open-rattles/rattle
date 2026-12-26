@@ -629,6 +629,12 @@ CONTROLS = [
     # A lesson loses the test that guards it, and nobody looks.
     (G, "    if path in SHARED_LISTS and removed_lines(f):\n", "    if False:\n",
      "test_automerge_gate", "test_a_lesson_that_loses_its_guard_is_held"),
+    # The gate holds only the dot names of git.
+    (G, 'low.startswith(".") and path.split("/")[0] != ".github"', 'low.startswith(".git") and low != ".github"',
+     "test_automerge_gate", ("test_bad_path_names_are_held", "test_each_build_file_name_is_held")),
+    # A file of instructions below the root is not held.
+    (G, '        out.add("guidance")\n', "        pass\n",
+     "test_automerge_gate", "test_a_file_of_instructions_is_held_below_the_root"),
     # A check that passed hides the failure of another run of the same name.
     (G, 'return [c for c in checks if c.get("conclusion") != "cancelled"', 'return [c for c in checks if c.get("conclusion") == "success"',
      "test_automerge_gate", "test_a_newer_run_of_that_name_does_not_hide_a_failure"),
