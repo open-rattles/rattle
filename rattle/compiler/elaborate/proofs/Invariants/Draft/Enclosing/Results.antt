@@ -29,7 +29,7 @@ draft-enclosing-results-impl-Draft-result_before = record {
 abbrev pub draft-enclosing-results-impl-Draft-scope_results :
     draft-enclosing-results-impl-Draft-scope_results-given {0}
 draft-enclosing-results-impl-Draft-scope_results = record {
-  loop-results = λ now.
+  results = λ now.
       Edits now.self-initial.old now.self.old
       × Extends now.cx-initial.old.types now.cx.old.types
       × Fits now.cx.old.types now.self.old;

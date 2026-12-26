@@ -81,7 +81,7 @@ impl Draft {
             × Fits cx.new.types self.new
         }
     {
-        let Some((Op::Call(place, callee, args), span, name)) = self.op(position) else {
+        let Some((Op::Call(place, ..), span, name)) = self.op(position) else {
             return;
         };
         let Some((Op::Close(_), _, _)) = self.op(position + 1) else {
@@ -110,10 +110,20 @@ impl Draft {
         let result = self.declare(scope, unnamed(span), ty);
         self.mark(result, Use::Written);
         self.mark(result, Use::Moved);
-        self.replace_plain(position, Op::Call(result, callee, args), span, Name::None);
+        self.give_to(position, result);
         let value = Rvalue::Value(Value::Move(result));
         self.insert_plain(position + 2, Op::Assign(place, value), span, name);
         self.add_scope(position + 2, end + 1, declared, span);
+    }
+
+    /// The call at this position fills another place, which has no name.
+    fn give_to(&mut self, position: usize, target: Place)
+        requires { Has self.old target }
+        ensures { Edits self.old self.new × (self.new.ops ≡ self.old.ops) }
+    {
+        if let Some((Op::Call(_, callee, args), span, _)) = self.op(position) {
+            self.replace_plain(position, Op::Call(target, callee, args), span, Name::None);
+        }
     }
 
     /// Where the scope starts that holds the statement whose own scope is the innermost at `position`.
