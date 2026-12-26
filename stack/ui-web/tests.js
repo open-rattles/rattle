@@ -347,6 +347,8 @@ function initial_edits_follow_input_rules() {
     const memory = new WebAssembly.Memory({initial: 1});
     const bytes = new Uint8Array(memory.buffer);
     const values = [];
+    let notified = false;
+    root.addEventListener("window-change", () => { notified = true; });
     let length;
     const stop = mount(host, {
         memory,
@@ -360,6 +362,7 @@ function initial_edits_follow_input_rules() {
         },
         ui_stop() {},
     }, {hydrate: editedFields});
+    check(!notified, "no window-change for an adapter without ui_environment");
     check(values.join("|") === "|tea|my draft" && fields[0].value === "my draft", "pending draft");
     check(fields.slice(1).every(field => field.value === ""), "no draft after rebinding");
     stop();
@@ -431,10 +434,13 @@ function controlled_profile(host, wasm) {
         region.selectedIndex = region.length - 1;
         notes.value = "Draft";
         check(editedFields(host).length === 5, "one edit per early control");
+        let notesAtChange;
+        page.addEventListener("window-change", () => { notesAtChange = page.elements.notes.defaultValue; });
         stop = mount(host, client, {hydrate, report() {}});
         const kept = change === "same" || change === "moved";
         const expected = ["Early", true, kept ? "team" : "personal", kept ? "us" : "eu",
                           change === "same" ? "Draft" : ""];
+        check(notesAtChange === expected[4], "window-change follows replay of the last field: " + change);
         check(submit(page) === expected.join(" | "), "early edits: " + change);
         stop();
     }
@@ -517,6 +523,54 @@ async function custom_elements_in_and_out(wasm) {
     first.remove();
     await Promise.resolve();
     check(!instances[0].ui_bytes(1) && instances[1].ui_bytes(1), "removing an element stops only its app");
+
+    // Issue #1714: a failed load says ui-error, and a later connect tries again.
+    const flakyAttempts = [];
+    const loadError = new Error("the module did not load");
+    let failNext = true;
+    define("rattle-flaky", async () => {
+        flakyAttempts.push(failNext ? "failed" : "loaded");
+        if (failNext) {
+            failNext = false;
+            throw loadError;
+        }
+        return new WebAssembly.Instance(wasm).exports;
+    });
+    const waitFor = (target, type, message) => new Promise((done, fail) => {
+        const timer = setTimeout(() => {
+            target.removeEventListener(type, listener);
+            fail(new Error(message));
+        }, 1000);
+        function listener(event) {
+            clearTimeout(timer);
+            done(event);
+        }
+        target.addEventListener(type, listener, {once: true});
+    });
+    const flaky = document.createElement("rattle-flaky");
+    const flakyHolder = document.createElement("section");
+    flakyHolder.append(flaky);
+    let flakyErrors = 0, flakyReady = 0, flakyDetail;
+    flaky.addEventListener("ui-error", event => {
+        flakyErrors++;
+        flakyDetail = event.detail;
+    });
+    flaky.addEventListener("ui-ready", () => flakyReady++);
+    const failed = waitFor(flaky, "ui-error", "no ui-error after a failed load");
+    document.body.append(flakyHolder);
+    await failed;
+    check(flakyDetail === loadError &&
+          flakyErrors === 1 && flakyReady === 0 && flakyAttempts.join(",") === "failed" &&
+          !flaky.shadowRoot.firstElementChild,
+          "a failed load says ui-error once and leaves the element empty");
+    flakyHolder.remove();
+    const loaded = waitFor(flaky, "ui-ready", "no ui-ready after a later connect");
+    document.body.append(flakyHolder);
+    await loaded;
+    check(flakyErrors === 1 && flakyReady === 1 && flakyAttempts.join(",") === "failed,loaded" &&
+          flaky.shadowRoot.firstElementChild, "a later connect retries after ui-error");
+    flakyHolder.remove();
+    await Promise.resolve();
     holder.remove();
 }
 
@@ -989,6 +1043,93 @@ function the_app_speaks_the_browsers_languages(wasm) {
         check(host.childNodes.length === 0, "a stopped app hears nothing");
     } finally {
         delete navigator.languages;
+        host.remove();
+    }
+}
+
+function the_app_follows_the_window_and_the_users_preferences(host, wasm) {
+    const shown = () => host.textContent;
+    const dark = "(prefers-color-scheme: dark)", calm = "(prefers-reduced-motion: reduce)";
+    const matches = new Map([[dark, true], [calm, true]]);
+    const matchMedia = window.matchMedia;
+    const size = ["innerWidth", "innerHeight"].map(name => [name, Object.getOwnPropertyDescriptor(window, name)]);
+    const setSize = (width, height) => {
+        Object.defineProperty(window, "innerWidth", {value: width, configurable: true});
+        Object.defineProperty(window, "innerHeight", {value: height, configurable: true});
+    };
+    setSize(800, 600);
+    const boxes = new Map();
+    window.matchMedia = query => {
+        const box = new EventTarget();
+        Object.defineProperty(box, "matches", {get: () => matches.get(query) ?? false});
+        boxes.set(query, box);
+        return box;
+    };
+    const change = query => boxes.get(query).dispatchEvent(new Event("change"));
+    const instance = new WebAssembly.Instance(wasm).exports;
+    let reports = 0, changes = 0;
+    const app = {...instance, ui_environment(...values) {
+        reports++;
+        instance.ui_environment(...values);
+    }};
+    host.addEventListener("window-change", () => changes++, true);
+    try {
+        const text = host.querySelector("output").firstChild;
+        check(shown() === "400 by 600, narrow, turned 0, light, moving", "the server layout: " + shown());
+        const detach = mount(host, app, {hydrate, report: (_, why) => { throw new Error(why); }});
+        check(shown() === "800 by 600, wide, turned 1, dark, still", "the hydrated layout: " + shown());
+        check(host.querySelector("output").firstChild === text, "hydration updated the server's text node in place");
+        check(reports === 1 && changes === 1, "one report and one notification on hydration");
+        window.dispatchEvent(new Event("resize"));
+        check(reports === 1 && changes === 1, "no duplicate after hydration");
+        detach();
+
+        matches.set(dark, false);
+        matches.set(calm, false);
+        reports = changes = 0;
+        const stop = mount(host, app);
+        check(shown() === "800 by 600, wide, turned 0, light, moving", "the first frame: " + shown());
+        check(reports === 1 && changes === 0, "a fresh app needs no notification");
+
+        // A resize moves the size, and the query only when it changes.
+        setSize(400, 600);
+        window.dispatchEvent(new Event("resize"));
+        check(shown() === "400 by 600, narrow, turned 1, light, moving", "a resize: " + shown());
+        window.dispatchEvent(new Event("resize"));
+        check(shown() === "400 by 600, narrow, turned 1, light, moving", "the same values again change nothing");
+        check(reports === 2 && changes === 1, "the repeated resize sent neither a report nor an event");
+
+        // A preference change arrives as a change of its media query.
+        matches.set(dark, true);
+        change(dark);
+        check(shown() === "400 by 600, narrow, turned 1, dark, moving", "dark: " + shown());
+        matches.set(calm, true);
+        change(calm);
+        check(shown() === "400 by 600, narrow, turned 1, dark, still", "still: " + shown());
+
+        // Back to wide wakes the query again.
+        setSize(900, 700);
+        window.dispatchEvent(new Event("resize"));
+        check(shown() === "900 by 700, wide, turned 2, dark, still", "wide again: " + shown());
+
+        const beforeStop = reports;
+        stop();
+        check(host.childNodes.length === 0, "a stopped app is gone");
+        setSize(300, 500);
+        window.dispatchEvent(new Event("resize"));
+        check(reports === beforeStop, "a stopped app hears no resize");
+        for (const query of [dark, calm]) {
+            matches.set(query, false);
+            change(query);
+            check(reports === beforeStop, "a stopped app hears no change to " + query);
+        }
+        check(!app.ui_has_environment(), "the stopped instance has no environment");
+    } finally {
+        window.matchMedia = matchMedia;
+        for (const [name, descriptor] of size) {
+            if (descriptor) Object.defineProperty(window, name, descriptor);
+            else delete window[name];
+        }
         host.remove();
     }
 }

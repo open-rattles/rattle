@@ -27,6 +27,7 @@ body:
     OPERATIONS.yaml: How the site and upstream sync run, each rule bound to its check.
     PRIVACY.yaml: What the site keeps and sends about a visitor (nothing), each rule bound to its check.
     README.yaml: The project in short, and where to start reading.
+    .coderabbit.yaml: Settings of CodeRabbit, whose review is advice only.
     FOLDER.yaml: The repository's identity and top-level layout.
     FIXLOG.yaml: Fixes that landed, what broke and why, newest first.
     RELEASE_NOTES.yaml: One entry per release tag, newest first.

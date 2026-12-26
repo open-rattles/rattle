@@ -188,6 +188,16 @@ class Merged(unittest.TestCase):
             self.assertIn(f"FAILED   not both\nparents {main} {self.topic}", said)
         self.assertEqual((self.git("status", "--porcelain"), self.git("rev-parse", "HEAD")), (before, main))
 
+    def test_a_pull_request_is_compared_with_the_main_it_is_merged_with(self):
+        old = self.git("rev-parse", "main")
+        main = self.commit("c", "1\n")
+        self.git("merge", "-q", "--no-ff", "-m", "m", self.topic)
+        self.assertEqual(T.newest_base(old, self.root, "pull_request"), main)
+        # A push to main brings all that is new since the last one, and a head that is no merge stays.
+        self.assertEqual(T.newest_base(old, self.root, "push"), old)
+        self.git("switch", "-q", "topic")
+        self.assertEqual(T.newest_base(old, self.root, "pull_request"), old)
+
     def test_only_a_reviewed_head_runs_its_own_scripts(self):
         self.git("switch", "-q", "topic")
         head = self.commit(".github/scripts/a.py", "import sys\nsys.exit('mine')\n")

@@ -45,3 +45,4 @@ An RFC may be written by a person, an agent, or both. The rules in [CONTRIBUTING
 | [1245](1245-environment-changes.md) | `set_var` and `remove_var` | Accepted |
 | [1309](1309-overflow-diagnostic.md) | A shared overflow diagnostic | Accepted |
 | [1542](1542-orm.md) | An ORM for the stack | Accepted |
+| [1604](1604-process-spawn.md) | How a program starts another one | Accepted |

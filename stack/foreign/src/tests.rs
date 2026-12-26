@@ -346,6 +346,54 @@ mod prng {
 }
 
 #[cfg(windows)]
+#[test]
+fn webview_origin_and_content_type_guards() {
+    use crate::webview::{origin_of, valid_content_type};
+    assert_eq!(origin_of("app://localhost/index.html"), "app://localhost");
+    assert_eq!(origin_of("app://localhost?mode=1"), "app://localhost");
+    assert_eq!(origin_of("app://localhost#top"), "app://localhost");
+    assert!(valid_content_type("text/html; charset=utf-8"));
+    assert!(valid_content_type("text/plain\t; charset=utf-8"));
+    for bad in ["text/plain\r\nCache-Control: public", "text/plain\nX: 1", "text/plain\0", "text/\x0bplain", "text/\x7f"] {
+        assert!(!valid_content_type(bad), "{bad:?}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn webview_missing_body_is_empty_and_read_failure_is_refused() {
+    use crate::webview::{read_all, read_request_body};
+    assert_eq!(read_request_body::<()>(None, |_| None), Some(Vec::new()));
+    assert_eq!(read_request_body(Some(b"hello".as_slice()), |b| Some(b.to_vec())), Some(b"hello".to_vec()));
+    assert_eq!(read_request_body(Some(()), |_| None), None);
+
+    // Multi-chunk body ending at EOF (`got == 0`) succeeds.
+    let chunks: &[&[u8]] = &[b"hel", b"lo", b""];
+    let mut i = 0;
+    let got = read_all(|buf| {
+        let chunk = chunks[i];
+        i += 1;
+        buf[..chunk.len()].copy_from_slice(chunk);
+        (0, chunk.len())
+    });
+    assert_eq!(got, Some(b"hello".to_vec()));
+
+    // A read error after partial bytes returns `None` instead of a truncated body.
+    let mut step = 0;
+    let failed = read_all(|buf| {
+        step += 1;
+        if step == 1 {
+            buf[..3].copy_from_slice(b"abc");
+            (0, 3)
+        } else {
+            (-1, 0)
+        }
+    });
+    assert_eq!(failed, None);
+    assert_eq!(read_request_body(Some(()), |_| failed), None);
+}
+
+#[cfg(windows)]
 mod windows_kit;
 
 #[cfg(windows)]
