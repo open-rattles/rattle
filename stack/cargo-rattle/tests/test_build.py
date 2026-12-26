@@ -24,6 +24,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -997,6 +998,17 @@ class Build(Base):
                 self.assertEqual(code, 0, out + err)
                 self.assertTrue((folder / "target/packages/extra-1.2.3/src/lib.rt").is_file())
 
+    def test_a_panic_message_is_found_in_one_pass_as_the_pattern_finds_it(self):
+        for text in ("", "panicked", "panicked: x", "the thread 'main' panicked at a.rt:1:2:\nboom\n", "a panicked at b:\n",
+                     "panicked at a.rt:1:2:", "panicked at b\n:\n", "panicked at b: c\n", "a:\npanicked at b\n",
+                     "panicked at a:\r\n", "panicked at :\n"):
+            with self.subTest(text):
+                self.assertEqual(cargo_rattle._tells_of_a_panic(text), bool(cargo_rattle._PANIC_ANYWHERE.search(text)))
+        # A quadratic search takes minutes for this one.
+        started = time.monotonic()
+        self.assertFalse(cargo_rattle._tells_of_a_panic("panicked at " * 100_000))
+        self.assertLess(time.monotonic() - started, 5)
+
     def test_an_archive_from_archives_has_to_pass_the_checks_of_a_downloaded_one(self):
         entry = self.packed("1.2.3", "pub fn good() {}\n")
         entry["url"] = "https://example.com/extra-1.2.3.zip"
@@ -1132,7 +1144,8 @@ class Run(Base):
         self.assertEqual(code, 3)
         self.assertEqual((folder / "target/debug/args.txt").read_text().strip(), "a b c")
         self.assertIn("Running `target/debug/hello`", err)
-        self.assertIn("process didn't exit successfully: `target/debug/hello` (exit status: 3)", err)
+        self.assertTrue(err.endswith("error: process didn't exit successfully: `target/debug/hello` "
+                                     "(exit status: 3)\n"), err)
 
     def test_a_program_that_succeeds_prints_no_error_and_a_second_run_builds_nothing(self):
         folder = self.project()
@@ -1148,6 +1161,23 @@ class Run(Base):
         code, _, err = self.run_in(folder, "run", "--compiler", str(self.compiler))
         self.assertEqual(code, 101)
         self.assertIn("(signal: 11, SIGSEGV)", err)
+        self.assertNotIn("runtime limit", err)
+
+    def test_a_silent_sigtrap_has_a_separate_runtime_limit_note(self):
+        folder = self.project()
+        self.fake.program_text = "ulimit -c 0; kill -TRAP $$"
+        code, _, err = self.run_in(folder, "run", "--compiler", str(self.compiler))
+        self.assertEqual(code, 101)
+        self.assertIn("(signal: 5, SIGTRAP)\nnote: if no panic message is printed above, the program "
+                      "probably ran out of stack or heap or hit another runtime limit.", err)
+        self.assertTrue(err.endswith("A call to breakpoint() can also cause SIGTRAP.\n"), err)
+
+    def test_only_exit_133_gets_no_note(self):
+        self.fake.program_text = "exit 133"
+        code, _, err = self.run_in(self.project("exitcode"), "run", "--compiler", str(self.compiler))
+        self.assertEqual(code, 133)
+        self.assertIn("exit status: 133", err)
+        self.assertNotIn("runtime limit", err)
 
     def test_run_with_lib_is_refused(self):
         folder = self.project()
