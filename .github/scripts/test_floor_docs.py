@@ -43,6 +43,20 @@ class FloorDocs(unittest.TestCase):
         self.assertEqual(said(["workflow:w.yml::Build"]), [])
         self.assertEqual(said(["workflow:w.yml::Publish"], "GITHUB_TOKEN"), [])
 
+    def test_a_secret_from_the_env_of_the_job_or_the_workflow_counts(self):
+        secret, plain = "${{ secrets.DEPLOY }}", "words"
+        def said(top="words", job="words", own="", name="Publish", ref="Publish"):
+            root = tree("enforcement:\n  a-rule:\n  - workflow:w.yml::" + ref + "\nbody:\n  a-rule: Words.\n")
+            (root / "w.yml").write_text(
+                f"on: push\nenv:\n  TOP: {top}\n\njobs:\n  other:\n    env:\n      JOB: {secret}\n    steps:\n      - name: Else\n        run: x\n"
+                f"  a:\n    env:\n      JOB: {job}\n    steps:\n      - id: p\n        name: {name}\n{own}        run: put $TOP $JOB\n")
+            return floor_docs.check(required=(), root=root)
+        self.assertEqual(said(), [])
+        self.assertEqual(len(said(top=secret)), 1)
+        self.assertEqual(len(said(job=secret)), 1)
+        self.assertEqual(len(said(job=secret, name='"Publish: it"', ref="Publish: it")), 1)
+        self.assertEqual(said(job=secret, own=f"        env:\n          JOB: {plain}\n"), [])
+
     def test_a_rule_with_no_check_is_refused(self):
         p = floor_docs.check(required=(), root=tree(GOOD + "  other: More words.\n"))
         self.assertEqual(len(p), 1)

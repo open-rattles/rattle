@@ -141,7 +141,8 @@ class Plan(unittest.TestCase):
     def test_a_sentence_that_waits_on_a_closed_issue_is_found(self):
         # stack/log said it had no random source "yet" (#242) for days after stack/crypto had one.
         for text in ("There is no random source yet ([#40](https://example.org/40)).", "Tracking: #40.",
-                     "This is\ntracked in\n#40.", "| a | not a check yet: #40 |", "It fails until #40."):
+                     "This is\ntracked in\n#40.", "Not yet: see openrattleorg/rattle#40.",
+                     "Not yet, see [this](https://github.com/openrattleorg/rattle/issues/40).", "| a | not a check yet: #40 |", "It fails until #40."):
             with self.subTest(text=text):
                 found = self.prose("stack/log/README.md", text)
                 self.assertEqual(len(found), 1, found)
@@ -150,6 +151,7 @@ class Plan(unittest.TestCase):
 
     def test_a_sentence_that_only_names_a_closed_issue_is_fine(self):
         for text in ("Issue: #40.", "Added in #40. It is not proved yet.", "Not yet: see other/repo#40.",
+                     "Not yet: see [their #40](https://github.com/other/repo/issues/40).",
                      "```\nnot yet #40\n```\n", "Runs nobody waits for are cancelled (#40)."):
             with self.subTest(text=text):
                 self.assertEqual(self.prose("a.md", text), [])
@@ -179,6 +181,32 @@ class Plan(unittest.TestCase):
             (root / "x").write_text("")
             self.assertEqual(plan.probe_problems(root),
                              ["TODO.yaml: item a-chore is done, its done_when command passes: delete the row"])
+
+    def test_a_probe_that_does_not_end_is_told_and_the_next_one_runs(self):
+        slow = TODO.replace("test -f x", "sleep 9")
+        second = TODO[TODO.index("- id: a-chore"):].replace("a-chore", "b-chore").replace("test -f x", "true")
+        with TemporaryDirectory() as d, mock.patch.object(plan, "PROBE_SECONDS", 0.2):
+            found = plan.probe_problems(written(d, TODO_yaml=slow + second))
+        self.assertEqual(len(found), 2, found)
+        self.assertIn("item a-chore: its done_when command did not end", found[0])
+        self.assertIn("item b-chore is done", found[1])
+
+    def test_a_pointer_to_a_number_that_is_no_issue_is_refused(self):
+        with TemporaryDirectory() as d:
+            root = written(d)
+            self.assertEqual(plan.problems(root, known={10, 20, 40, 50}), [])  # the chore may name a pull request
+            found = plan.problems(root, known={10, 20, 50})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("open-row points at #40, which is no issue", found[0])
+
+    def test_a_full_snapshot_of_the_issues_proves_no_number_missing(self):
+        with TemporaryDirectory() as d, mock.patch.object(plan, "ROOT", written(d)), mock.patch.dict("os.environ", PR_BODY=""), \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            rows = Path(d) / "issues.json"
+            rows.write_text('[{"number": 10, "state": "OPEN"}]')
+            self.assertEqual(plan.main(["--check", "--issues", str(rows)]), 1)
+            with mock.patch.object(plan, "ISSUES_READ", 1):
+                self.assertEqual(plan.main(["--check", "--issues", str(rows)]), 0)
 
     def test_closing_keywords(self):
         self.assertEqual(plan.closes("Fixes #1, #2 and #3. resolved: #4\nCLOSED openrattleorg/rattle#5"), {1, 2, 3, 4, 5})

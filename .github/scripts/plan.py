@@ -30,6 +30,8 @@ What it refuses:
     waiting ruling in OPTIMIZE.yaml that points at an issue which is closed, or which this pull request closes.
     Thirteen open rows pointed at closed issues on 22 Dec 2026: the work was
     done or dropped, the issue was closed, and the row still said "No"
+  - with --issues: a goal, an open row or a waiting ruling that points at a
+    number which is no issue of ours (a pull request's, or a slip)
   - with --issues: a sentence in a document or a workflow's comment that says
     something is not done yet, and gives as its reason an issue that is closed
   - with --tags FILE (one tag a line): an entry of RELEASE_NOTES.yaml for a
@@ -60,7 +62,11 @@ CLOSING = re.compile(r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+((
 NUMBER = re.compile(r"#(\d+)")
 # Words that say something is still to come. "Issue: #12" stays true when the issue closes; "Tracking: #12" does not.
 NOT_YET = re.compile(r"(?i)\bnot? (?:[^.;]* )?yet\b|\buntil\b|\btracking:|\btracked (?:in|by|as|#)|\bpending\b|\bwhen it lands\b|(?<!nobody )\bwaits for\b")
-OUR_ISSUE = re.compile(r"(?<![\w/])#(\d+)")  # upstream-owner/repo#12 is another repository's
+# "#12", "openrattleorg/rattle#12" and a link to our issue 12; upstream-owner/repo#12 is another repository's.
+OUR_ISSUE = re.compile(r"(?:(?<![\w/])(?:openrattleorg/rattle)?#|github\.com/openrattleorg/rattle/issues/)(\d+)")
+OTHER_LINK = re.compile(r"\[[^\]]*\]\(https://github\.com/(?!openrattleorg/rattle/)[^)]*\)")
+PROBE_SECONDS = 60
+ISSUES_READ = 5000  # as many as the snapshot asks for; one that is full may lack the oldest
 # Folders with their own history or somebody else's words, and lists whose rows are read by their fields.
 NO_PROSE = ("rattle/", "antt/", "x86-model/", "reviews/", "third_party/", "fork-changes/", "rfcs/", "docs/templates/",
             "MISTAKES.yaml", "FORK-CHANGES.yaml", "HIGHER-MODEL-OPINION.yaml", "OPTIMIZE.yaml", "PLAN.yaml", "TODO.yaml",
@@ -161,7 +167,7 @@ def prose_problems(root: Path, closed: set[int], tracked: list[str]) -> list[str
         if not document or name.startswith(NO_PROSE):
             continue
         for sentence in sentences(name, (root / name).read_text(encoding="utf-8")):
-            gone = sorted({int(n) for n in OUR_ISSUE.findall(sentence)} & closed) if NOT_YET.search(sentence) else []
+            gone = sorted({int(n) for n in OUR_ISSUE.findall(OTHER_LINK.sub("", sentence))} & closed) if NOT_YET.search(sentence) else []
             if gone:
                 out.append(f"{name}: {sentence[:160]!r} waits on {', '.join(f'#{n}' for n in gone)}, which is closed: say what is true now")
     return out
@@ -180,12 +186,20 @@ def probe_problems(root: Path) -> list[str]:
     out: list[str] = []
     for item in load(root, "TODO.yaml").get("items") or []:
         command = (item.get("done_when") or {}).get("command")
-        if command and subprocess.run(["bash", "-c", command], cwd=root, env=clean, capture_output=True, timeout=60).returncode == 0:
+        if not command:
+            continue
+        try:
+            passed = subprocess.run(["bash", "-c", command], cwd=root, env=clean, capture_output=True, timeout=PROBE_SECONDS).returncode == 0
+        except subprocess.TimeoutExpired:
+            out.append(f"TODO.yaml: item {item.get('id')}: its done_when command did not end in {PROBE_SECONDS} seconds: make it shorter")
+            continue
+        if passed:
             out.append(f"TODO.yaml: item {item.get('id')} is done, its done_when command passes: delete the row")
     return out
 
 
-def problems(root: Path, closed: set[int] = frozenset(), closing: set[int] = frozenset()) -> list[str]:
+def problems(root: Path, closed: set[int] = frozenset(), closing: set[int] = frozenset(),
+             known: set[int] | None = None) -> list[str]:
     out: list[str] = []
     goals = plan_goals((root / "PLAN.yaml").read_text())
     if not goals:
@@ -206,6 +220,8 @@ def problems(root: Path, closed: set[int] = frozenset(), closing: set[int] = fro
     for what, issue in pointers(root):
         if issue in closed:
             out.append(f"{what} points at #{issue}, which is closed: finish the row, or point it at the open issue that holds the rest")
+        elif known is not None and issue not in known and not what.startswith("TODO.yaml"):  # a chore may name a pull request
+            out.append(f"{what} points at #{issue}, which is no issue of this repository: name the open issue that holds the work")
         elif issue in closing:
             out.append(f"{what} points at #{issue}, which this pull request closes, in its text or in a commit's message: settle it in the same pull request, or do not close the issue")
     return out
@@ -220,10 +236,13 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--probes", action="store_true", help="run each done_when command of TODO.yaml (main only)")
     args = ap.parse_args(argv)
     closed: set[int] = set()
+    known: set[int] | None = None
     if args.issues:
-        closed = {i["number"] for i in json.loads(Path(args.issues).read_text()) if i["state"].upper() == "CLOSED"}
+        rows = json.loads(Path(args.issues).read_text())
+        closed = {i["number"] for i in rows if i["state"].upper() == "CLOSED"}
+        known = {i["number"] for i in rows} if len(rows) < ISSUES_READ else None
     closing = closes(os.environ.get("PR_BODY", "")) | closes(messages(args.commits) if args.commits else "")
-    found = problems(ROOT, closed, closing)
+    found = problems(ROOT, closed, closing, known)
     if closed:
         listed = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
         found += prose_problems(ROOT, closed, [p for p in listed.split("\0") if p])

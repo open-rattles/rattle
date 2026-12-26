@@ -50,7 +50,7 @@ jobs:
               cat "$RUNNER_TEMP/drift.txt"
               echo '```'
               echo
-              echo "Check it yourself: \`gh issue list --state all --limit 5000 --json number,state > issues.json && python3 -B .github/scripts/plan.py --check --issues issues.json\`. This issue closes itself when the check passes."
+              echo "Check it yourself, on a checkout of main: \`gh issue list --state all --limit 5000 --json number,state > issues.json && gh api --paginate 'repos/$GH_REPO/tags?per_page=100' --jq '.[].name' > tags.txt && python3 -B .github/scripts/plan.py --check --probes --tags tags.txt --issues issues.json\`. This issue closes itself when the check passes."
             } > "$RUNNER_TEMP/body.md"
             if [ -z "$open" ]; then
               gh issue create --title "$title" --body-file "$RUNNER_TEMP/body.md"

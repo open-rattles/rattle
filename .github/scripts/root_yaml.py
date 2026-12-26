@@ -91,11 +91,11 @@ def ruling_problems(doc, root):
         name, status = f"OPTIMIZE.yaml: {finding.get('id')}", finding.get("status")
         if status not in STATUSES:
             out.append(f"{name}: the status {status!r} is none of {', '.join(STATUSES)}")
-        elif status == "pending-implementation" and not str(finding.get("issue")).isdigit():
+        elif status == "pending-implementation" and not re.fullmatch(r"[1-9]\d*", str(finding.get("issue"))):
             out.append(f"{name}: waits for its change and names no issue: (a number)")
         elif status == "implemented":
             refs = finding.get("enforced_by")
-            for ref in refs if isinstance(refs, list) else [refs or ""]:
+            for ref in refs if isinstance(refs, list) and refs else [refs or ""]:
                 problem = resolve(ref, root)
                 if problem:
                     out.append(f"{name}: {problem}")

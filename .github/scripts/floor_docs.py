@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mistakes import resolve  # noqa: E402
+from mistakes import resolve, unquote  # noqa: E402
 
 DOCS = ("SECURITY.yaml", "PRIVACY.yaml", "ARCHITECTURE.yaml", "CICD.yaml", "LINT-RULES.yaml", "OPERATIONS.yaml",
         "UPSTREAM.yaml", "OWNERSHIP.yaml", "UI-DESIGN.yaml")
@@ -105,13 +105,33 @@ def parse(text):
     return enforcement, body
 
 
+SECRET = r"secrets\.(?!GITHUB_TOKEN\b)"
+
+
+def env_secrets(text, indent):
+    """The names that the env block at this indent sets from a secret."""
+    pad = " " * indent
+    block = re.search(rf"(?m)^{pad}env:\n((?:{pad}  .*\n|[ ]*\n)+)", text + "\n")
+    return set(re.findall(rf"(?m)^{pad}  ([\w-]+):.*{SECRET}", block[1])) if block else set()
+
+
 def needs_a_secret(ref, root):
-    """Whether a ref is a workflow step that uses a secret, which is skipped where the secret is not set."""
+    """Whether a ref is a workflow step that uses a secret, itself or through its job's or workflow's env."""
     path, _, name = ref.removeprefix("workflow:").partition("::")
     if not ref.startswith("workflow:") or not name or not (root / path).is_file():
         return False
-    steps = re.split(r"(?m)^(?=      - )", (root / path).read_text(encoding="utf-8"))
-    return any(s.startswith(f"      - name: {name}\n") and re.search(r"secrets\.(?!GITHUB_TOKEN)", s) for s in steps)
+    top, *jobs = re.split(r"(?m)^jobs:\n", (root / path).read_text(encoding="utf-8"), maxsplit=1)
+    for job in re.split(r"(?m)^(?=  [\w-]+:)", "".join(jobs)):
+        head, *steps = re.split(r"(?m)^(?=      - )", job)
+        given = env_secrets(top, 0) | env_secrets(head, 4)
+        for step in steps:
+            named = re.search(r"(?m)^(?:      - |        )name: (.+)$", step)
+            if not named or unquote(named[1].strip()) != name:
+                continue
+            own = set(re.findall(r"(?m)^          ([\w-]+):", step))
+            if re.search(SECRET, step) or any(re.search(rf"\b{re.escape(n)}\b", step) for n in given - own):
+                return True
+    return False
 
 
 def check(root, required=REQUIRED):

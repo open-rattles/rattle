@@ -553,13 +553,34 @@ CONTROLS = [
     # The release notes may name a tag that is not there.
     ("scripts/plan.py", "sorted(noted - tags)", "sorted(noted - noted)", "test_plan.Plan.test_the_release_notes_are_the_tags",
      "test_the_release_notes_are_the_tags"),
+    # A pointer to a number that is no issue passes.
+    ("scripts/plan.py", "elif known is not None and issue not in known", "elif False and issue not in known",
+     "test_plan.Plan.test_a_pointer_to_a_number_that_is_no_issue_is_refused",
+     "test_a_pointer_to_a_number_that_is_no_issue_is_refused"),
+    # A snapshot that lacks the oldest issues calls them missing.
+    ("scripts/plan.py", "if len(rows) < ISSUES_READ else None", "if rows else None",
+     "test_plan.Plan.test_a_full_snapshot_of_the_issues_proves_no_number_missing",
+     "test_a_full_snapshot_of_the_issues_proves_no_number_missing"),
+    # A link to another repository's issue counts as ours.
+    ("scripts/plan.py", 'OTHER_LINK.sub("", sentence)', "sentence",
+     "test_plan.Plan.test_a_sentence_that_only_names_a_closed_issue_is_fine",
+     "test_a_sentence_that_only_names_a_closed_issue_is_fine"),
+    # A secret given to the whole job is not seen.
+    ("scripts/floor_docs.py", "given = env_secrets(top, 0) | env_secrets(head, 4)", "given = env_secrets(top, 0)",
+     "test_floor_docs", "test_a_secret_from_the_env_of_the_job_or_the_workflow_counts"),
+    # A refresh drops what a maintainer checked before.
+    ("scripts/kept_soundness.py", 'return f"\\n{KEPT}\\n\\n{text}\\n" if text else ""', 'return ""',
+     "test_kept_soundness", ("test_what_a_maintainer_wrote_is_kept_apart_from_soundness", "test_a_second_refresh_keeps_both")),
     # A TODO.yaml command sees the token of the job.
     ("scripts/plan.py", 'if k not in ("GH_TOKEN", "GITHUB_TOKEN")', 'if k not in ("GITHUB_TOKEN",)',
      "test_plan.Plan.test_a_chore_whose_probe_passes_is_left_over",
      "test_a_chore_whose_probe_passes_is_left_over"),
     # A ruling waits with no issue, so nobody hears when the work is done or dropped.
-    ("scripts/root_yaml.py", 'not str(finding.get("issue")).isdigit()', "False",
+    ("scripts/root_yaml.py", 'not re.fullmatch(r"[1-9]\\d*", str(finding.get("issue")))', "False",
      "test_root_yaml", "test_a_ruling_that_waits_names_its_issue"),
+    # An implemented ruling with an empty list of checks passes.
+    ("scripts/root_yaml.py", "if isinstance(refs, list) and refs else", "if isinstance(refs, list) else",
+     "test_root_yaml", "test_an_implemented_ruling_with_an_empty_list_of_checks_is_refused"),
     # An implemented ruling names a check that does not exist.
     ("scripts/root_yaml.py", "for ref in refs if isinstance(refs, list)", "for ref in refs[:1] if isinstance(refs, list)",
      "test_root_yaml", "test_an_implemented_ruling_names_a_check_that_exists"),
@@ -574,7 +595,9 @@ CONTROLS = [
      "test_root_yaml", "test_a_report_that_is_not_there_is_refused"),
     # A rule may rest on a step that is skipped where its secret is not set.
     ("scripts/floor_docs.py", "if refs and all(needs_a_secret(r, root) for r in refs):", "if not refs:",
-     "test_floor_docs", "test_a_rule_held_only_by_a_step_that_needs_a_secret_is_refused"),
+     "test_floor_docs",
+     ("test_a_rule_held_only_by_a_step_that_needs_a_secret_is_refused",
+      "test_a_secret_from_the_env_of_the_job_or_the_workflow_counts")),
     # A not-planned cell shows a count, as if the work were coming.
     ("scripts/support_matrix.py", "cells.append([status, note, issue, NOT_PLANNED])", 'cells.append([status, note, issue, "0/0 features"])',
      "test_support_matrix", "test_a_not_planned_cell_says_so_and_counts_nothing"),

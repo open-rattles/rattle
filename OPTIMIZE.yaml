@@ -175,7 +175,7 @@ rulings:
         ruling: "change"
         status: implemented
         summary: "`upstream-sync.yml:105-106` overwrites the PR body on each refresh, deleting a `## Soundness` section a maintainer wrote; and a PR opened by `GITHUB_TOKEN` never triggers `trusted-base` at all. Once OPT-OR-033 lands, sync PRs stall"
-        enforced_by: ["workflow:.github/workflows/upstream-sync.yml::Merge upstream into a branch and open a pull request"]
+        enforced_by: ["test:.github/scripts/test_kept_soundness.py::test_what_a_maintainer_wrote_is_kept_apart_from_soundness", "workflow:.github/workflows/upstream-sync.yml::Merge upstream into a branch and open a pull request"]
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-041
         ruling: "change"

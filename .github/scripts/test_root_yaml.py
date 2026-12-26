@@ -77,6 +77,10 @@ class Root(unittest.TestCase):
         self.assertEqual(self.ruling("status: pending-implementation"),
                          ["OPTIMIZE.yaml: OPT-1: waits for its change and names no issue: (a number)"])
         self.assertEqual(self.ruling("status: pending-implementation\n    issue: 7"), [])
+        self.assertEqual(len(self.ruling("status: pending-implementation\n    issue: 0")), 1)
+
+    def test_an_implemented_ruling_with_an_empty_list_of_checks_is_refused(self):
+        self.assertEqual(len(self.ruling("status: implemented\n    enforced_by: []")), 1)
 
     def test_an_implemented_ruling_names_a_check_that_exists(self):
         found = self.ruling("status: implemented\n    enforced_by: [gate:AUDIT.yaml, gate:gone.py]")
