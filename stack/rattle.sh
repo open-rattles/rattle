@@ -30,6 +30,10 @@
 # STACK_PROGRAMS names further programs to build on these libraries, as $STACK_OUT/asked/NAME (reach.sh says how); a
 # relative SOURCE is one in stack/. They are built also with STACK_BUILD_ONLY, and one that does not build is an error.
 #
+# rattle.sh --rest [CRATE...] needs no PACKAGE and builds nothing: it prints the folders of the crates (of those named, or of
+# all) with something that only the build with rustc tests: a line in the lists below, or code under
+# `#[cfg(panic = "unwind")]`. test.sh needs to test these alone, and none when it prints nothing.
+#
 # What does not pass yet is listed below, each with its reason. The list has to stay true in both directions:
 # a crate or a test that fails and is not listed is an error, and one that is listed and passes is an error,
 # so whoever fixes it also deletes its line. The exit status is 0 only when both hold.
@@ -122,11 +126,14 @@ KNOWN_TEST_FAILS=(
 CRATES=()
 while IFS=: read -r folder name deps; do CRATES+=("$folder:$name:$deps"); done < <(sed -n '/^CRATES=(/,/^)/p' test.sh | grep '"' | tr -d ' "')
 
-if [ $# -lt 1 ] || [ ! -x "$1/rattle" ] || [ ! -f "$1/std/std.rti" ]; then
-  echo "usage: rattle.sh PACKAGE [CRATE...]   (PACKAGE holds rattle and std/)" >&2
+rest=
+if [ "${1:-}" = --rest ]; then rest=1
+elif [ $# -lt 1 ] || [ ! -x "$1/rattle" ] || [ ! -f "$1/std/std.rti" ]; then
+  echo "usage: rattle.sh PACKAGE [CRATE...]   (PACKAGE holds rattle and std/), or rattle.sh --rest [CRATE...]" >&2
   exit 2
+else
+  package=$(cd "$1" && pwd)
 fi
-package=$(cd "$1" && pwd)
 shift
 for crate in "$@"; do
   for spec in "${CRATES[@]}"; do
@@ -136,6 +143,19 @@ for crate in "$@"; do
   exit 2
 done
 want=" $* "
+if [ -n "$rest" ]; then
+  listed_crates=" "
+  for entry in "${KNOWN_LIBRARY[@]}" "${KNOWN_TESTS_DO_NOT_BUILD[@]}" "${KNOWN_PROGRAM[@]}" "${KNOWN_TEST_FAILS[@]}"; do
+    entry=${entry%%|*}
+    listed_crates+="${entry%%::*} "
+  done
+  for spec in "${CRATES[@]}"; do
+    IFS=: read -r folder name _ <<< "$spec"
+    [ -z "${want// /}" ] || [[ $want == *" $folder "* ]] || continue
+    if [[ $listed_crates == *" $name "* ]] || grep -rqE 'panic *= *"unwind"' "$folder/src"; then echo "$folder"; fi
+  done
+  exit 0
+fi
 if [ -n "${STACK_BUILD_ONLY:-}" ] && [ -n "${STACK_REUSE:-}" ]; then
   echo "rattle.sh: STACK_BUILD_ONLY makes a clean build, and STACK_REUSE takes one: give one of them" >&2
   exit 2

@@ -139,6 +139,17 @@ class WhatTestShBuilds(unittest.TestCase):
         self.assertEqual(built, [("rlib", "ui"), ("rlib", "ui_state"), ("test", "ui_state"),
                                  ("rlib", "http"), ("test", "http")])
 
+    def test_only_the_rest_is_built_and_no_crate_when_there_is_none(self):
+        # A stand-in for rattle.sh that prints its answer: of the crates it is asked about, the UI's.
+        script = self.root / "stack" / "rattle.sh"
+        script.write_text('[ "$*" != "--rest json" ] || exit 0\n[ "$*" != "--rest jsn" ] || exit 2\necho ui-state\n')
+        for asked, wanted in (((), [("rlib", "ui"), ("rlib", "ui_state"), ("test", "ui_state")]), (("json",), [])):
+            result, built = self.run_test_sh("--rest", *asked)
+            self.assertEqual((result.returncode, built), (0, wanted), result.stderr)
+        script.write_text("exit 2\n")
+        result, built = self.run_test_sh("--rest")
+        self.assertNotEqual(result.returncode, 0, "no answer is not the answer that nothing is left")
+
     def test_all_crates_are_built_and_tested_without_names(self):
         result, built = self.run_test_sh()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -226,6 +237,36 @@ class WhatRattleShBuilds(unittest.TestCase):
         asked = [tuple(line.split(" ", 1)) for line in log.read_text().splitlines()]
         return result, asked, [name for step, name in asked if step == "object" and " " not in name
                                and not name.endswith(("_tests", "_main"))]
+
+    def rest(self, *crates, sources=None):
+        """What `rattle.sh --rest` prints, with one line in each list, and with these files of the crates."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stack = Path(tmp) / "stack"
+            stack.mkdir()
+            for folder in crate_graph():
+                (stack / folder / "src").mkdir(parents=True)
+            for name, text in (sources or {}).items():
+                (stack / name).write_text(text)
+            shutil.copy(STACK / "test.sh", stack)
+            script = (STACK / "rattle.sh").read_text()
+            for name, line in (("LIBRARY", "lsp|x"), ("TESTS_DO_NOT_BUILD", "https|x"), ("PROGRAM", "gpu|x"),
+                               ("TEST_FAILS", "ui_state::tests::a|it says json::tests")):
+                script, found = re.subn(rf"^(KNOWN_{name}=\()\n.*?^\)$", lambda m: f'{m[1]}\n  "{line}"\n)', script, flags=re.M | re.S)
+                self.assertEqual(found, 1, name)
+            (stack / "rattle.sh").write_text(script)
+            result = subprocess.run(["bash", str(stack / "rattle.sh"), "--rest", *crates], capture_output=True, text=True)
+            return result.returncode, result.stdout.split()
+
+    def test_rustc_is_left_the_crates_with_something_that_rattle_cannot_test(self):
+        self.assertEqual(self.rest(), (0, ["ui-state", "https", "lsp", "gpu"]))
+        unwinds = {"rpc/src/tests.rs": '#[cfg(panic = "unwind")]\nmod tests {}\n', "json/src/lib.rs": "fn panic() {}\n"}
+        self.assertEqual(self.rest("json", "rpc", "ui-state", sources=unwinds), (0, ["ui-state", "rpc"]))
+        self.assertEqual(self.rest("json"), (0, []))
+        self.assertEqual(self.rest("jsn"), (2, []), "a misspelled crate is not one with nothing to test")
+
+    def test_the_workflow_leaves_rustc_that_rest_alone(self):
+        workflow = (STACK.parent / ".github" / "workflows" / "antt.yml").read_text()
+        self.assertEqual(re.findall(r"^ *(stack/test\.sh\b.*)$", workflow, re.M), ["stack/test.sh --rest $CRATES"])
 
     def test_a_test_that_came_to_no_verdict_catches_no_bug(self):
         module = load_controls()

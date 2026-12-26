@@ -210,14 +210,19 @@ jobs:
         part: ${{ fromJSON(needs.changes.outputs.stack_parts) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The stack crates are Rattle's Rust dialect: rustc builds and tests them
-      # here, and the Rattle compiler in the job stack-rattle.
+      # The job stack-rattle builds and tests every crate in scope with Rattle.
+      # Here rustc tests only the crates with something that Rattle cannot test
+      # yet (the lists of rattle.sh), and none once those lists are empty.
       # The tests run once; the other parts only run their share of the controls.
-      - name: Build and run every stack crate's tests
+      - name: Test with rustc what Rattle cannot test yet
         if: strategy.job-index == 0
+        env:
+          # Empty means every crate; crate folder names never hold a space.
+          CRATES: ${{ needs.changes.outputs.stack_crates }}
         run: |
           rustc --version
-          stack/test.sh
+          # shellcheck disable=SC2086 # CRATES is split into words on purpose
+          stack/test.sh --rest $CRATES
       # stack/cargo-rattle is Python, not a crate, so test.sh and the controls
       # leave it out. Tests that need a Rattle compiler skip themselves here.
       - name: The tests of cargo rattle

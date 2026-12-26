@@ -7,7 +7,7 @@
         ".github/workflows/antt.yml",
         "stack/test.sh"
       ],
-      "runs": "antt.yml, job `stack`: the tests once and the negative controls on every part, for every pull request that touches stack/; check-branch.yml and stack-cloud.yml too",
+      "runs": "antt.yml, job `stack`: once the tests of the crates that `rattle.sh --rest` prints, and on every part the planted bugs that Rattle does not catch, for every pull request that touches stack/; check-branch.yml and stack-cloud.yml too",
       "blocked_by": "the tests that stack/rattle.sh lists as failing or not building under Rattle",
       "removed_by": "the lists of stack/rattle.sh are empty, and test.sh builds with the compiler that rattle_compiler.py fetches; controls.py drives test.sh, so the planted bugs follow",
       "leaves_after": {

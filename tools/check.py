@@ -134,7 +134,7 @@ def stack_steps(files, base):
     bash = None if shutil.which("bash") else "test.sh needs bash (Git for Windows has one)"
     web = (None if has_wasm() else "run: rustup target add wasm32-unknown-unknown") or \
           (None if has_chrome() else "no Chrome or Chromium found; set CHROME to one")
-    steps = [Step("stack crate tests", ["bash", "stack/test.sh"], missing=rustc or bash, job="stack")]
+    steps = [Step("stack crate tests", ["bash", "stack/test.sh", *crates], missing=rustc or bash, job="stack")]
     if scope["stack_controls"] == "true":
         steps.append(Step("planted stack bugs are caught", PY + ["stack/controls.py", *crates], missing=rustc or bash,
                           job="stack"))

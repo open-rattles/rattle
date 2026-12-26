@@ -226,6 +226,17 @@ CONTROLS = [
     ("../stack/controls.py", " - HOW_A_TEST_FAILS:", " and False:",
      "test_stack_controls", ("test_a_test_that_came_to_no_verdict_catches_no_bug",
                              "test_whatever_else_rattle_says_rustc_judges")),
+    # A crate that a list names, or that keeps tests from Rattle, is tested by no compiler.
+    ("../stack/rattle.sh", '[[ $listed_crates == *" $name "* ]] || grep', 'grep',
+     "test_stack_controls", "test_rustc_is_left_the_crates_with_something_that_rattle_cannot_test"),
+    ("../stack/rattle.sh", """ || grep -rqE 'panic *= *"unwind"' "$folder/src"; then""", "; then",
+     "test_stack_controls", "test_rustc_is_left_the_crates_with_something_that_rattle_cannot_test"),
+    # With nothing left for rustc, "no names" means every crate again.
+    ("../stack/test.sh", 'if { [ $# -gt 0 ] || [ -n "$rest" ]; } && [[', 'if [ $# -gt 0 ] && [[',
+     "test_stack_controls", "test_only_the_rest_is_built_and_no_crate_when_there_is_none"),
+    # And CI tests every crate with rustc a second time.
+    ("workflows/antt.yml", "stack/test.sh --rest $CRATES", "stack/test.sh $CRATES",
+     "test_stack_controls", "test_the_workflow_leaves_rustc_that_rest_alone"),
     ("../stack/rattle.sh", "timeout --foreground ", "timeout ",
      "test_stack_controls", "test_a_test_runs_in_the_process_group_of_its_run"),
     # The tests of a crate wait for each other, or a planted bug builds what nothing reads: 24 minutes for a part (#2062).

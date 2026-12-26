@@ -11,6 +11,10 @@
 # With names, only they and the crates they use are built (the full run
 # checks the others).
 #
+# test.sh --rest [CRATE...] is what CI runs beside rattle.sh: the scripts of a
+# full run, and of the crates (all, or those named) only the ones that
+# `rattle.sh --rest` prints, with something that Rattle cannot test yet.
+#
 # A failure does not end the run: it goes on with every crate that does not
 # use a library that failed to build, lists what failed at the end, and exits 1.
 #
@@ -107,6 +111,9 @@ CRATES=(
   "gpu:gpu:gpu_core"
 )
 
+rest=
+if [ "${1:-}" = --rest ]; then rest=1; shift; fi
+
 # A typo must not report success without running any tests. Check the
 # original argument boundaries before creating the build directory.
 for crate in "$@"; do
@@ -119,6 +126,13 @@ for crate in "$@"; do
   exit 2
 done
 
+if [ -n "$rest" ]; then
+  names=$(bash ./rattle.sh --rest "$@")
+  # shellcheck disable=SC2086 # a list of folders, which hold no space
+  set -- $names
+  echo "test.sh: rustc tests what Rattle cannot test yet: ${*:-nothing}"
+fi
+
 failures=()
 fail() {
   failures+=("$1")
@@ -127,11 +141,13 @@ fail() {
 # The grammar that the proof of stack/http uses must be the one of rattle/examples/http (http/specs.py).
 if [ -f http/specs.py ] && [ -d ../rattle/examples/http ] && command -v python3 > /dev/null; then
   python3 -B http/specs.py || fail "http: http/specs.py failed"
+  # And its proofs have to be about the request heads that the tests use (http/README.md).
+  python3 -B http/heads.py || fail "http: http/heads.py failed"
 fi
 
 # The example release workflow of app does what app/README.md says (app/release_test.py).
 # Only in a whole run: the controls, which name crates, never change it.
-if [ $# -eq 0 ] && [ -z "${STACK_BUILD_ONLY:-}" ] && [ -f app/release_test.py ] && command -v python3 > /dev/null; then
+if { [ $# -eq 0 ] || [ -n "$rest" ]; } && [ -z "${STACK_BUILD_ONLY:-}" ] && [ -f app/release_test.py ] && command -v python3 > /dev/null; then
   python3 -B app/release_test.py || fail "app: app/release_test.py failed"
   # And those that deploy do what cloud/README.md says.
   python3 -B cloud/deploy_test.py || fail "cloud: cloud/deploy_test.py failed"
@@ -148,7 +164,7 @@ libraries=()
 missing=" "
 for spec in "${CRATES[@]}"; do
   IFS=: read -r folder name deps <<< "$spec"
-  if [ $# -gt 0 ] && [[ $needed != *" $name "* ]]; then
+  if { [ $# -gt 0 ] || [ -n "$rest" ]; } && [[ $needed != *" $name "* ]]; then
     continue
   fi
   for dep in ${deps//,/ }; do
@@ -193,11 +209,6 @@ for spec in "${CRATES[@]}"; do
     else
       fail "$folder: the tests do not build"
     fi
-  fi
-  # The grammar's proofs have to be about the request heads that the tests use (http/README.md).
-  # controls.py tests a copy of this folder alone, which has no grammar beside it.
-  if [ "$folder" = http ] && [ -d ../rattle/examples/http ]; then
-    python3 -B http/heads.py || fail "http: http/heads.py failed"
   fi
   # A crate with a src/main.rs is also a program: build it, linked to its library.
   if [ -n "$stale" ] && [ -f "$folder/src/main.rs" ]; then

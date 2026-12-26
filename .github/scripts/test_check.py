@@ -72,6 +72,8 @@ class Ci:
             for line in (run[1] or run[2]).splitlines():
                 words = [w for word in shlex.split(line, comments=True)
                          for w in (self.outputs[env[word[1:]]].split() if word[1:] in env else [word])]
+                # Beside the job that tests with Rattle: a machine without that compiler tests the whole crates.
+                words = [w for w in words if w != "--rest"]
                 found.append((at[1] if at else ".", plain(words)))
         return found
 
