@@ -568,15 +568,23 @@ fn visit(
 
 /// Write `bytes` beside `path` and move them into place.
 fn put(path: &Path, bytes: &[u8]) -> Result<(), AssetError> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
     let error = |e: std::io::Error| AssetError::Write { path: path.to_path_buf(), error: e.to_string() };
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(error)?;
     }
+    // Use a unique staging path so overlapping builds never unlink or rename each other's in-flight file.
     let mut beside = path.as_os_str().to_owned();
-    beside.push(".partial");
+    beside.push(format!(".{}.{}.partial", std::process::id(), NEXT_STAGE.fetch_add(1, Ordering::Relaxed)));
     let beside = PathBuf::from(beside);
-    fs::write(&beside, bytes).map_err(error)?;
-    fs::rename(&beside, path).map_err(|e| {
+    let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&beside).map_err(error)?;
+    let res = out.write_all(bytes).and_then(|()| out.sync_all()).and_then(|()| {
+        drop(out);
+        fs::rename(&beside, path)
+    });
+    res.map_err(|e| {
         let _ = fs::remove_file(&beside);
         error(e)
     })
