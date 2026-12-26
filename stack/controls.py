@@ -6256,7 +6256,7 @@ CONTROLS = [
     ("postgres", "postgres/src/pool.rs",
      "if conn.is_usable() && conn.tx_status() == TxStatus::Idle && !conn.is_listening() && conn.listening_may_have_changed() {",
      "if false && conn.is_usable() && conn.tx_status() == TxStatus::Idle && !conn.is_listening() && conn.listening_may_have_changed() {",
-     ("a_listen_from_a_do_block_is_seen_when_the_connection_comes_back_to_the_pool", "a_pooled_connection_does_not_hand_on_notifications", "a_refused_raw_listen_leaves_the_connection_reusable_by_the_pool", "a_pool_does_not_reuse_a_connection_that_listens")),
+     ("a_listen_from_a_do_block_is_seen_when_the_connection_comes_back_to_the_pool", "a_pooled_connection_does_not_hand_on_notifications", "a_refused_raw_listen_leaves_the_connection_reusable_by_the_pool", "a_pool_does_not_reuse_a_connection_that_listens", "kept::a_connection_that_goes_back_to_the_pool_keeps_its_statements")),
     ("postgres", "postgres/src/pool.rs",
      "                shared.lock().open -= 1;", "                shared.lock().open -= 0;",
      ("a_failed_sign_in_gives_the_place_back", "get_as_a_whole_stays_inside_the_checkout_timeout_even_when_sign_in_hangs")),
