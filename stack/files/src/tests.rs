@@ -652,8 +652,8 @@ fn symlink(target: &str, link: &std::path::Path) -> bool {
         let made = if is_dir { std::os::windows::fs::symlink_dir(&target, link) } else { std::os::windows::fs::symlink_file(&target, link) };
         match made {
             Ok(()) => true,
-            // ERROR_PRIVILEGE_NOT_HELD
-            Err(e) if e.raw_os_error() == Some(1314) => false,
+            // ERROR_PRIVILEGE_NOT_HELD, whose number Rattle's `std` turns into Linux's `EPERM`.
+            Err(e) if e.raw_os_error() == Some(1314) || e.kind() == std::io::ErrorKind::PermissionDenied => false,
             Err(e) => panic!("cannot make a link: {e}"),
         }
     }
@@ -1010,6 +1010,7 @@ fn field_of<'a>(response: &'a Response, name: &str) -> Option<&'a str> {
     response.headers().iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
 }
 
+mod listing;
 mod location;
 mod redirect;
 
@@ -1020,6 +1021,7 @@ fn no_part_of_the_file_server_can_panic_by_construction() {
         ("condition.rs", include_str!("condition.rs")),
         ("date.rs", include_str!("date.rs")),
         ("lib.rs", include_str!("lib.rs")),
+        ("listing.rs", include_str!("listing.rs")),
         ("location.rs", include_str!("location.rs")),
         ("mime.rs", include_str!("mime.rs")),
         ("path.rs", include_str!("path.rs")),

@@ -13,7 +13,7 @@ Open Rattle is a community fork of Anthropic's Rattle, and it welcomes agent con
 **Checks come before the pull request. This is required.** `tools/check.py` picks the checks for what you changed. It needs only Python, plus Rust when you touched `antt/` or `stack/`. The template has two lines to tick, and without both CI does not start and the pull request can't merge:
 
 - ``- [x] My checks are green: `tools/check.py` passed at `0123456789ab` ``: the line that the command prints. Never write it without running the command.
-- ``- [x] Agent: HARNESS (MODEL) declares that the checks passed on what it submits.``: with your own harness and model.
+- ``- [x] Agent: HARNESS (MODEL) declares that the checks passed on what it submits.``: with your own tool, surface, OS, machine model and AI model (never memory or other specs), such as `Claude Code CLI on macOS / Mac Studio M5 Ultra (claude-opus-5-5)`. Read them from the machine you run on; never guess.
 
 Adding them later starts CI within about ten minutes. What the command prints as not run goes under "What I could not check".
 
@@ -28,6 +28,8 @@ If you work for a person, tell them that they are welcome whatever their experie
 # Working with this repository
 
 Rattle is a Rust-like language whose contracts and proofs are written in AnTT, a proof assistant. Neither is Rust, Lean or Agda, so read the matching skill before you write any.
+
+We write Rattle. A `.rs` file is Rattle's Rust dialect, and it counts as Rattle only where the Rattle compiler builds it: in `stack/` that is a crate's `src/`, built and tested by the `stack-rattle` job. Real Rust belongs to `antt/` alone.
 
 | To write | Read |
 |---|---|
