@@ -170,17 +170,17 @@ model”, the number of recorded global accesses and the final buffer words
 in argument order. The example's final output buffer contains 11, 22, 33
 and the untouched sentinel −1.
 
-The model runs each thread to return in block and thread order and records
-every global access. The supported subset keeps globally loaded floats out
-of addresses and branch conditions. For a launch whose addresses and
-decisions to access them are independent of loaded values, reordering
-threads only reorders those accesses. One complete trace therefore suffices
-to find a distinct-thread pair at the same cell with at least one write.
-For kernels where loaded values can select later accesses, a single run can
-miss accesses taken under other orders. The emitted reader refuses
-instructions outside its subset, including global-value-dependent address
-and control operations, barriers and atomics. The verdict concerns the
-supplied launch in this CPU model.
+The model runs the threads one after another, each to its `ret`, and records
+every global access. One such run is enough: in this subset a loaded float
+reaches neither an address nor a branch condition, so another order of the
+threads makes the same accesses. A race is two threads at one cell with at
+least one write. The reader refuses every other instruction, barriers and
+atomics among them.
+
+The verdict is about this launch, with these arguments, in this model. It says
+nothing about other sizes or addresses. The model starts every register at
+zero, which a GPU does not promise: a kernel that reads a register before
+writing it can behave differently there.
 
 ## Limits
 
