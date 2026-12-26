@@ -66,8 +66,8 @@ pub use suite::Suite;
 
 #[cfg(test)]
 mod builder;
-// The live tests start `openssl`, and Rattle's std has no `process::Child`. Rustc's test build unwinds on a
-// panic and Rattle's aborts, so `panic = "unwind"` keeps this module in the first only.
+// The live tests start `openssl`, and Rattle's std has no `process::Child`. Rattle aborts on a panic, so
+// `panic = "unwind"` keeps this module out of the build until then.
 #[cfg(all(test, panic = "unwind"))]
 mod connection_openssl;
 // (as `connection_openssl`: it starts `openssl`, which Rattle's std cannot)

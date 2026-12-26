@@ -214,15 +214,21 @@ class Workflow(unittest.TestCase):
         out = subprocess.run([sys.executable, "-B", str(ROOT / ".github/scripts/stack_scope.py"), "--all"],
                              input="", capture_output=True, text=True, check=True).stdout
         total = len(S.load_controls(ROOT / "stack/controls.py"))
-        tests = S.browser_tests(ROOT / "stack", S.crates((ROOT / "stack/test.sh").read_text(encoding="utf-8")))
         self.assertEqual(out, f"stack_crates=\nstack_controls=true\nstack_parts={S.parts(total)}\n".replace(" ", "")
-                         + f"stack_browser={' '.join(tests)}\n")
+                         + "stack_browser=\n", "a browser test runs, but Rattle has no target for the browser")
+
+    def test_no_browser_test_runs_before_rattle_builds_for_the_browser(self):
+        row = {"name": S.BROWSER, "state": "waiting"}
+        self.assertTrue(S.browser_waits([row, {"name": "linux-x86-64", "state": "required"}]))
+        self.assertTrue(S.browser_waits([]))
+        self.assertFalse(S.browser_waits([dict(row, state="required")]))
 
     def test_a_stack_change_must_build_and_pass_with_rattle_before_it_merges(self):
         text = (ROOT / ".github/workflows/antt.yml").read_text(encoding="utf-8")
         job = text.split("\n  stack-rattle:\n")[1].split("\n  repo:\n")[0]
         self.assertIn("needs.changes.outputs.stack == 'true'", job)
-        self.assertIn('stack/rattle.sh "$RUNNER_TEMP/rattle/package" $CRATES\n', job)
+        self.assertIn("STACK_RATTLE: ${{ runner.temp }}/rattle/package\n", job)
+        self.assertIn("          stack/test.sh $CRATES\n", job)
         self.assertNotIn("continue-on-error", job)
         # A new compiler, or a new way to fetch it, is tried on the stack by the pull request that brings it.
         self.assertIn(r"rattle_compiler)\.py$|\.github/rattle-compiler\.json$)')", text)
@@ -232,13 +238,12 @@ class Workflow(unittest.TestCase):
         text = (ROOT / ".github/workflows/antt.yml").read_text(encoding="utf-8")
         job = text[text.index("\n  stack:\n"):text.index("\n  repo:\n")]
         self.assertIn("part: ${{ fromJSON(needs.changes.outputs.stack_parts) }}", job)
-        self.assertRegex(job, r"if: strategy\.job-index == 0\n\s+run: \|\n\s+rustc --version\n\s+stack/test\.sh")
         self.assertIn("if: needs.changes.outputs.stack_controls == 'true'", job)
         self.assertRegex(job, r'controls\.py --shard "[^"]+" \$CRATES')
         self.assertRegex(job, r"if: \$\{\{ !cancelled\(\) && strategy\.job-index == 0 && "
                               r"needs\.changes\.outputs\.stack_browser != '' \}\}\n"
                               r"\s+env:\n\s+TESTS: \$\{\{ needs\.changes\.outputs\.stack_browser \}\}\n")
-        self.assertRegex(job, r"rustup target add wasm32-unknown-unknown\n(\s+#.*\n)?\s+python3 -B \.github/scripts/stack_browser\.py \$TESTS")
+        self.assertRegex(job, r"google-chrome --version\n(\s+#.*\n)?\s+python3 -B \.github/scripts/stack_browser\.py \$TESTS")
         changes = text[text.index("\n  changes:\n"):text.index("\n  antt:\n")]
         self.assertIn("stack_browser: ${{ steps.diff.outputs.stack_browser }}", changes)
         self.assertEqual(len(re.findall(r"stack_scope\.py", changes)), 3, "outputs comment, everything(), the diff")

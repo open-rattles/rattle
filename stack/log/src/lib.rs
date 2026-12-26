@@ -40,8 +40,8 @@
 //! `trace`), and a request that continues a trace has its trace id in every
 //! line it writes.
 //!
-//! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so rustc builds
-//! them today; contracts come when a file is renamed to `.rt`.
+//! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so Rattle builds
+//! them; contracts come when a file is renamed to `.rt`.
 
 pub mod field;
 pub mod logger;

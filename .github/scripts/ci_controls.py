@@ -58,7 +58,7 @@ CONTROLS = [
      "test_rattle_compiler", "test_a_system_with_no_compiler_is_an_error_and_never_another_compiler"),
     # A row that still waits is asked of every merge.
     (RC, ' for row in data.get("targets", []) if row.get("state") == "required"]', ' for row in data.get("targets", [])]',
-     "test_rattle_compiler", ("test_the_matrix_is_the_required_rows", "test_one_row_is_always_required", "test_a_row_that_no_merge_waits_for_has_no_record")),
+     "test_rattle_compiler", ("test_the_matrix_is_the_required_rows", "test_one_row_is_always_required")),
     # A required row may ask for a runner that no merge should wait for.
     (RC, 'if row.get("runner") not in data.get("merges_wait_for", []):', 'if not row.get("runner"):',
      "test_rattle_compiler", "test_a_required_row_has_a_compiler_and_a_runner_that_merges_wait_for"),
@@ -83,30 +83,9 @@ CONTROLS = [
     # A compiler is offered before its two builds are compared.
     ("workflows/bootstrap.yml", "    needs: [same, programs]", "    needs: second",
      "test_rattle_compiler", "test_bootstrap_offers_what_it_built_on_main_and_compared"),
-    # A red commit between green ones is passed over, so ten are soon counted.
-    (RC, 'elif conclusion in ("failure", "timed_out"):\n            break', 'elif conclusion in ("failure", "timed_out"):\n            continue',
-     "test_rattle_compiler", "test_a_failure_ends_the_row_and_a_run_without_the_job_does_not"),
     # The path of a later step counts for a cache step.
     (RC, "(?:(?! *- ) [^", "(?: [^",
      "test_rattle_compiler", "test_the_path_of_the_next_step_is_not_this_step_s"),
-    # Any job of the run counts for the Rattle job.
-    (RC, "if job.get(\"name\") == JOB.format(name=target)]", "]",
-     "test_rattle_compiler", "test_the_record_is_the_job_s_own_on_the_pushes_to_main"),
-    # rustc leaves the stack's build while tests are still listed as failing under Rattle.
-    ("scripts/rustc_uses.py", "        if left:\n", "        if left < 0:\n",
-     "test_rustc_uses", "test_rustc_leaves_the_stack_only_when_nothing_is_listed_as_failing_under_rattle"),
-    # Nine green commits are enough.
-    ("scripts/rustc_uses.py", 'if passed < rule["green_commits"]:', 'if passed < rule["green_commits"] - 1:',
-     "test_rustc_uses", "test_rustc_leaves_the_stack_only_after_ten_green_commits_of_the_rattle_job"),
-    # A new file starts rustc and nothing says where it runs.
-    ("scripts/rustc_uses.py", "if new[path] and path not in rows:", "if new[path] and not rows:",
-     "test_rustc_uses", "test_a_file_that_calls_rustc_has_a_row"),
-    # A row stays after its file stopped calling rustc, so the list is longer than the truth.
-    ("scripts/rustc_uses.py", "            if not new.get(path):", "            if path not in new:",
-     "test_rustc_uses", "test_a_file_with_no_call_left_leaves_the_list"),
-    # The list grows.
-    ("scripts/rustc_uses.py", "if old_places and now > was:", "if old_places and now > was + 1:",
-     "test_rustc_uses", "test_the_list_only_gets_shorter"),
     # The job gets its compiler some other way than the one script.
     (ANTT, 'run: python3 -B .github/scripts/rattle_compiler.py fetch "$RUNNER_TEMP/rattle"\n      # Nothing is proved here.',
      'run: stack/fetch.sh "$RUNNER_TEMP/rattle"\n      # Nothing is proved here.',
@@ -123,19 +102,12 @@ CONTROLS = [
     # An old claim is released in the same hour as its reminder.
     ("scripts/stale_claims.py", " and now - notice >= NOTICE", "",
      "test_stale_claims", "test_an_old_claim_is_reminded_first_and_has_a_day_to_answer"),
-    # The first crate that fails ends the run, and nobody hears of the others.
+    # The first check that fails ends the run, and nobody hears of the rest.
     ("../stack/test.sh", '  failures+=("$1")\n', "  exit 1\n",
-     "test_stack_driver", ("test_a_failing_crate_does_not_hide_the_next",
-                           "test_what_uses_a_library_that_does_not_build_is_not_built_and_says_why",
-                           "test_a_clean_build_that_fails_is_told_too")),
-    # What uses a library that is not there is tried, and fails with an error of its own.
-    ("../stack/test.sh", '      missing+="$name "\n      continue 2\n', "      continue 2\n",
-     "test_stack_driver", "test_what_uses_a_library_that_does_not_build_is_not_built_and_says_why"),
+     "test_stack_driver", ("test_a_check_in_python_that_fails_does_not_hide_the_build", "test_a_failure_of_rattle_sh_fails_the_run")),
     # The failures are listed, and the run is green all the same.
     ("../stack/test.sh", "\"${failures[@]}\" >&2\n  exit 1\n", "\"${failures[@]}\" >&2\n",
-     "test_stack_driver", ("test_a_failing_crate_does_not_hide_the_next",
-                           "test_what_uses_a_library_that_does_not_build_is_not_built_and_says_why",
-                           "test_a_clean_build_that_fails_is_told_too")),
+     "test_stack_driver", ("test_a_check_in_python_that_fails_does_not_hide_the_build", "test_a_failure_of_rattle_sh_fails_the_run")),
     # A test program that was killed looks like one whose bug broke the module. (The text is in two parts,
     # because it stands in this file.)
     ("scripts/ci_controls.py", "out.returncode" " < 0", "out.returncode > 128",
@@ -214,29 +186,12 @@ CONTROLS = [
     # A control whose bug fills the memory took the CI machine with it, and its log (HTTP/3, 23 Dec 2026).
     ("../stack/controls.py", "int(rss) * 1024 for", "int(rss) for",
      "test_stack_controls", "test_a_program_that_fills_the_memory_is_stopped"),
-    # What Rattle does not catch counts as caught, so a bug that no test sees passes.
-    ("../stack/controls.py", "    if run(control, work, clean, package) is None:", "    if run(control, work, clean, package) != \"\":",
-     "test_stack_controls", ("test_whatever_else_rattle_says_rustc_judges", "test_a_bug_that_neither_catches_is_not_caught",
-                             "test_clean_code_that_rustc_does_not_build_judges_nothing")),
-    # A test that fails with Rattle is not read, so rustc judges every control and the run is slower than before.
-    ("../stack/controls.py", 'r"\\1 --- FAILED"', 'r"\\1 failed"',
-     "test_stack_controls", ("test_a_bug_that_rattle_catches_is_never_built_with_rustc",
-                             "test_a_test_that_came_to_no_verdict_catches_no_bug")),
+    # A bug that no test sees passes.
+    ("../stack/controls.py", 'return "undetected: every test passed" if built', "return None if built",
+     "test_stack_controls", "test_a_bug_that_no_test_notices_is_not_caught"),
     # A test that never ended counts as one that saw the bug, and one that fills the memory runs on unseen (#2062).
     ("../stack/controls.py", " - HOW_A_TEST_FAILS:", " and False:",
-     "test_stack_controls", ("test_a_test_that_came_to_no_verdict_catches_no_bug",
-                             "test_whatever_else_rattle_says_rustc_judges")),
-    # A crate that a list names, or that keeps tests from Rattle, is tested by no compiler.
-    ("../stack/rattle.sh", '[[ $listed_crates == *" $name "* ]] || grep', 'grep',
-     "test_stack_controls", "test_rustc_is_left_the_crates_with_something_that_rattle_cannot_test"),
-    ("../stack/rattle.sh", """ || grep -rqE 'panic *= *"unwind"' "$folder/src"; then""", "; then",
-     "test_stack_controls", "test_rustc_is_left_the_crates_with_something_that_rattle_cannot_test"),
-    # With nothing left for rustc, "no names" means every crate again.
-    ("../stack/test.sh", 'if { [ $# -gt 0 ] || [ -n "$rest" ]; } && [[', 'if [ $# -gt 0 ] && [[',
-     "test_stack_controls", "test_only_the_rest_is_built_and_no_crate_when_there_is_none"),
-    # And CI tests every crate with rustc a second time.
-    ("workflows/antt.yml", "stack/test.sh --rest $CRATES", "stack/test.sh $CRATES",
-     "test_stack_controls", "test_the_workflow_leaves_rustc_that_rest_alone"),
+     "test_stack_controls", ("test_a_test_that_came_to_no_verdict_catches_no_bug", "test_whatever_else_rattle_sh_says_catches_nothing")),
     ("../stack/rattle.sh", "timeout --foreground ", "timeout ",
      "test_stack_controls", "test_a_test_runs_in_the_process_group_of_its_run"),
     # The tests of a crate wait for each other, or a planted bug builds what nothing reads: 24 minutes for a part (#2062).
@@ -245,8 +200,9 @@ CONTROLS = [
     ("../stack/rattle.sh", "only_tests=$STACK_DIRTY; fi", "only_tests=; fi",
      "test_stack_controls", "test_the_one_crate_that_changed_is_built_once_with_its_tests_and_without_its_program"),
     ("../stack/controls.py", "    return package if there else None", "    return package",
-     "test_stack_controls", "test_a_package_that_is_not_there_is_an_error_not_a_run_with_rustc"),
-    (ANTT, "          STACK_RATTLE: ${{ runner.temp }}/rattle/package\n", "",
+     "test_stack_controls", "test_a_package_that_is_not_there_is_an_error"),
+    (ANTT, "          STACK_RATTLE: ${{ runner.temp }}/rattle/package\n        run: |\n          # shellcheck disable=SC2086 # CRATES is split into words on purpose\n          python3 -B stack/controls.py",
+     "        run: |\n          # shellcheck disable=SC2086 # CRATES is split into words on purpose\n          python3 -B stack/controls.py",
      "test_stack_controls", "test_every_part_of_ci_has_the_compiler_and_names_it"),
     ("../stack/controls.py", "os.killpg(process.pid, signal.SIGKILL)", "process.kill()",
      "test_stack_controls", "test_a_program_that_takes_too_long_is_stopped_with_what_it_started"),
@@ -257,8 +213,7 @@ CONTROLS = [
     ("CODEOWNERS", "/stack/reach.sh                @noler-projects @openrattleorg/core-maintainers\n", "",
      "test_trusted_base", "test_what_decides_which_tests_of_the_stack_run_is_trusted"),
     ("../stack/reach.sh", 'if [ -z "${STACK_REUSE:-}" ] || [ "$folder" = "${STACK_DIRTY:-}" ]; then', "if true; then",
-     "test_stack_controls", ("test_only_the_changed_crate_and_what_uses_it_are_rebuilt",
-                             "test_only_the_changed_crate_and_what_the_named_crate_uses_of_it_are_rebuilt",
+     "test_stack_controls", ("test_only_the_changed_crate_and_what_the_named_crate_uses_of_it_are_rebuilt",
                              "test_the_links_to_a_clean_build_hold_when_its_path_is_not_absolute",
                              "test_a_library_that_the_clean_build_could_not_build_is_as_it_was_there",
                              "test_a_folder_that_holds_no_clean_build_is_an_error",
@@ -266,15 +221,12 @@ CONTROLS = [
                              "test_a_reuse_without_a_changed_folder_is_an_error_for_the_named_crate",
                              "test_a_second_change_in_the_same_folder_leaves_the_clean_build_as_it_was")),
     ("../stack/reach.sh", 'if [[ $rebuilt == *" $dep "* ]]; then', "if false; then",
-     "test_stack_controls", ("test_only_the_changed_crate_and_what_uses_it_are_rebuilt",
-                             "test_only_the_changed_crate_and_what_the_named_crate_uses_of_it_are_rebuilt")),
+     "test_stack_controls", ("test_only_the_changed_crate_and_what_the_named_crate_uses_of_it_are_rebuilt")),
     ("../stack/reach.sh", '  if [[ $want == *" $folder "* ]]; then', "  if false; then",
      "test_stack_controls", ("test_a_named_crate_that_the_change_cannot_reach_is_an_error_not_a_pass",
                              "test_a_reuse_without_a_changed_folder_is_an_error_for_the_named_crate")),
     ("../stack/reach.sh", 'needed+="$name ${deps//,/ } "', 'needed+="$name "',
-     "test_stack_controls", ("test_only_the_named_crates_and_what_they_use_are_built",
-                             "test_only_the_changed_crate_and_what_uses_it_are_rebuilt",
-                             "test_only_the_changed_crate_and_what_the_named_crate_uses_of_it_are_rebuilt",
+     "test_stack_controls", ("test_only_the_changed_crate_and_what_the_named_crate_uses_of_it_are_rebuilt",
                              "test_a_second_change_in_the_same_folder_leaves_the_clean_build_as_it_was")),
     ("../stack/rattle.sh", '[[ $needed != *" $name "* ]]; then continue; fi', "false; then continue; fi",
      "test_stack_controls", ("test_only_the_changed_crate_and_what_the_named_crate_uses_of_it_are_rebuilt",
@@ -282,8 +234,6 @@ CONTROLS = [
                              "test_a_library_that_the_clean_build_could_not_build_is_as_it_was_there",
                              "test_a_second_change_in_the_same_folder_leaves_the_clean_build_as_it_was")),
     ("../stack/rattle.sh", '  rm -f "$out/lib/$name".rt?\n', "",
-     "test_stack_controls", "test_a_second_change_in_the_same_folder_leaves_the_clean_build_as_it_was"),
-    ("../stack/test.sh", '    rm -f "$out/lib$name.rlib"\n', "",
      "test_stack_controls", "test_a_second_change_in_the_same_folder_leaves_the_clean_build_as_it_was"),
     ("../stack/rattle.sh", 'selected() { [ -z "${STACK_BUILD_ONLY:-}" ] && {', "selected() { true && {",
      "test_stack_controls", "test_a_clean_build_is_what_the_stand_in_compiler_lets_it_be"),
@@ -293,7 +243,7 @@ CONTROLS = [
      "test_stack_controls", "test_a_clean_build_and_a_build_from_one_are_not_asked_for_at_once"),
     ("../stack/rattle.sh", '! reuse=$(cd "$STACK_REUSE/lib" 2> /dev/null && cd .. && pwd)', '! reuse=$STACK_REUSE',
      "test_stack_controls", "test_the_links_to_a_clean_build_hold_when_its_path_is_not_absolute"),
-    # A script of the stack that wants a program of its own asks test.sh or rattle.sh for it (STACK_PROGRAMS).
+    # A script of the stack that wants a program of its own asks rattle.sh for it (STACK_PROGRAMS).
     ("../stack/reach.sh", '[[ "$crates${asked_names[*]-} " == *" $name "* ]]; then', "false; then",
      "test_stack_programs", ("test_a_line_that_names_no_program_ends_the_run_before_anything_is_built",
                              "test_a_program_may_have_the_name_of_a_crate_that_the_run_does_not_build")),
@@ -303,21 +253,15 @@ CONTROLS = [
      "test_stack_programs", "test_a_line_that_names_no_program_ends_the_run_before_anything_is_built"),
     ("../stack/reach.sh", 'if [ ! -f "$source" ]; then', "if false; then",
      "test_stack_programs", "test_a_source_that_is_no_file_ends_the_run_before_anything_is_built"),
-    ("../stack/test.sh", 'libraries+=(--extern "$name=$out/lib$name.rlib")', 'libraries=(--extern "$name=$out/lib$name.rlib")',
-     "test_stack_programs", "test_a_program_is_built_on_every_library_of_the_run_after_them"),
-    ("../stack/test.sh", ' ${options[@]+"${options[@]}"} --crate-name', " ${asked_options[i]} --crate-name",
-     "test_stack_programs", "test_each_program_gets_its_own_options_and_the_flags_of_the_run"),
     ("../stack/rattle.sh", '  if [ -n "${asked_options[i]}" ]; then', "  if false; then",
      "test_stack_programs", "test_options_are_refused_before_anything_is_built"),
     ("../stack/rattle.sh", '    [[ $want == *" $folder "* ]] && direct+=" $name"', '    direct+=" $name"',
      "test_stack_programs", "test_a_program_is_built_on_the_named_crates_and_what_they_use"),
     ("../stack/rattle.sh", '[ "$(cat "$out/log/$name.asked")" = ok ] || problem', "true || problem",
      "test_stack_programs", "test_a_program_that_does_not_build_is_an_error_of_the_run"),
-    ("../stack/programs.py", 'if flags and asked[0].endswith("rattle.sh"):', "if False:",
-     "test_stack_programs", "test_flags_of_rustc_are_refused_for_rattle"),
-    ("../stack/programs.py", 'compiler = os.environ.get("STACK_COMPILER", "") if compiler is None else compiler',
-     'compiler = os.environ.get("STACK_COMPILER", "")',
-     "test_stack_programs", "test_the_caller_can_name_the_compiler_whatever_the_variable_says"),
+    # A program for a system without a compiler is tried all the same.
+    ("../stack/programs.py", "    if system not in SYSTEMS:", "    if False:",
+     "test_stack_programs", "test_a_system_that_rattle_does_not_build_for_is_refused_before_anything_runs"),
     # A folder that moved goes unseen in each mount of it.
     ("scripts/rattle_refs.py", "if not WRITTEN.search(path) and not tree.has(path):", "if not WRITTEN.search(path) and not path:",
      "test_rattle_refs", ("test_logic_a_mounted_folder_that_moved", "test_reference_a_mount_of_nothing",
@@ -439,9 +383,6 @@ CONTROLS = [
     # The step reads an output the job never sets, so it is skipped every time and the job stays green.
     (ANTT, "      stack_browser: ${{ steps.diff.outputs.stack_browser }}\n", "",
      "test_stack_scope", "test_antt_yml_feeds_the_stack_job_from_the_scope"),
-    # The whole check of a branch skips the browser tests again: the target is there for antt/'s toolchain alone.
-    ("workflows/check-branch.yml", "        run: rustup target add wasm32-unknown-unknown\n", "        run: rustup show\n",
-     "test_check_branch", "test_the_browser_tests_find_the_browser_target"),
     # The first broken browser test hides the ones after it.
     ("scripts/stack_browser.py", "            bad.append(test)", "            return 1",
      "test_stack_browser", "test_a_failed_test_is_red_and_the_ones_after_it_still_run"),
@@ -456,7 +397,7 @@ CONTROLS = [
     (ANTT, "        run: python3 -B -m unittest discover -s stack/cargo-rattle/tests\n", "        run: 'true'\n",
      "test_check.SameAsCi", ("test_ci_runs_what_check_runs", "test_every_folder_of_python_tests_in_stack_has_a_step")),
     (ANTT, "          python3 -B .github/scripts/stack_browser.py $TESTS\n", "          echo $TESTS\n",
-     "test_check.SameAsCi", ("test_ci_runs_what_check_runs", "test_the_browser_tests_of_ci_run_here")),
+     "test_check.SameAsCi", "test_the_browser_tests_of_ci_run_here"),
     # A failure of a step that is left to CI no longer counts there.
     (ANTT, "        run: python3 -B ../.github/scripts/first_proof.py target/release/antt\n",
      "        run: python3 -B ../.github/scripts/first_proof.py target/release/antt || true\n",
@@ -520,19 +461,19 @@ CONTROLS = [
     # The proof checker, which is Rust, is refused.
     ("scripts/source_language.py", "CARGO = (\"antt/\", ",
      "CARGO = (",
-     "test_source_language", ("test_a_crate_that_rattle_would_never_build_is_refused", "test_a_module_with_two_files_is_refused", "test_a_new_cargo_crate_is_refused_and_upstreams_are_not", "test_a_rust_file_in_a_new_place_is_refused", "test_a_rust_file_that_only_rustc_reaches_is_refused", "test_cargo_never_builds_the_stack", "test_upstreams_rust_and_the_stack_of_today_pass")),
+     "test_source_language", ("test_a_crate_that_rattle_would_never_build_is_refused", "test_a_module_with_two_files_is_refused", "test_a_new_cargo_crate_is_refused_and_upstreams_are_not", "test_a_rust_file_in_a_new_place_is_refused", "test_a_rust_file_that_nothing_builds_is_refused", "test_cargo_never_builds_the_stack", "test_upstreams_rust_and_the_stack_of_today_pass")),
     # A crate that Rattle never builds passes.
     ("scripts/source_language.py", "if rest in ROOTS and crate not in built:",
      "if rest in ROOTS and not crate:",
      "test_source_language", "test_a_crate_that_rattle_would_never_build_is_refused"),
-    # A file that rustc alone builds passes.
+    # A Rust file that nothing builds passes.
     ("scripts/source_language.py", "if f.endswith(\".rs\") and name != \"build.rs\" and not rest",
      "if not f and not rest",
-     "test_source_language", "test_a_rust_file_that_only_rustc_reaches_is_refused"),
+     "test_source_language", "test_a_rust_file_that_nothing_builds_is_refused"),
     # The browser examples, which Rattle has no target for, are refused.
-    ("scripts/source_language.py", "RUSTC_ONLY = (\"stack/ui-web/examples/\", ",
-     "RUSTC_ONLY = (",
-     "test_source_language", ("test_a_crate_that_rattle_would_never_build_is_refused", "test_a_module_with_two_files_is_refused", "test_a_new_cargo_crate_is_refused_and_upstreams_are_not", "test_a_rust_file_in_a_new_place_is_refused", "test_a_rust_file_that_only_rustc_reaches_is_refused", "test_cargo_never_builds_the_stack", "test_upstreams_rust_and_the_stack_of_today_pass")),
+    ("scripts/source_language.py", "WAITING = (\"stack/ui-web/examples/\", ",
+     "WAITING = (",
+     "test_source_language", ("test_a_crate_that_rattle_would_never_build_is_refused", "test_a_module_with_two_files_is_refused", "test_a_new_cargo_crate_is_refused_and_upstreams_are_not", "test_a_rust_file_in_a_new_place_is_refused", "test_a_rust_file_that_nothing_builds_is_refused", "test_cargo_never_builds_the_stack", "test_upstreams_rust_and_the_stack_of_today_pass")),
     # A module with two files passes.
     ("scripts/source_language.py", "if f.endswith(\".rt\") and (f[:-3]",
      "if not f and (f[:-3]",
@@ -561,14 +502,18 @@ CONTROLS = [
     ("scripts/source_language.py", "block.group(1), re.M)",
      "test_sh, re.M)",
      "test_source_language", "test_the_crates_are_read_from_test_sh"),
-    # A rise in the calls of rustc passes, and a fall is refused.
-    ("scripts/rustc_uses.py", "    if now > was:\n", "    if now < was:\n",
-     "test_rustc_uses", ("test_a_new_rustc_call_fails", "test_a_removed_call_cannot_return",
-                         "test_fewer_the_same_and_a_moved_call_pass")),
-    # A file that had lost its last call may have one again.
-    ("scripts/rustc_uses.py", "if new[path] and path in old and not old[path]:", "if new[path] and path not in old and path:",
-     "test_rustc_uses", ("test_a_new_rustc_call_fails", "test_a_removed_call_cannot_return",
-                         "test_fewer_the_same_and_a_moved_call_pass")),
+    # A call of rustc or cargo is found, and the check is green all the same.
+    ("scripts/rustc_uses.py", "    if found:\n", "    if False:\n",
+     "test_rustc_uses", "test_one_call_anywhere_fails_and_is_named"),
+    # Shipped text that is no longer the proved one passes.
+    ("scripts/proved_text.py", "        if a != b:\n", "        if False:\n",
+     "test_proved_text", "test_a_changed_line_is_named"),
+    # Browser tests are planned before Rattle builds for the browser.
+    ("scripts/stack_scope.py", '    browser = [] if browser_waits(rows) else ', "    browser = ",
+     "test_stack_scope", "test_main_prints_the_four_outputs"),
+    # Bazel builds with rustc again in a file that the list does not name.
+    ("scripts/rustc_uses.py", "elif path not in BAZEL_ANTT:", 'elif path not in BAZEL_ANTT and ".bazel" not in path:',
+     "test_rustc_uses", "test_a_bazel_file_loads_the_rust_rules_only_if_it_is_listed"),
     # The name of a CI job in a script counts as a call.
     ("scripts/rustc_uses.py", r'r")\b(?! \())))")', r'r")\b)))")',
      "test_rustc_uses", "test_what_starts_no_program_is_no_call"),
@@ -1232,7 +1177,7 @@ def run(control):
                         ignore=shutil.ignore_patterns("__pycache__"))  # root_yaml.py reads with its reader
         shutil.copy2(ROOT / "AGENTS.md", base / "AGENTS.md")  # test_check_branch.py reads the rules for maintainers
         (base / "stack").mkdir()
-        for name in ("test.sh", "reach.sh", "rattle.sh"):  # stack_scope.py, test_stack_controls.py and test_rustc_uses.py read them
+        for name in ("test.sh", "compiler.sh", "reach.sh", "rattle.sh"):  # stack_scope.py, test_stack_controls.py and test_rustc_uses.py read them
             shutil.copy2(ROOT / "stack" / name, base / "stack" / name)
         for source in (ROOT / "stack").rglob("*.py"):
             copy = base / source.relative_to(ROOT)

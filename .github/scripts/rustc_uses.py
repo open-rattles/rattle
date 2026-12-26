@@ -1,37 +1,27 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""The calls of rustc and cargo in our scripts may only become fewer.
+"""No script, workflow or program of ours starts rustc or cargo.
 
-Open Rattle is built with the Rattle compiler. What still starts rustc is what the Rattle build cannot do yet,
-and each such call goes when it can. This counts them in the tracked scripts, workflows and programs of a commit,
-builds nothing, and with --base REF refuses:
+Open Rattle is built with the Rattle compiler, and what that cannot do yet is not done: no other compiler stands in.
+This reads the tracked scripts, workflows and programs of the commit, builds nothing, and refuses every call it finds.
 
-- more: the commit has more calls than REF;
-- returned: a file that REF has with no call has one now, even where another file lost one.
+Not counted: antt/, the proof checker, which is Rust; rattle/bootstrap.sh, rattle/bootstrap/ and the Bazel files in BAZEL_ANTT,
+which build it; and a cargo call elsewhere whose line names antt. "cargo rattle" is our own tool and no call of cargo.
+A Bazel file that loads the Rust rules is a call too. Those in BAZEL_WAITS do so until Rattle can link C code and until the
+tests of calling Rust are replaced; the list only gets shorter, and a file that no longer loads them must leave it.
 
-.github/rustc-places.json says of every file that still has a call where it runs on the runners, what blocks the Rattle
-build there and what removes it. The list is exact both ways, and with --base REF it only gets shorter. A place with
-`leaves_after` is one that the Rattle build has to replace with proof: its files lose their calls only when the lists
-of known failures in the script it names are empty, and the row of .github/rattle-compiler.json it names is required
-and has passed on that many commits of main in a row (rattle_compiler.py record).
-
-Not counted: antt/, the proof checker, which is Rust; rattle/bootstrap.sh and rattle/bootstrap/, which build it;
-and a cargo call elsewhere whose line names antt. "cargo rattle" is our own tool and no call of cargo.
-
-    python3 -B .github/scripts/rustc_uses.py [--base REF] [--list] [--under FOLDER/]
-
---under counts one folder only: "--under stack/" says how far the stack is from being built by Rattle alone.
+    python3 -B .github/scripts/rustc_uses.py
 """
-import json
 import re
 import subprocess
 import sys
 
-import rattle_compiler
-
-PLACES = ".github/rustc-places.json"
 EXEMPT = ("antt/", "rattle/bootstrap/", "rattle/bootstrap.sh")
+BAZEL_ANTT = ("rattle/MODULE.bazel", "rattle/bazel/antt.BUILD.bazel", "rattle/bazel/antt_src.bzl",
+              "rattle/compiler/antt-facade/BUILD.bazel")
+BAZEL_WAITS = ("rattle/bazel/foreign.bzl", "rattle/tests/ffi/rust/BUILD.bazel", "rattle/tests/ffi/rust/handles/BUILD.bazel",
+               "rattle/tests/ffi/rust/host/BUILD.bazel")
 CARGO_COMMANDS = "add|bench|build|check|clippy|doc|fetch|fmt|install|metadata|miri|run|rustc|test|tree|update|vendor"
 # As a word of a shell line, with an argument that a sentence would not have.
 SHELL = re.compile(r"(?<![\w./\"'-])(?:rustc(?=\s+(?:-|\"?\$|@))|cargo(?=\s+(?:\+\S+\s+)?(?:-|(?:" + CARGO_COMMANDS
@@ -41,16 +31,20 @@ SHELL = re.compile(r"(?<![\w./\"'-])(?:rustc(?=\s+(?:-|\"?\$|@))|cargo(?=\s+(?:\
 QUOTED = re.compile(r"(?:(?:\[|^\s*|\bprogram: |\bCommand::new\(|\bRUSTC[\"'], )[\"']|\([\"'](?=\w+[\"'], *&?[\[\"']))"
                     r"(?:rustc|cargo)(?=[\"'](?!\]))|(?<=[\"'])(?:rustc(?=\s+-)|cargo(?=\s+(?:-|(?:"
                     + CARGO_COMMANDS + r")\b(?! \())))")
-KINDS = {"sh": SHELL, "bash": SHELL, "ps1": SHELL, "yml": SHELL, "yaml": SHELL, "bzl": SHELL,
-         "py": QUOTED, "rs": QUOTED, "rt": QUOTED}
+BAZEL = re.compile(r"[\"']@rules_rust//|" + SHELL.pattern)
+KINDS = {"sh": SHELL, "bash": SHELL, "ps1": SHELL, "yml": SHELL, "yaml": SHELL, "bzl": BAZEL, "bazel": BAZEL,
+         "py": QUOTED, "rs": QUOTED, "rt": QUOTED, "js": QUOTED, "mjs": QUOTED, "ts": QUOTED}
+NAMES = {"BUILD": BAZEL, "WORKSPACE": BAZEL, "Makefile": SHELL, "Dockerfile": SHELL, "Containerfile": SHELL}
 
 
 def kind(path, text):
     """The pattern for a file, or None for one that starts no program (prose, data)."""
     name = path.rsplit("/", 1)[-1]
+    if name in NAMES:
+        return NAMES[name]
     if "." in name:
         found = KINDS.get(name.rsplit(".", 1)[1])
-        return None if name.endswith((".yml", ".yaml")) and not path.startswith(".github/workflows/") else found
+        return None if name.endswith((".yml", ".yaml")) and not path.startswith((".github/workflows/", ".github/actions/")) else found
     first = text.split("\n", 1)[0]
     return None if not first.startswith("#!") else QUOTED if "python" in first else SHELL
 
@@ -67,82 +61,16 @@ def calls(path, text):
     return out
 
 
-def problems(old, new):
-    """What a change makes worse: old and new are path -> its calls, with every scanned path of the commit in old."""
-    was, now, out = sum(map(len, old.values())), sum(map(len, new.values())), []
-    if now > was:
-        out.append(f"more: {now} calls of rustc or cargo, and {was} before")
-    for path in sorted(new):
-        if new[path] and path in old and not old[path]:
-            out.append(f"returned: {path} had no call of rustc or cargo and has one again")
-    return out
-
-
-def place_problems(new, places):
-    """Where the list and the calls differ: new is path -> its calls, places the rows of the list."""
-    out, rows = [], {}
-    for place in places:
-        for key in ("runs", "blocked_by", "removed_by"):
-            if not place.get(key):
-                out.append(f"places: `{place.get('name')}` does not say `{key}`")
-        for path in place.get("files", []):
-            if path in rows:
-                out.append(f"places: {path} is in two rows")
-            rows[path] = place
-            if not new.get(path):
-                out.append(f"places: {path} has no call of rustc or cargo left, so it leaves `{place.get('name')}`")
-    for path in sorted(new):
-        if new[path] and path not in rows:
-            out.append(f"places: {path} calls rustc or cargo, and no row of {PLACES} says where it runs and what removes it")
-    return out
-
-
-def known(text):
-    """How many entries the lists of known failures of a script hold (KNOWN_NAME=( "entry" ... ))."""
-    return sum(len(re.findall(r'^\s+"', body, re.M)) for body in re.findall(r"^KNOWN_\w+=\(\n(.*?)^\)", text, re.M | re.S))
-
-
-def left_problems(old, new, old_places, new_places, text_of, record):
-    """What is wrong with how the list changed since the base. text_of(path) reads a file of the commit, and
-    record(target, enough) counts the commits of main in a row that passed the Rattle job of a row."""
-    out = []
-    was, now = (sum(len(place.get("files", [])) for place in places) for places in (old_places, new_places))
-    if old_places and now > was:
-        out.append(f"places: the list names {now} files, and {was} before: it only gets shorter")
-    for place in old_places:
-        rule = place.get("leaves_after")
-        gone = [path for path in place.get("files", []) if old.get(path) and not new.get(path)]
-        if not rule or not gone:
-            continue
-        left = known(text_of(rule["lists"]))
-        if left:
-            out.append(f"left: {gone[0]} stops calling rustc, and {rule['lists']} still lists {left} known failures under Rattle")
-        passed = record(rule["target"], rule["green_commits"])
-        if passed < rule["green_commits"]:
-            out.append(f"left: {gone[0]} stops calling rustc, and the Rattle job of {rule['target']} has passed on {passed} commits "
-                       f"of main in a row, not {rule['green_commits']}")
-    return out
-
-
-def places_of(ref):
-    text = git("show", f"{ref}:{PLACES}", ok=(0, 128))
-    return json.loads(text)["places"] if text else []
-
-
-def git_bytes(*args, ok=(0,), said=None):
+def git(*args, ok=(0,), said=None):
     done = subprocess.run(["git", *args], capture_output=True, input=said)
     if done.returncode not in ok:
         raise SystemExit(f"rustc_uses: git {args[0]} failed: {done.stderr.decode(errors='replace').strip()[:300]}")
     return done.stdout
 
 
-def git(*args, ok=(0,)):
-    return git_bytes(*args, ok=ok).decode("utf-8", "replace")
-
-
 def texts(ref, paths):
     """The files of a commit, read by one git for all of them: one each costs seconds in a check that every landing waits for."""
-    out = git_bytes("cat-file", "--batch", said="".join(f"{ref}:{path}\n" for path in paths).encode())
+    out = git("cat-file", "--batch", said="".join(f"{ref}:{path}\n" for path in paths).encode())
     at = 0
     for path in paths:
         head = out.index(b"\n", at)
@@ -150,48 +78,32 @@ def texts(ref, paths):
         yield path, out[head + 1:at - 1].decode("utf-8", "replace")
 
 
-def tree(ref, under=""):
-    """path -> its calls, for every tracked file of a commit; only the files that name one are read."""
-    found = {f: [] for f in git("ls-tree", "-rz", "--name-only", ref).split("\0") if f.startswith(under) and f}
-    named = [line.partition(":")[2] for line in git("grep", "-lIzE", "rustc|cargo", ref, ok=(0, 1)).split("\0")]
-    for path, text in texts(ref, [p for p in named if p in found and not p.startswith(EXEMPT)]):
-        found[path] = calls(path, text)
-    return found
+def tree(ref):
+    """The calls in a commit; only the files that name one of the two programs are read."""
+    named = git("grep", "-lIzE", "rustc|cargo|rules_rust", ref, ok=(0, 1)).decode("utf-8", "replace").split("\0")
+    paths = [path for path in (name.partition(":")[2] for name in named) if path and not path.startswith(EXEMPT)]
+    found, waits = [], set(BAZEL_WAITS)
+    for path, text in texts(ref, paths):
+        here = calls(path, text)
+        if path in BAZEL_WAITS and here:
+            waits.discard(path)
+        elif path not in BAZEL_ANTT:
+            found += here
+    return found + [f"{path}: loads no Rust rules any more, so take it off BAZEL_WAITS" for path in sorted(waits)]
 
 
-def main(argv):
-    def option(name):
-        return argv[argv.index(name) + 1] if name in argv else None
-    under = option("--under") or ""
-    new = tree("HEAD", under)
-    if "--list" in argv:
-        print("\n".join(line for path in sorted(new) for line in new[path]))
-    base = option("--base")
-    old = tree(base, under) if base else new
-    wrong = problems(old, new)
-    if not under:
-        places = places_of("HEAD")
-        wrong += place_problems(new, places)
-        if base:
-            data = rattle_compiler.load()
-            wrong += left_problems(old, new, places_of(base), places, lambda path: git("show", f"HEAD:{path}"),
-                                   lambda target, enough: rattle_compiler.record(data, target, enough))
-    for line in wrong:
-        print(f"rustc_uses: {line}", file=sys.stderr)
-    if any(line.startswith(("more", "returned")) for line in wrong):
-        before = {line.split(": ", 1)[1] for lines in old.values() for line in lines}
-        for path in sorted(new):
-            for line in new[path]:
-                if line.split(": ", 1)[1] not in before:
-                    print(f"rustc_uses:   {line}", file=sys.stderr)
-        print("rustc_uses: build it with the Rattle compiler (stack/rattle.sh); rustc builds antt/ and nothing new",
-              file=sys.stderr)
-    if wrong:
+def main(ref="HEAD"):
+    found = tree(ref)
+    for call in found:
+        print(f"rustc_uses: {call}", file=sys.stderr)
+    if found:
+        print("rustc_uses: build it with the Rattle compiler (stack/programs.py, stack/rattle.sh); rustc and cargo build antt/ "
+              "and nothing else", file=sys.stderr)
         return 1
-    print(f"rustc_uses: ok ({sum(map(len, new.values()))} calls of rustc or cargo left, "
-          f"in {sum(map(bool, new.values()))} files)")
+    print("rustc_uses: ok (nothing outside antt/ starts rustc or cargo, "
+          f"but {len(BAZEL_WAITS)} Bazel files still load the Rust rules)")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

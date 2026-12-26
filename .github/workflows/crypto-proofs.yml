@@ -1,5 +1,5 @@
-# The proofs of stack/crypto (#1214). The `stack library tests` job builds
-# these crates with rustc only, so nothing else checks their proofs: a change
+# The proofs of stack/crypto (#1214). The stack's own tests build
+# these crates unproved, so nothing else checks their proofs: a change
 # to a crate, to its specs or proofs, or to a contract of core or std that
 # they use could break them with no red check. This lane runs `bazel build`
 # on every target of stack/crypto/BUILD.bazel.

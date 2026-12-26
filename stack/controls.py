@@ -13,17 +13,18 @@ or no failure at all fails the control. The checkout is never touched.
     stack/controls.py --shard 2/3  # the second of three parts, which together are all
 
 A control rebuilds only the crates its change can reach. The clean crates
-are built once, and each control takes them from there (test.sh explains how).
+are built once, and each control takes them from there (rattle.sh explains how).
 
-STACK_RATTLE=PACKAGE names a package of the Rattle compiler (rattle.sh says what is in it). Then Rattle builds and
-runs each control, which is faster, and rustc judges only those that Rattle does not catch: a test may be one that
-does not pass with Rattle yet. Without it rustc judges every control.
+The Rattle compiler builds and runs each control: the package that STACK_RATTLE names (rattle.sh says what is in
+one), or the one that CI uses (compiler.sh). Some tests are in no build with Rattle yet, or fail there; a control
+that needs one of them waits, and the run says how many do (see Waiting).
 
 Several controls run side by side, each in a copy of its own: one for each
 processor, at most 8, or as many as STACK_JOBS says. The report keeps the
 order of the list.
 """
 import concurrent.futures
+import glob
 import os
 import queue
 import re
@@ -32,7 +33,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 STACK = os.path.dirname(os.path.abspath(__file__))
@@ -126,7 +126,7 @@ CONTROLS = [
     ("ui", "ui/src/render.rs",
      "            '\"' => out.push_str(\"&quot;\"),\n", "",
      ("island::a_state_cannot_leave_its_attribute", "text_cannot_open_a_tag", "head_values_cannot_leave_their_place",
-      "rendered_html_parses_back_to_the_same_tree", "html::translated_html_compiles_and_renders_back_to_the_same_page")),
+      "rendered_html_parses_back_to_the_same_tree")),
     ("ui", "ui/src/head.rs",
      "title = Some(entry);", "title = title.or(Some(entry));",
      "a_components_head_entries_go_and_come_with_it_and_the_last_title_wins"),
@@ -1638,9 +1638,6 @@ CONTROLS = [
      '        {\n            self.error = Some(error);', '        {\n            let _ = error;',
      'markup::errors_in_the_markup_come_back_like_hand_built_ones'),
     ('ui', 'ui/src/markup.rs',
-     'Builder::new($crate::markup::tag::$tag)', 'Builder::new(stringify!($tag))',
-     'markup::a_misspelled_name_is_a_compile_error_at_the_markup'),
-    ('ui', 'ui/src/markup.rs',
      '        if let Some(key) = &self.key {\n            node = node.key(key);\n        }\n', '        let _ = &self.key;\n',
      'markup::the_macro_builds_the_same_tree_as_the_builder_calls'),
     ('ui', 'ui/src/markup.rs',
@@ -1655,12 +1652,6 @@ CONTROLS = [
     ('ui', 'ui/src/props.rs',
      '[$($i)* $field: ::core::option::Option::None,]', '[$($i)* $field: ::core::option::Option::Some(::core::default::Default::default()),]',
      'props::props_take_what_the_caller_leaves_out_from_their_declaration'),
-    ('ui', 'ui/src/html.rs',
-     '"amp" => Some(\'&\'),', '"amp" => Some(\'+\'),',
-     'html::translated_html_compiles_and_renders_back_to_the_same_page'),
-    ('ui', 'ui/src/html.rs',
-     'format!("r#{name}")', 'name.to_string()',
-     'html::translated_html_compiles_and_renders_back_to_the_same_page'),
     ('ui', 'ui/src/html.rs',
      'if seen.contains(&lower) {', 'if seen.contains(attr_name) {',
      'html::unsupported_parts_are_flagged_and_the_rest_is_kept'),
@@ -3075,16 +3066,6 @@ CONTROLS = [
     ("ui", "ui/src/utility.rs",
      'if prefix == "text" { "color" }', 'if prefix == "text" { "background-color" }',
      'utility::a_page_with_three_utilities_gets_exactly_their_rules'),
-    ("ui", "ui/src/server_only.rs",
-     "            #[cfg(any(rpc_server, test))]\n            $item", "            $item",
-     "server_only::a_client_build_holds_no_marked_code"),
-    ("ui", "ui/src/server_only.rs",
-     "        #[cfg(any(rpc_server, test))]\n        {", "        #[cfg(test)]\n        {",
-     ("server_only::a_client_build_holds_no_marked_code",
-      "server_only::shared_code_gets_the_value_on_the_server_and_none_on_a_client")),
-    ("ui", "ui/src/server_only.rs",
-     "{ ::core::option::Option::None }", "{ ::core::option::Option::Some(::core::default::Default::default()) }",
-     "server_only::shared_code_gets_the_value_on_the_server_and_none_on_a_client"),
     ("ui", "ui/src/i18n/plural.rs",
      "            trimmed: last(trimmed, 2),",
      "            trimmed: last(after, 2),",
@@ -3138,38 +3119,6 @@ CONTROLS = [
      "language(name) == Some(locale.as_str())",
      "language(name).is_some_and(|name| name.starts_with(locale.as_str()))",
      "plural::a_user_gets_the_first_of_their_languages_that_the_catalog_has"),
-    ("ui", "ui/editor/extension.js",
-     "const same = document.version === version;",
-     "const same = version > 0;",
-     "editor::the_extension_formats_and_translates_with_the_real_program"),
-    ("ui", "ui/editor/extension.js",
-     "while (start < most && before[start] === after[start]) start++;",
-     "while (start < 0) start++;",
-     "editor::the_extension_formats_and_translates_with_the_real_program"),
-    ("ui", "ui/editor/extension.js",
-     "const after = windows ? text.replaceAll(\"\\n\", \"\\r\\n\") : text;",
-     "const after = text;",
-     "editor::the_extension_formats_and_translates_with_the_real_program"),
-    ("ui", "ui/editor/extension.js",
-     "markup.replaceAll(\"\\n\", \"\\n\" + indent)",
-     "markup + indent.slice(0, 0)",
-     "editor::the_extension_formats_and_translates_with_the_real_program"),
-    ("ui", "ui/editor/extension.js",
-     "if (status === 0) resolve(",
-     "if (status !== null) resolve(",
-     "editor::the_extension_formats_and_translates_with_the_real_program"),
-    ("ui", "ui/editor/extension.js",
-     "selection.isEmpty ? await",
-     "!selection.isEmpty ? await",
-     "editor::the_extension_formats_and_translates_with_the_real_program"),
-    ("ui", "ui/editor/extension.js",
-     "if (said) vscode.window.showWarningMessage(`ui: ${said}`);",
-     "void said;",
-     "editor::the_extension_formats_and_translates_with_the_real_program"),
-    ("ui", "ui/editor/package.json",
-     "\"scope\": \"machine\"",
-     "\"scope\": \"window\"",
-     "editor::the_extension_formats_and_translates_with_the_real_program"),
     ("deploy", 'deploy/src/kubernetes.rs',
      'runAsNonRoot: true', 'runAsNonRoot: false',
      'kubernetes_runs_without_root_on_a_read_only_root'),
@@ -3508,7 +3457,7 @@ CONTROLS = [
      "the_queue_has_limits"),
     ("telemetry", "telemetry/src/queue.rs",
      "        if state.lines.len() == BATCH {\n            self.changed.notify_all();\n        }\n", "",
-     "a_full_batch_does_not_wait_for_the_interval"),
+     ("the_last_line_of_a_full_batch_wakes_the_sender", "?a_full_batch_does_not_wait_for_the_interval")),
     ("telemetry", "telemetry/src/send.rs",
      "const TRIES: u32 = 5;", "const TRIES: u32 = 6;",
      "a_passing_problem_is_tried_again_but_not_for_ever"),
@@ -4547,8 +4496,8 @@ CONTROLS = [
      "findings.iter().all(|f| f.state == State::Ready)",
      "doctor_can_do_without_chrome_and_takes_the_one_it_is_given"),
     ("app", "app/src/doctor.rs",
-     "let compiles = rustc.state == State::Ready;",
-     "let compiles = rustc.state != State::Skipped;",
+     "Answer::Absent => missing(\"Rattle\", ",
+     "Answer::Failed(_) => missing(\"Rattle\", ",
      "doctor_says_how_to_get_what_is_missing"),
     ("app", "app/src/doctor.rs",
      "Some(path) if !path.is_empty() => programs.push(path),",
@@ -4562,10 +4511,6 @@ CONTROLS = [
      ".find(|line| line.starts_with(\"error\"))",
      ".find(|line| line.starts_with(\"fatal\"))",
      "doctor_says_how_to_get_what_is_missing"),
-    ("app", "app/src/run.rs",
-     "    let _ = fs::remove_dir_all(&scratch);\n",
-     "",
-     "doctor_finds_the_compiler_that_built_this_test"),
     ("app", "app/src/args.rs",
      "Some(before) if before == word => return Err(format!(\"{word} given twice\")),", "Some(before) if before == word => continue,",
      ("deb::a_deb_command_names_a_linux_package", "rpm::a_rpm_command_names_a_linux_package", "msi::a_msi_command_names_a_windows_package")),
@@ -15252,7 +15197,7 @@ CONTROLS = [
      "a_union_is_its_bytes_and_is_not_passed_by_value"),
     ("bindgen", "bindgen/src/write.rs",
      "format!(\"Option<extern \\\"C\\\" fn({}){}>\",", "format!(\"extern \\\"C\\\" fn({}){}\",",
-     ("a_pointer_to_a_function_may_be_null", "a_declarator_is_read_from_the_inside_out", "a_program_calls_c_through_the_written_module")),
+     ("a_pointer_to_a_function_may_be_null", "a_declarator_is_read_from_the_inside_out")),
     ("bindgen", "bindgen/src/write.rs",
      "Some(_) => true,\n                None => false,", "Some(_) => false,\n                None => false,",
      "structs_without_a_name_are_named_after_what_holds_them"),
@@ -16252,32 +16197,71 @@ def as_named(control, failed):
     return bool(must) and set(must) <= set(failed) <= set(tests_of(control))
 
 
-def openssl_is_usable():
-    """Whether the live tests run here: the rule of `usable` in tls/src/connection_openssl.rs, where a CI that
-    cannot run them fails."""
-    if os.environ.get("CI") is not None:
-        return True
-    try:
-        version = subprocess.run(["openssl", "version"], capture_output=True, text=True).stdout
-    except OSError:
-        return False
-    return version.startswith(("OpenSSL 3.", "OpenSSL 4."))
+class Waiting:
+    """The tests that say nothing with Rattle yet, by crate: those of the crates that rattle.sh lists as not building,
+    those that it lists as failing, and those under cfg(panic = "unwind"), which Rattle leaves out of a build."""
+
+    def __init__(self, stack=STACK):
+        self.stack, self.found = stack, {}
+        with open(os.path.join(stack, "rattle.sh"), encoding="utf-8") as f:
+            script = f.read()
+        self.crates = {name for name in self.listed(script, "KNOWN_LIBRARY") + self.listed(script, "KNOWN_TESTS_DO_NOT_BUILD")}
+        self.failing = self.listed(script, "KNOWN_TEST_FAILS")
+
+    @staticmethod
+    def listed(script, name):
+        """What stands before the "|" in each row of the list NAME of rattle.sh."""
+        rows = re.search(r"^%s=\(\n(.*?)^\)$" % name, script, re.M | re.S)
+        if not rows:
+            raise ValueError("rattle.sh has no list %s" % name)
+        return re.findall(r'^  "([^|"]+)\|', rows[1], re.M)
+
+    def left_out(self, folder):
+        """The functions of FOLDER under cfg(panic = "unwind"), and the tests of its modules under it."""
+        names = set()
+        for path in glob.glob(os.path.join(self.stack, folder, "src", "**", "*.rs"), recursive=True):
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            for kind, name in re.findall(
+                    r'^ *#\[cfg\((?!not)[^\n]*panic = "unwind"[^\n]*\n(?: *(?:#\[|//)[^\n]*\n)* *(?:pub )?(fn|mod) (\w+)', text, re.M):
+                if kind == "fn":
+                    names.add(name)
+                    continue
+                base = os.path.dirname(path)
+                if os.path.basename(path) not in ("lib.rs", "main.rs", "mod.rs"):
+                    base = os.path.splitext(path)[0]
+                with open(os.path.join(base, name + ".rs"), encoding="utf-8") as f:
+                    names.update(re.findall(r"^ *#\[test\]\n(?: *#\[[^\n]*\n)* *fn (\w+)", f.read(), re.M))
+        return names
+
+    def waits(self, folder, test):
+        crate = folder.replace("-", "_")
+        if crate in self.crates:
+            return True
+        if folder not in self.found:
+            self.found[folder] = self.left_out(folder)
+        return test.rsplit("::", 1)[-1] in self.found[folder] or any(
+            name.startswith(crate + "::") and name.endswith("tests::" + test) for name in self.failing)
+
+    def without(self, control):
+        """CONTROL without its tests that wait. The other names keep their "?"."""
+        names = (control[4],) if isinstance(control[4], str) else control[4]
+        return control[:4] + (tuple(name for name in names if not self.waits(control[0], name.removeprefix("?"))),)
 
 
-def without_live(control):
-    """CONTROL without the live tests, for a machine that skips them. The other names keep their "?"."""
-    names = (control[4],) if isinstance(control[4], str) else control[4]
-    return control[:4] + (tuple(name for name in names if name.removeprefix("?") not in LIVE_CLIENT + LIVE_SERVER),)
+# How rattle.sh names a test that failed and that it does not list, and the reasons that are the verdict of the test.
+NOT_LISTED = r"^ERROR: \w+::(\S+) fails and is not listed: (.*?) \(see "
+HOW_A_TEST_FAILS = {"panicked", "returned an error", "did not panic"}
 
 
-def failures(log, tests):
-    """The (module, test) pairs that LOG reports as failed. The live OpenSSL tests are in modules of their own
-    and count only where TESTS names them."""
-    failed = re.findall(r"^(\w+::)?(?:\w+_)?tests::(\w+(?:::\w+)*) --- FAILED$", log, re.M)
-    live = re.findall(r"^(\w+_openssl::)(\w+) --- FAILED$", log, re.M)
-    if any(name in tests for name in LIVE_CLIENT + LIVE_SERVER):
-        return failed + [(module, name) for module, name in live if name in LIVE_CLIENT + LIVE_SERVER]
-    return failed + [(module, name) for module, name in live if name in tests]
+def failures(log):
+    """The (module, test) pairs that LOG, what rattle.sh said, reports as failed. A test that took too long or that the
+    system stopped gave no verdict, and then nothing that the run said of a test counts."""
+    found = re.findall(NOT_LISTED, log, re.M)
+    if {reason for _, reason in found} - HOW_A_TEST_FAILS:
+        return []
+    named = [re.fullmatch(r"(\w+::)?(?:\w+_)?tests::(\w+(?:::\w+)*)", name) for name, _ in found]
+    return [(name[1] or "", name[2]) for name in named if name]
 
 
 # What one program of a control's tests may hold in memory, and how long the
@@ -16324,64 +16308,25 @@ def output_of(command, env, most_memory=MOST_MEMORY, most_seconds=MOST_SECONDS):
             process.communicate()
 
 
-# How rattle.sh names a test that failed and that it does not list, and the reasons that are the verdict of the test.
-NOT_LISTED = r"^ERROR: \w+::(\S+) fails and is not listed: "
-HOW_A_TEST_FAILS = {"panicked", "returned an error", "did not panic"}
-
-
-def in_words_of_test_sh(said):
-    """What rattle.sh said, as test.sh says it: a test without its crate in front, and a run where all is well.
-    A test that took too long or that the system stopped ends a run of test.sh with no word on any test: then nothing
-    that rattle.sh said of a test counts."""
-    if {reason for _, reason in re.findall(NOT_LISTED + r"(.*?) \(see ", said, re.M)} - HOW_A_TEST_FAILS:
-        return said
-    said = re.sub(NOT_LISTED + r".*$", r"\1 --- FAILED", said, flags=re.M)
-    return re.sub(r"^rattle\.sh: everything is as listed\b", "test result: ok", said, flags=re.M)
-
-
 # What rattle.sh runs the tests with, from the root of the repository.
 HARNESS = os.path.join("rattle", "bazel", "harness")
 
 
 def package_of(setting):
-    """The absolute path of the package of the Rattle compiler that STACK_RATTLE names, or None when it is none."""
+    """The absolute path of the package of the Rattle compiler that SETTING names, or None when it is none."""
     package = os.path.abspath(setting)
     there = os.access(os.path.join(package, "rattle"), os.X_OK) and os.path.isfile(os.path.join(package, "std", "std.rti"))
     return package if there else None
 
 
-def build_clean(work, folder, package=None):
-    """Builds the clean libraries into FOLDER, with Rattle when PACKAGE is given; what went wrong, or None."""
-    command = [os.path.join(work, "rattle.sh"), package] if package else [os.path.join(work, "test.sh")]
-    build = subprocess.run(command, capture_output=True, text=True,
+def build_clean(work, folder, package):
+    """Builds the clean libraries into FOLDER; what went wrong, or None."""
+    build = subprocess.run([os.path.join(work, "rattle.sh"), package], capture_output=True, text=True,
                            env=dict(os.environ, STACK_OUT=folder, STACK_BUILD_ONLY="1"))
     return (build.stdout + build.stderr)[-2000:] if build.returncode else None
 
 
-class CleanOfRustc:
-    """The clean build with rustc of a run with Rattle: made for the first control that asks, which many runs have none of."""
-
-    def __init__(self, folder):
-        self.folder, self.lock, self.said = folder, threading.Lock(), []
-
-    def problem(self, work):
-        with self.lock:
-            if not self.said:
-                self.said.append(build_clean(work, self.folder))
-            return self.said[0]
-
-
-def judge(control, work, clean, package, rustc):
-    """(what is wrong or None, whether rustc judged). Rattle runs the control first, and only "caught" is its last word:
-    whatever else it says, rustc judges the control as if Rattle had not run. A test that cannot pass with Rattle yet
-    (rattle.sh lists those) and a bug that it refuses to build are judged that way."""
-    if run(control, work, clean, package) is None:
-        return None, False
-    broken = rustc.problem(work)
-    return ("errored: the clean code does not build with rustc\n" + broken if broken else run(control, work, rustc.folder)), True
-
-
-def run(control, work, clean, package=None):
+def run(control, work, clean, package):
     crate, path, old, new = control[:4]
     tests = tests_of(control)
     source = os.path.join(work, path)
@@ -16397,10 +16342,8 @@ def run(control, work, clean, package=None):
         for last in (False, True):
             try:
                 log = output_of(
-                    [os.path.join(work, "rattle.sh"), package, crate] if package else [os.path.join(work, "test.sh"), crate],
+                    [os.path.join(work, "rattle.sh"), package, crate],
                     dict(os.environ, STACK_OUT=out, STACK_REUSE=clean, STACK_DIRTY=path.split("/")[0]))
-                if package:
-                    log = in_words_of_test_sh(log)
                 break
             except TooMuchMemory:
                 return "errored: a program of the tests took more than %d GB of memory" % (MOST_MEMORY >> 30)
@@ -16411,9 +16354,9 @@ def run(control, work, clean, package=None):
     finally:
         with open(source, "w") as f:
             f.write(text)
-    failed = failures(log, tests)
+    failed = failures(log)
     if not failed:
-        built = "test result:" in log
+        built = re.search(r"^rattle\.sh: everything is as listed\b", log, re.M)
         return "undetected: every test passed" if built else "errored: did not build\n" + log[-2000:]
     # Where each module has its own tests, those of the changed module count:
     # what is built on it may fail too. A named test counts wherever it
@@ -16421,15 +16364,8 @@ def run(control, work, clean, package=None):
     own = os.path.splitext(os.path.basename(path))[0] + "::"
     failed = [name for module, name in failed if module in ("", own) or name in tests]
     if not as_named(control, failed):
-        return "errored: wanted only %s to fail, got %s%s" % (", ".join(tests), failed, why(log, set(failed) - set(tests)))
+        return "errored: wanted only %s to fail, got %s\n%s" % (", ".join(tests), failed, log[-2000:])
     return None
-
-
-def why(log, names):
-    """What each of the tests NAMES said when it failed, so that one that fails
-    only now and then can be understood from the log of the run it failed in."""
-    said = re.findall(r"^---- (?:\w+::)?(?:\w+_)?tests::(\w+(?:::\w+)*) stdout ----\n(.*?)(?=^---- |^failures:$|\Z)", log, re.M | re.S)
-    return "".join("\n%s said:\n%s" % (name, text.strip()[:2000]) for name, text in said if name in names)
 
 
 IGNORED = {
@@ -16464,12 +16400,16 @@ def main():
             return 2
         part, parts = int(found[1]), int(found[2])
         del args[at:at + 2]
-    package = None
-    if os.environ.get("STACK_RATTLE"):
-        package = package_of(os.environ["STACK_RATTLE"])
-        if not package:  # never a run with rustc alone that looks like one with Rattle
-            print("controls.py: STACK_RATTLE is not a package of the Rattle compiler", file=sys.stderr)
+    setting = os.environ.get("STACK_RATTLE")
+    if not setting:
+        fetched = subprocess.run(["bash", os.path.join(STACK, "compiler.sh")], stdout=subprocess.PIPE, text=True)
+        if fetched.returncode:
             return 2
+        setting = fetched.stdout.strip()
+    package = package_of(setting)
+    if not package:
+        print("controls.py: STACK_RATTLE is not a package of the Rattle compiler", file=sys.stderr)
+        return 2
     crates = {control[0] for control in CONTROLS}
     for crate in args:
         if crate not in crates:
@@ -16480,11 +16420,11 @@ def main():
     # (tests ignored on this system: see each test's cfg_attr; a control still runs
     # where only a "?name" is ignored, as its other tests watch it)
     controls = [c for c in controls if not IGNORED.get(sys.platform, set()).intersection(must_fail(c))]
-    if not openssl_is_usable():
-        live = [c for c in controls if set(tests_of(c)) & set(LIVE_CLIENT + LIVE_SERVER)]
-        if live:
-            print("controls.py: no OpenSSL 3 or 4 on the path: %d controls run without the live tests" % len(live))
-        controls = [without_live(c) if c in live else c for c in controls]
+    waiting = Waiting()
+    every = len(controls)
+    controls = [c for c in map(waiting.without, controls) if must_fail(c)]
+    if every > len(controls):
+        print("controls.py: %d controls wait for Rattle to run their tests" % (every - len(controls)))
     controls = shard(controls, part, parts)
     # (more than 8 at once could slow down the tests that watch a clock)
     jobs = int(os.environ.get("STACK_JOBS") or min(os.cpu_count() or 1, 8))
@@ -16494,29 +16434,26 @@ def main():
         work = copies.get()
         began = time.monotonic()
         try:
-            found = judge(control, work, clean, package, rustc) if package else (run(control, work, clean), True)
-            return *found, time.monotonic() - began
+            return run(control, work, clean, package), time.monotonic() - began
         finally:
             copies.put(work)
 
-    bad = by_rustc = 0
+    bad = 0
     took = {}  # crate: the seconds of each of its controls
     with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         for job in range(jobs):
             work = os.path.join(tmp, str(job), "stack")
             shutil.copytree(STACK, work, ignore=shutil.ignore_patterns(".out"))
-            if package:  # rattle.sh takes the harness from beside stack/
-                shutil.copytree(os.path.join(os.path.dirname(STACK), HARNESS), os.path.join(tmp, str(job), HARNESS))
+            # (rattle.sh takes the harness from beside stack/)
+            shutil.copytree(os.path.join(os.path.dirname(STACK), HARNESS), os.path.join(tmp, str(job), HARNESS))
             copies.put(work)
         # The clean libraries, built once from the first copy.
         clean = os.path.join(tmp, "clean")
-        rustc = CleanOfRustc(os.path.join(tmp, "clean-rustc"))
         broken = build_clean(work, clean, package)
         if broken:
             print("controls.py: the clean code does not build\n" + broken, file=sys.stderr)
             return 1
-        for control, (problem, with_rustc, seconds) in zip(controls, pool.map(in_a_copy, controls)):
-            by_rustc += with_rustc
+        for control, (problem, seconds) in zip(controls, pool.map(in_a_copy, controls)):
             took.setdefault(control[0], []).append(seconds)
             print("%s %s: %s -> %s" % ("ok  " if problem is None else "FAIL", control[1],
                                        control[3].strip() or "(deleted)", ", ".join(tests_of(control))), flush=True)
@@ -16525,8 +16462,6 @@ def main():
                 print("     " + problem)
     print("controls: %d of %d caught%s" % (len(controls) - bad, len(controls),
                                            " (part %d of %d)" % (part, parts) if parts > 1 else ""))
-    if package:
-        print("judged with Rattle: %d, with rustc: %d" % (len(controls) - by_rustc, by_rustc))
     # Where the time went, so that the slow crate is known and not guessed.
     for crate, each in sorted(took.items(), key=lambda pair: -sum(pair[1]))[:10]:
         print("time: %-14s %5d s for %d controls, the longest %d s" % (crate, sum(each), len(each), max(each)))

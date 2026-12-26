@@ -23,7 +23,8 @@ same on main as in that run (--passed, from ci_queue.py). cargo-rattle/ and stac
 
 The browser tests (stack_browser.py) follow the same rule: one runs when the
 change reaches its own crate or a crate that it builds. They are found by what
-they say, not listed, so a new one cannot be forgotten.
+they say, not listed, so a new one cannot be forgotten. None runs while the
+compiler has no target for the browser (the row BROWSER of rattle-compiler.json).
 
     git diff --name-only --no-renames BASE HEAD | stack_scope.py [--all] [--base BASE] [--passed MERGE:TESTED ...]
 prints four lines for $GITHUB_OUTPUT:
@@ -34,6 +35,7 @@ prints four lines for $GITHUB_OUTPUT:
 """
 import ast
 import importlib.util
+import json
 import math
 import re
 import subprocess
@@ -51,6 +53,7 @@ RUNS_ALL = {".github/workflows/antt.yml", ".github/scripts/stack_scope.py", ".gi
 NO_CONTROL = ("stack/cargo-rattle/", "stack/db-proofs/", "stack/README.md")
 # What a test says when it opens Chrome: with stack/chrome.py, or with a finder of its own.
 OPENS_BROWSER = re.compile(r"^from chrome import|^import chrome\b|\bbrowser\(\)", re.M)
+BROWSER = "browser-wasm32"
 # Folders with a browser test and no crate.
 NO_CRATE = {"playground"}
 CRATES_BLOCK = re.compile(r"^CRATES=\(\n(.*?)^\)", re.M | re.S)
@@ -222,6 +225,11 @@ def browser_tests(stack, graph):
     return out
 
 
+def browser_waits(rows):
+    """Whether Rattle builds nothing for the browser yet, so that no browser test could run."""
+    return not any(row.get("name") == BROWSER and row.get("state") == "required" for row in rows)
+
+
 def browser_plan(files, graph, tests, everything=False, shared=None):
     """The browser tests that a change can break. No test reads controls.py."""
     reach = None if everything else scope([f for f in files if f != "stack/controls.py"], graph, shared)
@@ -239,7 +247,8 @@ def main(argv):
     names, run, parts = plan(files, graph, per_crate, everything, shared=shared, done=done)
     if done:
         print(f"stack_scope.py: controls that a merged pull request's green run caught: {' '.join(sorted(done))}", file=sys.stderr)
-    browser = browser_plan(files, graph, browser_tests(ROOT / "stack", graph), everything, shared)
+    rows = json.loads((ROOT / ".github/rattle-compiler.json").read_text(encoding="utf-8"))["targets"]
+    browser = [] if browser_waits(rows) else browser_plan(files, graph, browser_tests(ROOT / "stack", graph), everything, shared)
     print(f"stack_crates={' '.join(names)}")
     print(f"stack_controls={'true' if run else 'false'}")
     print(f"stack_parts=[{','.join(map(str, parts))}]")

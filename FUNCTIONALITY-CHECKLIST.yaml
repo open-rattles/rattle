@@ -766,11 +766,11 @@ rows:
     rust: "Rust UI libraries: server functions"
     openrattle: "Yes"
     origin: fork
-    evidence: [stack/rpc/src/lib.rs, stack/json/src/wire.rs, stack/rpc/src/transport.rs, stack/rpc/src/tests/shop.rs]
+    evidence: [stack/rpc/src/lib.rs, stack/json/src/wire.rs, stack/rpc/src/transport.rs]
     test_file: stack/rpc/src/tests.rs
-    test_name: a_client_build_holds_no_server_body
+    test_name: the_shop_calls_its_server_functions_over_http
     issue: 258
-    reason: "server_fn! writes the client call and, under --cfg rpc_server, the route; the client build holds no server body (stack/rpc/README.md)."
+    reason: "server_fn! writes the client call and, under --cfg rpc_server, the route; the client build holds no server body (stack/rpc/README.md; no test compares the two builds until a test can start the Rattle compiler)."
     achieved_at: 2026-12-20
   - id: ui-web-renderer
     area: frontend
@@ -957,8 +957,8 @@ rows:
     origin: fork
     evidence: [stack/ui/src/props.rs, stack/ui/src/markup.rs, stack/ui/README.md]
     test_file: stack/ui/src/tests/props.rs
-    test_name: a_missing_required_prop_is_a_compile_error_and_a_missing_optional_one_is_not
-    reason: "ui::props! declares required (new's parameters), optional (name?: T) and default (name: T = expr) props, with generic parameters; ..attrs in markup! spreads a caller's Attrs onto the root. The compile test refuses a missing required prop, accepts missing optional ones and uses one generic props type with two item types."
+    test_name: props_take_what_the_caller_leaves_out_from_their_declaration
+    reason: "ui::props! declares required (new's parameters), optional (name?: T) and default (name: T = expr) props, with generic parameters; ..attrs in markup! spreads a caller's Attrs onto the root. Leaving out a required prop is a compile error; no test holds that until a test can start the Rattle compiler."
     achieved_at: 2026-12-20
   - id: ui-svg
     area: frontend
@@ -1386,7 +1386,7 @@ rows:
     origin: fork
     evidence: [stack/ui/src/html.rs]
     test_file: stack/ui/src/tests/html.rs
-    test_name: translated_html_compiles_and_renders_back_to_the_same_page
+    test_name: unsupported_parts_are_flagged_and_the_rest_is_kept
     achieved_at: 2026-12-20
   - id: ui-lint
     area: frontend
@@ -1458,9 +1458,9 @@ rows:
     issue: 151
     origin: fork
     evidence: [stack/http/src/head.rt, stack/http/README.md, rattle/examples/http/README.md]
-    test_file: stack/http/src/read_head.rs
-    test_name: text_is_that_of_head_rt
-    reason: "stack/http/src/head.rt is proved against the grammar with Bazel; the test fails when the text that the server runs differs from the proved one. No CI job runs the proof yet (#640). It covers request heads, not bodies."
+    test_file: .github/scripts/test_proved_text.py
+    test_name: test_this_tree_passes
+    reason: "stack/http/src/head.rt is proved against the grammar with Bazel; proved_text.py fails when the text that the server runs differs from the proved one. No CI job runs the proof yet (#640). It covers request heads, not bodies."
     achieved_at: 2026-12-22
   - id: http-responses
     area: backend
@@ -1770,12 +1770,9 @@ rows:
     area: cloud
     feature: "Build and smoke-test the image on x86-64 and arm64 in CI"
     rust: "docker buildx multi-arch"
-    openrattle: "Yes"
-    origin: fork
-    evidence: [.github/workflows/stack-cloud.yml]
-    test_file: .github/workflows/stack-cloud.yml
-    test_name: ubuntu-24.04-arm
-    achieved_at: 2026-12-20
+    openrattle: "No"
+    issue: 292
+    reason: "The image is built and smoke-tested on x86-64 (.github/workflows/stack-cloud.yml). Rattle can't compile programs for Linux ARM64 yet, so there is no arm64 image."
   - id: cloud-registry
     area: cloud
     feature: "Publish signed images to a registry"
@@ -3079,7 +3076,7 @@ rows:
     origin: fork
     evidence: [stack/ui/src/server_only.rs, stack/ui-web/examples/server_only.rs, stack/ui-web/test.py]
     test_file: stack/ui/src/tests/server_only.rs
-    test_name: a_client_build_holds_no_marked_code
+    test_name: a_crates_own_tests_see_its_server_code
     achieved_at: 2026-12-23
     web_test: stack/ui-web/test.py::server_only
   - id: ui-component-registry

@@ -4,9 +4,8 @@
 #
 # rattle.sh PACKAGE [CRATE...]: builds the crates of stack/ with the Rattle compiler, and runs their tests.
 #
-# test.sh does the same with rustc. This one is for the compiler that Rattle is: the stack is written in
-# Rattle's Rust dialect (its .rs files), which rustc reads too, so what rustc builds and Rattle refuses, or
-# builds and runs differently, is a fault in one of them, and this finds it.
+# test.sh calls it with the compiler of compiler.sh. The stack is written in Rattle's Rust dialect (its .rs files), and
+# no other compiler builds it.
 #
 # PACKAGE is a folder with rattle (the compiler) and std/ (the standard library, built: core.rti,
 # core.rtc, core.rtg and core.rts for each of its seven crates): rattle-std.sh makes one from a compiler. Nothing is
@@ -21,18 +20,17 @@
 # (src/main.rs) of the crates that have one. notes is also started and asked for /health.
 #
 # controls.py tests one planted change at a time, and uses the three variables of test.sh to rebuild only what the
-# change can reach. STACK_BUILD_ONLY=1 builds every library and runs no tests and no programs (the clean build).
+# change can reach. STACK_BUILD_ONLY=1 builds every library and runs no tests (the clean build).
 # STACK_REUSE=DIR takes a library from DIR, the STACK_OUT of a clean build, unless its folder is STACK_DIRTY or it
 # depends on a rebuilt one; of the others it builds only those that the crates named on the command line use.
 # When that is one crate and the change is in it, it is built only with its tests, and without its program: nothing else
 # reads them. A crate named there must be rebuilt: when the change cannot reach it, the run fails instead of testing the clean
-# code. reach.sh makes that choice, for this script and for test.sh.
+# code. reach.sh makes that choice.
 # STACK_PROGRAMS names further programs to build on these libraries, as $STACK_OUT/asked/NAME (reach.sh says how); a
 # relative SOURCE is one in stack/. They are built also with STACK_BUILD_ONLY, and one that does not build is an error.
 #
-# rattle.sh --rest [CRATE...] needs no PACKAGE and builds nothing: it prints the folders of the crates (of those named, or of
-# all) with something that only the build with rustc tests: a line in the lists below, or code under
-# `#[cfg(panic = "unwind")]`. test.sh needs to test these alone, and none when it prints nothing.
+# A library can come out built while its program is wanted too: with STACK_BUILD_ONLY, the crates named on the command line
+# have their programs built, and none of their tests run.
 #
 # What does not pass yet is listed below, each with its reason. The list has to stay true in both directions:
 # a crate or a test that fails and is not listed is an error, and one that is listed and passes is an error,
@@ -42,23 +40,15 @@ cd "$(dirname "$0")"
 
 # ---- what does not pass yet: "crate|reason" or "crate::path::of::the_test|reason" ----------------------
 
-# Left out, and not in the lists below: a test or module under `#[cfg(panic = "unwind")]` is in the build with rustc
-# and not in the build with Rattle, whose `panic` is "abort". The script does not check this list; whoever makes one
-# of them work under Rattle deletes its attribute and its line here.
-#   ui: tests::html::translated_html_compiles_and_renders_back_to_the_same_page,
-#       tests::markup::a_misspelled_name_is_a_compile_error_at_the_markup,
-#       tests::props::a_missing_required_prop_is_a_compile_error_and_a_missing_optional_one_is_not
-#       (they run rustc with std::process::Command, which Rattle's std does not have)
+# Left out, and not in the lists below: a test or module under `#[cfg(panic = "unwind")]` is in no build, since Rattle's
+# `panic` is "abort". The script does not check this list; whoever makes one of them work deletes its attribute and its
+# line here.
 #   server: tests::h2::a_connection_that_waits_for_window_holds_no_more_for_what_the_client_goes_on_to_send
 #       (its counting allocator needs std::alloc::GlobalAlloc, which Rattle's std does not have)
 #   ui-state: tests::mapped, the whole module
 #       (its signals have the type `Mapped<User, str>`, and Rattle refuses `str` as a type argument there)
-#   bindgen: tests::a_program_calls_c_through_the_written_module (runs rustc)
-#   cbindgen: tests::a_c_program_calls_the_crate_through_the_header (runs rustc)
-#   rpc: tests::a_client_build_holds_no_server_body (runs rustc) and
-#       form::tests::a_form_with_a_file_reaches_the_function_the_same_with_or_without_a_script (runs node),
-#       both with std::process::Command
-#   crypto: each NAME::proved::text_is_that_of_NAME_rt but sha256's (they read a file outside src/ with include_str!)
+#   rpc: form::tests::a_form_with_a_file_reaches_the_function_the_same_with_or_without_a_script
+#       (runs node with std::process::Command, which Rattle's std does not have)
 
 # The library does not build. Its dependents are not built either, and are not listed.
 KNOWN_LIBRARY=(
@@ -126,14 +116,11 @@ KNOWN_TEST_FAILS=(
 CRATES=()
 while IFS=: read -r folder name deps; do CRATES+=("$folder:$name:$deps"); done < <(sed -n '/^CRATES=(/,/^)/p' test.sh | grep '"' | tr -d ' "')
 
-rest=
-if [ "${1:-}" = --rest ]; then rest=1
-elif [ $# -lt 1 ] || [ ! -x "$1/rattle" ] || [ ! -f "$1/std/std.rti" ]; then
-  echo "usage: rattle.sh PACKAGE [CRATE...]   (PACKAGE holds rattle and std/), or rattle.sh --rest [CRATE...]" >&2
+if [ $# -lt 1 ] || [ ! -x "$1/rattle" ] || [ ! -f "$1/std/std.rti" ]; then
+  echo "usage: rattle.sh PACKAGE [CRATE...]   (PACKAGE holds rattle and std/)" >&2
   exit 2
-else
-  package=$(cd "$1" && pwd)
 fi
+package=$(cd "$1" && pwd)
 shift
 for crate in "$@"; do
   for spec in "${CRATES[@]}"; do
@@ -143,19 +130,6 @@ for crate in "$@"; do
   exit 2
 done
 want=" $* "
-if [ -n "$rest" ]; then
-  listed_crates=" "
-  for entry in "${KNOWN_LIBRARY[@]}" "${KNOWN_TESTS_DO_NOT_BUILD[@]}" "${KNOWN_PROGRAM[@]}" "${KNOWN_TEST_FAILS[@]}"; do
-    entry=${entry%%|*}
-    listed_crates+="${entry%%::*} "
-  done
-  for spec in "${CRATES[@]}"; do
-    IFS=: read -r folder name _ <<< "$spec"
-    [ -z "${want// /}" ] || [[ $want == *" $folder "* ]] || continue
-    if [[ $listed_crates == *" $name "* ]] || grep -rqE 'panic *= *"unwind"' "$folder/src"; then echo "$folder"; fi
-  done
-  exit 0
-fi
 if [ -n "${STACK_BUILD_ONLY:-}" ] && [ -n "${STACK_REUSE:-}" ]; then
   echo "rattle.sh: STACK_BUILD_ONLY makes a clean build, and STACK_REUSE takes one: give one of them" >&2
   exit 2
@@ -250,6 +224,9 @@ first_error() { grep -m1 '^error' "$1" | cut -c1-200; }
 # The crates whose tests and programs are asked for: none in a build of the libraries alone.
 selected() { [ -z "${STACK_BUILD_ONLY:-}" ] && { [ -z "${want// /}" ] || [[ $want == *" $1 "* ]]; }; }
 
+# The crates whose programs are built: those, and in a build of the libraries the ones named on the command line.
+with_program() { selected "$1" || { [ -n "${STACK_BUILD_ONLY:-}" ] && [[ $want == *" $1 "* ]]; }; }
+
 # ---- the libraries, in order ------------------------------------------------------------------------------
 source ./reach.sh
 asked_programs rattle.sh
@@ -340,7 +317,7 @@ run_crate() {
   while read -r id test expected text; do
     if [ "$expected" = ignored ]; then echo "ignored $test" >> "$log.results"; continue; fi
     run_test "$name" "$id" "$test" "$expected" "$text" &
-    # Many tests wait for a clock or a socket, so they run side by side, as those of a build with rustc do.
+    # Many tests wait for a clock or a socket, so they run side by side.
     while [ "$(jobs -rp | wc -l)" -ge "$tests_limit" ]; do wait -n; done
   done < "$log.list"
   wait
@@ -365,7 +342,7 @@ wait
 echo "== programs"
 for spec in "${CRATES[@]}"; do
   IFS=: read -r folder name deps <<< "$spec"
-  selected "$folder" || continue
+  with_program "$folder" || continue
   [ "$folder" != "$only_tests" ] || continue
   [ -f "$folder/src/main.rs" ] || continue
   [ "$(cat "$out/log/$name.lib")" = ok ] || continue
@@ -458,7 +435,7 @@ for spec in "${CRATES[@]}"; do
 done
 for spec in "${CRATES[@]}"; do
   IFS=: read -r folder name deps <<< "$spec"
-  selected "$folder" || continue
+  with_program "$folder" || continue
   [ -f "$out/log/$name.main" ] || continue
   if reason=$(listed "$name" "${KNOWN_PROGRAM[@]}"); then
     [ "$(cat "$out/log/$name.main")" = ok ] && problem "$name: its program builds now: delete it from KNOWN_PROGRAM ($reason)"

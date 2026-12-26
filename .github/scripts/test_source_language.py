@@ -37,8 +37,8 @@ class State(unittest.TestCase):
             self.assertEqual(kinds(S.state_problems(GOOD + [root], BUILT)), ["crate-not-built"], root)
         self.assertEqual(S.state_problems(GOOD + ["stack/orm/src/lib.rs"], BUILT | {"orm"}), [])
 
-    def test_a_rust_file_that_only_rustc_reaches_is_refused(self):
-        self.assertEqual(kinds(S.state_problems(GOOD + ["stack/http/benches/speed.rs"], BUILT)), ["rustc-only"])
+    def test_a_rust_file_that_nothing_builds_is_refused(self):
+        self.assertEqual(kinds(S.state_problems(GOOD + ["stack/http/benches/speed.rs"], BUILT)), ["not-built"])
         self.assertEqual(S.state_problems(GOOD + ["stack/ui-web/examples/new.rs"], BUILT), [])
 
     def test_a_module_with_two_files_is_refused(self):

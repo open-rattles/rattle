@@ -4,7 +4,7 @@
 //! Owns: one pure function, `sites`. A program built with Rattle aborts on a
 //! panic (nothing unwinds, `catch_unwind` catches nothing), so a request
 //! handler that panics ends the whole server. A handler that returns an error
-//! instead (`server::fallible`) behaves the same under rustc and Rattle.
+//! instead (`server::fallible`) costs only its own request.
 //! This crate is the check that a file keeps to that.
 //!
 //! The properties it keeps, tested in `tests.rs`: it reports `unwrap`,

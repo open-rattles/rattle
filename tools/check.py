@@ -28,6 +28,7 @@ Standard library only; Python 3.9 or newer on Linux, macOS or Windows.
 """
 import argparse
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -42,6 +43,7 @@ UPSTREAM = "https://github.com/anthropics/rattle.git"
 PY = [sys.executable, "-B"]
 sys.path.insert(0, str(ROOT / SCRIPTS))
 import pr_box  # noqa: E402  (the lines for the description)
+import rattle_compiler  # noqa: E402  (which systems have a Rattle compiler)
 import tree_checks  # noqa: E402  (the list of the quick checks)
 # Their tests need more memory or time than a check before each push should
 # take, and no required job runs them.
@@ -107,11 +109,13 @@ def antt_steps(files):
     return steps
 
 
-def has_wasm():
-    if not shutil.which("rustup"):
+def has_compiler():
+    """Whether stack/test.sh gets a Rattle compiler here (stack/compiler.sh)."""
+    try:
+        return bool(os.environ.get("STACK_RATTLE") or rattle_compiler.compiler_for(
+            rattle_compiler.load(), platform.system(), platform.machine()))
+    except rattle_compiler.Refused:
         return False
-    done = subprocess.run(["rustup", "target", "list", "--installed"], cwd=ROOT, capture_output=True, text=True)
-    return "wasm32-unknown-unknown" in done.stdout
 
 
 def has_chrome():
@@ -130,18 +134,16 @@ def stack_scope(files, base):
 def stack_steps(files, base):
     scope = stack_scope(files, base)
     crates = scope["stack_crates"].split()
-    rustc = None if shutil.which("rustc") else "rustc is not installed (rustup.rs)"
+    rattle = None if has_compiler() else "there is no Rattle compiler for this system yet; --before-ci leaves it to the pull request's CI"
     bash = None if shutil.which("bash") else "test.sh needs bash (Git for Windows has one)"
-    web = (None if has_wasm() else "run: rustup target add wasm32-unknown-unknown") or \
-          (None if has_chrome() else "no Chrome or Chromium found; set CHROME to one")
-    steps = [Step("stack crate tests", ["bash", "stack/test.sh", *crates], missing=rustc or bash, job="stack")]
+    web = None if has_chrome() else "no Chrome or Chromium found; set CHROME to one"
+    steps = [Step("stack crate tests", ["bash", "stack/test.sh", *crates], missing=rattle or bash, job="stack-rattle")]
     if scope["stack_controls"] == "true":
-        steps.append(Step("planted stack bugs are caught", PY + ["stack/controls.py", *crates], missing=rustc or bash,
+        steps.append(Step("planted stack bugs are caught", PY + ["stack/controls.py", *crates], missing=rattle or bash,
                           job="stack"))
-    steps.append(Step("cargo rattle", PY + ["-m", "unittest", "discover", "-s", "stack/cargo-rattle/tests"], missing=rustc,
-                      job="stack"))
+    steps.append(Step("cargo rattle", PY + ["-m", "unittest", "discover", "-s", "stack/cargo-rattle/tests"], job="stack"))
     if browser := scope["stack_browser"].split():
-        steps.append(Step("browser tests", script("stack_browser.py", *browser), missing=rustc or web, job="stack"))
+        steps.append(Step("browser tests", script("stack_browser.py", *browser), missing=rattle or web, job="stack"))
     return steps
 
 

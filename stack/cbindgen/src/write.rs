@@ -347,7 +347,7 @@ impl<'a> Writer<'a> {
         let (item, module) = &all.items[index];
         let Kind::Enum(variants) = &item.kind else { return Err("no variant".to_string()) };
         let repr = item.repr[0].as_str();
-        // C's own choice for an enum whose values fit an int is one that rustc follows.
+        // C's own choice for an enum whose values fit an int is the one that `repr(C)` has.
         let range = value::range(if repr == "C" { "i32" } else { repr }).ok_or_else(|| format!("values as `repr({repr})` says"))?;
         let mut names = Vec::new();
         let mut next = 0;

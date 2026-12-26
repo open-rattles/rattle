@@ -217,7 +217,7 @@ fn a_panicking_handler_gets_500() {
     assert_eq!(status(&out), "500");
 }
 
-/// No panic is involved, so this test runs the same under rustc and Rattle.
+/// No panic is involved.
 #[test]
 fn a_failing_handler_gets_the_same_500_as_a_panic_and_the_connection_stays_open() {
     let router = router(Arc::new(AtomicUsize::new(0)));

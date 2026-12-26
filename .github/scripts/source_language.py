@@ -12,11 +12,11 @@ stack-was-rattle-in-name-only). This reads names and a few lines, builds nothing
 - cargo: a Cargo.toml, Cargo.lock or build.rs in stack/, or a Cargo.toml outside CARGO;
 - crate-not-built: a crate of stack/ that CRATES of stack/test.sh does not name, so that
   stack/rattle.sh, which reads that list, would never build it with Rattle;
-- rustc-only: a `.rs` file of stack/ outside a crate's src/ and outside RUSTC_ONLY;
+- not-built: a `.rs` file of stack/ outside a crate's src/ and outside WAITING;
 - two-files: NAME.rt beside NAME.rs or NAME/mod.rs in stack/, which Rattle refuses;
 and with --base REF, against that commit:
 - hidden-from-rattle: more `#[cfg(panic = "unwind")]` lines in a crate than before
-  (what it marks is in rustc's build and not in Rattle's);
+  (what it marks is in no build: Rattle ends a panic with an abort);
 - contracts-lost: NAME.rt gone and NAME.rs there in its place.
 
     python3 -B .github/scripts/source_language.py [--base REF]
@@ -27,12 +27,10 @@ import sys
 
 RUST_ROOTS = ("antt/", "rattle/", "stack/")
 # Upstream's Rust, built with Cargo, and the hosts that have to be Rust.
-CARGO = ("antt/", "rattle/bootstrap/image/", "rattle/examples/hello-world-timing/rust/",
-         "rattle/examples/ptx-host/")
-# Rattle has no target for a browser or for macOS, so rustc alone builds these.
-RUSTC_ONLY = ("stack/ui-web/examples/", "stack/ui-web/tests/", "stack/ui-desktop/examples/",
-              "stack/ui-live/examples/", "stack/ui-primitives/examples/", "stack/ui-state/browser/",
-              "stack/cargo-rattle/windows/")
+CARGO = ("antt/", "rattle/bootstrap/image/", "rattle/examples/ptx-host/")
+# Programs for a browser, macOS or Windows: they wait for Rattle's target (.github/rattle-compiler.json).
+WAITING = ("stack/ui-web/examples/", "stack/ui-web/tests/", "stack/ui-desktop/examples/",
+              "stack/ui-live/examples/", "stack/ui-primitives/examples/", "stack/ui-state/browser/")
 HIDDEN = '#[cfg(panic = "unwind")]'
 ROOTS = ("src/lib.rs", "src/main.rs")
 
@@ -67,14 +65,14 @@ def state_problems(files, built):
             continue
         rest = f.split("/", 2)[2]
         if rest in ROOTS and crate not in built:
-            out.append(f"crate-not-built: {f}: stack/{crate} is not in CRATES of stack/test.sh, so neither rustc nor "
-                       "the Rattle compiler (stack/rattle.sh) would build it. Add its line there")
-        if f.endswith(".rs") and name != "build.rs" and not rest.startswith("src/") and not f.startswith(RUSTC_ONLY):
-            out.append(f"rustc-only: {f}: a .rs file outside its crate's src/ is built by rustc alone, never by Rattle. "
+            out.append(f"crate-not-built: {f}: stack/{crate} is not in CRATES of stack/test.sh, so the "
+                       "Rattle compiler (stack/rattle.sh) would not build it. Add its line there")
+        if f.endswith(".rs") and name != "build.rs" and not rest.startswith("src/") and not f.startswith(WAITING):
+            out.append(f"not-built: {f}: nothing builds a .rs file outside its crate's src/. "
                        f"Move it under stack/{crate}/src/ so that stack/rattle.sh builds it")
         if f.endswith(".rt") and (f[:-3] + ".rs" in have or f[:-3] + "/mod.rs" in have):
             out.append(f"two-files: {f}: the same module also has a .rs file. Rattle refuses a module with two files, "
-                       "so the crate builds with rustc only. Give the .rs copy another name")
+                       "so the crate does not build. Give the .rs copy another name")
     return out
 
 
@@ -94,7 +92,7 @@ def delta_problems(old_files, new_files, old_hidden, new_hidden):
         was, now = old_hidden.get(crate, 0), new_hidden[crate]
         if now > was:
             out.append(f"hidden-from-rattle: stack/{crate}: {now} lines say {HIDDEN}, and {was} before. What it marks "
-                       "is tested by rustc and left out of the Rattle build. Write the test so that Rattle runs it too")
+                       "is in no build. Write the test so that Rattle runs it too")
     for f in sorted(set(old_files) - new):
         if f.endswith(".rt") and f.startswith(("stack/", "rattle/")) and f[:-3] + ".rs" in new:
             out.append(f"contracts-lost: {f} became {f[:-3]}.rs: a .rs file can hold no contract. Keep the .rt file")

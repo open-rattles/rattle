@@ -19,8 +19,8 @@
 //!
 //! Nothing is sent again by itself: when to retry is for the caller to say.
 //!
-//! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so rustc builds
-//! them today; contracts come when a file is renamed to `.rt`.
+//! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so Rattle builds
+//! them; contracts come when a file is renamed to `.rt`.
 
 pub mod chat;
 pub mod stream;

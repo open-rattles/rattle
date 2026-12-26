@@ -72,8 +72,6 @@ class Ci:
             for line in (run[1] or run[2]).splitlines():
                 words = [w for word in shlex.split(line, comments=True)
                          for w in (self.outputs[env[word[1:]]].split() if word[1:] in env else [word])]
-                # Beside the job that tests with Rattle: a machine without that compiler tests the whole crates.
-                words = [w for w in words if w != "--rest"]
                 found.append((at[1] if at else ".", plain(words)))
         return found
 
@@ -107,9 +105,9 @@ class SameAsCi(unittest.TestCase):
                 self.assertNotIn("continue-on-error", ci.jobs[step.job])
                 jobs_named.add(step.job)
             for step in here[repo:]:
-                for job in ("antt", "stack"):
+                for job in ("antt", "stack", "stack-rattle"):
                     self.assertNotIn((step.cwd, plain(step.cmd)), ci.commands(job), f"{files}: {step.name}")
-        self.assertEqual(jobs_named, {"antt", "stack"})
+        self.assertEqual(jobs_named, {"antt", "stack", "stack-rattle"})
 
     def test_every_folder_of_python_tests_in_stack_has_a_step(self):
         folders = {p.parent.relative_to(ROOT).as_posix() for p in (ROOT / "stack").glob("*/tests/test_*.py")}
@@ -131,16 +129,12 @@ class SameAsCi(unittest.TestCase):
 
     def test_the_browser_tests_of_ci_run_here(self):
         self.assertIn("stack_browser.py $TESTS", self.jobs["stack"])
-        for files, wanted in ((["stack/test.sh"], ["app/test.py", "ui-web/test.py", "ui-web/test_lazy.py"]),
-                              (["stack/ui-pwa/src/lib.rs"], ["ui-pwa/test.py"]), (["stack/postgres/src/lib.rs"], [])):
-            steps = [s.cmd for s in C.stack_steps(files, "BASE") if s.name == "browser tests"]
-            self.assertEqual(len(steps), 1 if wanted else 0, files)
-            for test in wanted:
-                self.assertIn(test, steps[0])
-        # A changed runner is tried out before a pull request asks CI to use it.
-        for own in ("stack_scope.py", "stack_browser.py"):
-            names = [s.name for s in C.steps_for([".github/scripts/" + own], "BASE", "UP")]
-            self.assertIn("browser tests", names)
+        files = ["stack/ui-pwa/src/lib.rs"]
+        scope = C.stack_scope(files, "BASE")
+        for wanted in ("ui-pwa/test.py ui-web/test.py", ""):  # (which ones: test_stack_scope.py)
+            with mock.patch.object(C, "stack_scope", return_value={**scope, "stack_browser": wanted}):
+                steps = [s.cmd for s in C.stack_steps(files, "BASE") if s.name == "browser tests"]
+            self.assertEqual([step[-2:] for step in steps], [wanted.split()] if wanted else [])
 
 
 class Scope(unittest.TestCase):
@@ -228,7 +222,7 @@ class Report(unittest.TestCase):
         self.assertEqual((code, pr_box.named(said)), (0, ["0123456789ab"]))
         self.assertIn("`tools/check.py --before-ci` passed at", said)
         self.assertEqual(self.ran, [s.name for s in C.repo_steps("BASE", "UP") if not s.missing])
-        self.assertRegex(said, "left to the pull request's CI: stack crate tests, .*cargo rattle, browser tests")
+        self.assertRegex(said, "left to the pull request's CI: stack crate tests, .*cargo rattle")
 
     def test_before_ci_runs_what_no_job_of_ci_runs(self):
         with mock.patch.object(C.shutil, "which", lambda name: name), mock.patch.object(C.tree_checks, "missing", lambda *_: None):

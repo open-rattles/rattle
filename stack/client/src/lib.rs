@@ -59,8 +59,8 @@
 //! reads slowly (the timeout of a socket counts each wait, not the whole
 //! call, so each write is given at most `WRITE_SLICE` bytes).
 //!
-//! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so rustc builds
-//! them today; contracts come when a file is renamed to `.rt`.
+//! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so Rattle builds
+//! them; contracts come when a file is renamed to `.rt`.
 
 pub mod cookie;
 pub mod pool;

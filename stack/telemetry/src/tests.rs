@@ -363,6 +363,20 @@ fn a_full_batch_does_not_wait_for_the_interval() {
 }
 
 #[test]
+fn the_last_line_of_a_full_batch_wakes_the_sender() {
+    let queue = Arc::new(crate::queue::Queue::new());
+    let (looked, looks) = channel();
+    let sender = queue.clone();
+    // It looks at the queue once before it sleeps, and again when it is woken.
+    std::thread::spawn(move || drop(sender.wait(Instant::now() + 60 * LONG, |_| looked.send(()).is_err())));
+    looks.recv().unwrap();
+    for _ in 0..BATCH {
+        queue.push("x");
+    }
+    assert!(looks.recv_timeout(Duration::from_secs(20)).is_ok());
+}
+
+#[test]
 fn a_sign_function_that_panics_ends_only_the_exporter() {
     let registry = Registry::new();
     let sign = Arc::new(|_: &str, _: &[u8]| -> Vec<(String, String)> { panic!("no token") });
