@@ -405,8 +405,13 @@ impl Body {
 pub fn open(request: &Request, options: &Options) -> Result<Opened, Error> {
     let deadline = Instant::now().checked_add(options.timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
     let mut conn = dial(request.url(), options, deadline)?;
-    conn.write_all(&request.to_bytes()).map_err(|e| conn.explain(e))?;
-    let (head, _, early) = read_head(&mut conn, options, 0)?;
+    // A server may answer, with 413 say, and close before it has read the
+    // whole body. The writing fails then, but the answer is there to read.
+    let written = conn.write_all(&request.to_bytes()).map_err(|e| conn.explain(e));
+    let (head, _, early) = match read_head(&mut conn, options, 0) {
+        Ok(head) => head,
+        Err(error) => return written.and(Err(error)),
+    };
     let mut chunks = None;
     let (stream, left) = match framing(request.method(), &head, options)? {
         Framing::None => (None, Some(0)),
