@@ -11,6 +11,7 @@
 //! dashes, bars and slices by their hatching. A screen reader gets a table
 //! with the numbers instead of the drawing.
 
+mod area;
 mod bar;
 mod draw;
 mod line;

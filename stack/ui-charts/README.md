@@ -18,6 +18,7 @@ let chart = Chart::new("sales", "Sales", &["Jan", "Feb", "Mar"])
     .series("Tea", &[Some(3.0), None, Some(5.0)])
     .series("Milk", &[Some(1.0), Some(-2.0), Some(4.0)]);
 let lines = chart.line(&words)?;
+let areas = chart.area(&words)?;
 let bars = chart.bar(&words)?;
 ```
 
@@ -28,6 +29,7 @@ let bars = chart.bar(&words)?;
 | [`src/lib.rs`](src/lib.rs) | `Chart`: the labels and series, the title, the legend and the table |
 | [`src/scale.rs`](src/scale.rs) | `Scale`: round numbers around the data, also for no number, one number, and very large or nearly equal ones |
 | [`src/line.rs`](src/line.rs) | Lines with a mark at each number; a missing value leaves a gap |
+| [`src/area.rs`](src/area.rs) | Filled areas under a line, down to zero; a missing value leaves a gap |
 | [`src/bar.rs`](src/bar.rs) | Bars side by side, always from zero, down for negative numbers |
 | [`src/pie.rs`](src/pie.rs) | The first series as shares of a whole; what is missing, zero or negative gets no slice |
 | [`src/draw.rs`](src/draw.rs) | Marks, dashes, hatching and the axis |
