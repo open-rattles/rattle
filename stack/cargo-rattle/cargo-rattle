@@ -8211,22 +8211,28 @@ def cmd_clean(args):
     root, target = target_root(project, args)
     if args.release:
         target = own_path(target, root) / "release"
+    verb = "Summary" if args.dry_run else "Removed"
     if not target.exists() and not target.is_symlink():
-        say("Removed", "0 files", False)
+        say(verb, "0 files", False)
         return
     files, size = 0, 0
     if target.is_symlink() or not target.is_dir():
-        target.unlink()
+        if not args.dry_run:
+            target.unlink()
     else:
         for path in target.rglob("*"):
             if path.is_file() and not path.is_symlink():
                 files += 1
                 size += path.stat().st_size
-        if sys.version_info >= (3, 12):
+        if args.dry_run:
+            pass
+        elif sys.version_info >= (3, 12):
             shutil.rmtree(target, onexc=_make_writable)
         else:
             shutil.rmtree(target, onerror=_make_writable)
-    say("Removed", "%d file%s, %s total" % (files, "" if files == 1 else "s", _bytes(size)), False)
+    say(verb, "%d file%s, %s total" % (files, "" if files == 1 else "s", _bytes(size)), False)
+    if args.dry_run:
+        print("warning: no files deleted due to --dry-run", file=sys.stderr)
 
 
 def load_project_for_clean(args):
@@ -9142,6 +9148,7 @@ def main():
     p.add_argument("-r", "--release", action="store_true", help="remove only target/release")
     p.add_argument("--manifest-path", metavar="FILE", help="the Rattle.json to read")
     p.add_argument("--target-dir", metavar="DIR", help="the output folder to remove")
+    p.add_argument("--dry-run", action="store_true", help="print how much would go and remove nothing")
     p.set_defaults(fn=cmd_clean)
 
     p = sub.add_parser(
