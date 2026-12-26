@@ -355,6 +355,13 @@ fn a_full_batch_does_not_wait_for_the_interval() {
     let (address, got) = collector(&[(200, "")]);
     let exporter = Exporter::start(settings(&address), &Registry::new()).unwrap();
     let logger = Logger::new(Sink::new(exporter.copy(io::sink())), Level::Info);
+    // It sleeps before the first line comes: then only the full batch can wake it. An exporter that looks for the
+    // first time when all lines are in would find them without being woken.
+    let start = Instant::now();
+    while !exporter.queue.sleeps_until_a_batch() {
+        assert!(start.elapsed() < LONG, "the exporter does not wait for a batch");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     for _ in 0..BATCH {
         logger.log(Level::Info, "a", Vec::new);
     }
