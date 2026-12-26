@@ -2175,6 +2175,8 @@ _WINDOWS_DEVICES = frozenset(
     + ["lpt%d" % n for n in range(10)])
 _WINDOWS_FILE_DEVICES = _WINDOWS_DEVICES | frozenset(["conin$", "conout$"])
 _WINDOWS_CHARACTERS = re.compile(r'[<>:"|?*]')
+# LIBRAR~1.RT: the second, short name that a Windows disk gives a file with a longer name.
+_WINDOWS_SHORT = re.compile(r"~[0-9]")
 _BAZEL_FILES = frozenset(["build", "build.bazel", "module.bazel", "repo.bazel",
                           "workspace", "workspace.bazel"])
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -2628,6 +2630,12 @@ def check_archive_names(infos, name, vers):
                     or part.split(".")[0].rstrip(" ").lower() in _WINDOWS_FILE_DEVICES):
                 raise Refusal("zip-name-windows", "the entry %s has the part %s, which "
                               "Windows cannot have in a name" % (q(text), q(part)))
+            if _WINDOWS_SHORT.search(part):
+                raise Refusal("zip-name-windows", "the entry %s has the part %s, which Windows "
+                              "may take for the short name of another file" % (q(text), q(part)))
+            if part.lower() == ".git":
+                raise Refusal("zip-name-git", "the entry %s has the part %s, and git reads the "
+                              "folder that holds one as a repository" % (q(text), q(part)))
             if part.lower() in _BAZEL_FILES or part.lower().endswith(".bzl"):
                 raise Refusal("zip-name-bazel", "the entry %s has the part %s, a name that "
                               "Bazel reads as a build file" % (q(text), q(part)))
@@ -2645,6 +2653,18 @@ def check_archive_names(infos, name, vers):
         if not text.endswith("/") and any(other.startswith(key + "/") for other in seen):
             raise Refusal("zip-name-conflict", "the entry %s is a file, and also the folder "
                           "of another entry" % q(text))
+    # Two folders of one name if case is ignored (`src/lib.rt` beside `SRC/more.rt`).
+    # Entries that share a folder are neighbors when sorted by their folded parts.
+    ordered = sorted((text.rstrip("/").split("/") for text in seen.values()),
+                     key=lambda parts: [part.casefold() for part in parts])
+    for one, two in zip(ordered, ordered[1:]):
+        for a, b in zip(one, two):
+            if a.casefold() != b.casefold():
+                break
+            if a != b:
+                raise Refusal("zip-name-duplicate", "the entries %s and %s are in the folders "
+                              "%s and %s, which are one folder if case is ignored"
+                              % (q("/".join(one)), q("/".join(two)), q(a), q(b)))
 
 
 def central_names(data):
