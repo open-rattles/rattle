@@ -2836,7 +2836,7 @@ CONTROLS = [
      ("a_collector_receives_logs_spans_and_metrics", "a_collector_that_hangs_does_not_slow_the_app")),
     ("telemetry", "telemetry/src/lib.rs",
      "        self.queue.close();\n        self.queue.finished(limit)", "        self.queue.finished(limit)",
-     ("a_collector_receives_logs_spans_and_metrics", "what_never_arrives_is_counted", "a_passing_problem_is_tried_again_but_not_for_ever", "a_refusal_is_not_tried_again", "what_the_service_refuses_is_counted_and_never_more_than_was_sent", "a_line_that_is_no_log_line_is_counted")),
+     ("a_collector_receives_logs_spans_and_metrics", "what_never_arrives_is_counted", "a_passing_problem_is_tried_again_but_not_for_ever", "a_refusal_is_not_tried_again", "what_the_service_refuses_is_counted_and_never_more_than_was_sent", "a_line_that_is_no_log_line_is_counted", "rejected_request_spans_increment_trace_drops")),
     ("telemetry", "telemetry/src/queue.rs",
      "state.lines.len() >= MAX_LINES || ", "",
      ("the_queue_has_limits", "a_collector_that_hangs_does_not_slow_the_app")),
