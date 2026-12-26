@@ -30,6 +30,12 @@ enforcement:
   a-run-on-a-mac-kept-a-test-slot:
   - test:.github/scripts/test_ci_slots.py::test_a_run_with_only_mac_jobs_left_takes_no_slot
   - test:.github/scripts/test_ci_slots.py::test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left
+  a-time-limit-cut-the-steps-after-it:
+  - test:.github/scripts/test_land_queue.py::test_a_killed_landing_leaves_nothing_in_the_way_of_the_next
+  - test:.github/scripts/test_land_queue.py::test_a_landing_stopped_after_its_merge_still_publishes_the_site
+  - test:.github/scripts/test_land_queue.py::test_the_approval_of_a_commit_that_the_landing_pushed_counts
+  - test:.github/scripts/test_land_queue.py::test_a_stopped_command_ends_with_all_it_started
+  - gate:.github/scripts/ci_controls.py
   a-workflow-failed-every-run-unseen:
   - test:.github/scripts/test_ci_slots.py::test_a_workflow_that_failed_every_time_is_named
   - test:.github/scripts/test_ci_slots.py::test_each_issue_is_greeted_in_its_own_line_by_a_step_of_ours
@@ -49,6 +55,9 @@ enforcement:
   - test:.github/scripts/test_platform_lanes.py::test_a_changed_line_that_names_a_platform_builds
   - test:.github/scripts/test_platform_lanes.py::test_the_lanes_wait_for_the_gate
   - gate:.github/scripts/platform_lanes.py
+  an-old-red-judgement-held-a-green-head:
+  - test:.github/scripts/test_land_pr.py::test_an_old_red_run_beside_a_green_one_judges_again
+  - gate:.github/scripts/ci_controls.py
   bot-greets-its-own-branch:
   - test:.github/scripts/test_automerge_gate.py::test_the_bots_own_branch_gets_no_first_contribution_note
   - gate:.github/scripts/ci_controls.py
@@ -507,6 +516,10 @@ lessons:
     cause: 'A run gave its test slot back while its last job waited for a Mac and took it again when the Mac started, and it kept the slot while only ci-ok was left; so on 24 Dec 2026 three runs that held no Linux machine took three of the four slots, and 15 runs waited'
     prevention: 'A run takes a slot only while a job other than ci-ok that runs on no Mac is unfinished; the admit step, the pump and the cancelling of the sweep all count with in_the_way of ci_slots.py, which reads the labels of the jobs'
     guards: [.github/scripts/test_ci_slots.py and its planted bugs in ci_controls.py in the repo checks job]
+  a-time-limit-cut-the-steps-after-it:
+    cause: 'The landing queue got a time limit so that one landing cannot hold the others. The limit kills land-pr.sh at any point, and nobody listed what is lost there: the commit it had pushed was not approved in the eyes of the next pass, git''s locks and a half merged tree stopped every later pass, and a merge just before the limit left the web page unpublished (26 Dec 2026)'
+    prevention: 'A time limit on a command comes with an answer for each step it can cut: the next pass reads the approval that the script recorded, removes what a killed git left, and finishes what follows a merge. Each has a test'
+    guards: [.github/scripts/test_land_queue.py, its planted bugs in ci_controls.py]
   a-workflow-failed-every-run-unseen:
     cause: The greeting for a first issue failed on every run for days (52 failed and 48 cancelled of the last 100, none passed, read 23 Dec 2026). The action it used wanted a second message the workflow never gave, and all issues shared one waiting line so a newer issue cancelled the older one's run. Nobody saw it, because a run started by an issue or a schedule shows on no pull request and nothing counted them
     prevention: A run that no pull request shows needs its own alarm; the daily usage report now opens one issue naming each workflow that failed three or more times in a day outside pull requests without passing once, and closes it when that stops. The greeting is a plain step of ours with one line per issue
@@ -523,6 +536,10 @@ lessons:
     cause: platforms.yml built Linux arm64 and both Windows lanes, about an hour of runners, on every push to every pull request that touched antt/ (83 runs in one day), though the lanes do not gate a merge; with only so many runners at once, 100 runs waited and core could not merge (22 Dec 2026)
     prevention: each push to main builds every lane; a pull request builds them only when platform_lanes.py finds a platform path or a changed line that names a platform, or the label platforms
     guards: [.github/scripts/test_platform_lanes.py in the repo checks job, ci_controls.py control on platform_lanes.py]
+  an-old-red-judgement-held-a-green-head:
+    cause: 'trusted-base runs again on each review and edit, and is red by design until the approval is there. GitHub counts the last run of every check suite, so a red one from before the approval refused the merge of a commit whose newest run was green (HTTP 405), and a person had to start each old run again (26 Dec 2026)'
+    prevention: 'ci_ok.py --rerun, which land-pr.sh asks before each merge, starts every older red run of the check once more, one at a time, and each judges the pull request as it is now'
+    guards: [.github/scripts/test_land_pr.py, its planted bug in ci_controls.py]
   bot-greets-its-own-branch:
     cause: 'The merge bot rebuilds its one-file checklist branch after each merge and starts that branch''s checks itself, but GitHub also makes runs for the pull request that wait for approval. approve-ci judged those like a stranger''s first runs, so the bot''s own pull request carried the note ''CI for a first contribution waits for a maintainer: the author is blocked or is a bot'', and every pass re-read the spare runs (seen 22 Dec 2026)'
     prevention: approve-ci leaves the bot's own branch alone and says nothing there; a bot from elsewhere, or a fork that only borrows the branch name, is still told why it waits

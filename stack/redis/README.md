@@ -1,6 +1,6 @@
 # redis
 
-A blocking Redis client for the Rattle back end, on `std::net`. It connects over plain TCP, TLS 1.3 or a Unix socket, optionally signs in with `AUTH` and picks a database with `SELECT`, sends commands as arrays of bulk strings, and reads the replies with an incremental parser for RESP2 and RESP3 (after `HELLO 3`). Typed helpers cover `GET`, `SET` with expiry, `DEL`, `INCR` and `EXPIRE`; `pipe` sends several commands in one write and reads all the replies. A connection can become a `Subscriber`, which subscribes to channels and waits for their messages (Pub/Sub). Every decision lives in pure modules with no I/O (`resp`, `subscribe`), so it can be proved; what remains in `lib.rs` is a small amount of trusted I/O (the socket and the deadlines).
+A blocking Redis client for the Rattle back end, on `std::net`. It connects over plain TCP, TLS 1.3 or a Unix socket, optionally signs in with `AUTH` and picks a database with `SELECT`, sends commands as arrays of bulk strings, and reads the replies with an incremental parser for RESP2 and RESP3 (after `HELLO 3`). Typed helpers cover individual keys, hashes, lists and sets. A `SCAN` iterator reads keys a page at a time. The `pipe` method sends several commands in one write and reads all the replies. A connection can become a `Subscriber`, which subscribes to channels and waits for their messages (Pub/Sub). The `resp` and `subscribe` modules handle parsing and subscription state without I/O. The collection helpers and iterator in `collections.rs` share the socket and deadlines in `lib.rs`.
 
 **TLS is on only when you ask for it** (`Config::tls`, below). Without it everything, the password included, crosses the network readable, so use that on a private network, never across the internet.
 
@@ -31,11 +31,28 @@ db.expire("visits", 3600)?;
 | `del` | `DEL key ...`: how many keys were removed |
 | `incr` | `INCR key`: the value after the increment |
 | `expire` | `EXPIRE key seconds`: whether the expiry was set (the key exists) |
+| `scan` | Iterates over keys as bytes. Redis can return the same key more than once |
+| `hset`, `hget` | Set a hash field and report whether it was new, or read its bytes (`None` if the hash or field is missing) |
+| `rpush`, `lpop` | Append one item and return the new list length, or remove and return the first item (`None` if the list is empty) |
+| `sadd`, `smembers` | Add one member and report whether it was new, or read all members in no particular order |
 | `into_subscriber`, `Subscriber` | Subscribing to channels and waiting for their messages. See "Subscribing" below |
 | `resp::Parser` | The incremental parser for every RESP2 and RESP3 reply type, with limits on depth, element count, bulk size, line length and reply size |
 | `resp::command` | Writes a command as an array of bulk strings; no argument is ever concatenated into another |
 | `Error` | `Connect`, `Timeout`, `Io`, `Tls`, `Protocol`, `TooLarge`, `Server` (the server's error text; for a refused start-up `AUTH` only its code), `BadRequest`, `Unusable` |
 | `subscribe` | Pub/Sub with no I/O: what each item on a subscribed connection is (`classify`), which call a confirmation belongs to (`Subscriptions`), and the bounded queue (`Queue`) |
+
+## Scanning keys
+
+```rust
+for key in db.scan() {
+    let key = key?;
+    println!("{}", String::from_utf8_lossy(&key));
+}
+```
+
+`scan()` borrows the connection and sends nothing until the first `next()`. Each item is a `Result<Vec<u8>, Error>`. An empty page can have a nonzero cursor, so the iterator keeps asking until it finds a key or the server returns cursor zero. It yields every key on that last page. **A key may appear more than once**, even if the database stays the same. A scan gives no snapshot of keys added or removed while it runs.
+
+One call to `next()` shares a single `Options::timeout` across any empty pages it skips. An error ends the scan after yielding the error once. You can stop early by breaking out of the loop and use the connection again without fetching the remaining pages.
 
 ## TLS
 
@@ -130,7 +147,7 @@ Commands are written as an array of bulk strings, each argument with its own len
 ## After an error
 
 - A server error reply (`Error::Server`, from a simple error or a blob error) is a whole reply, so the connection is in a known state and can carry on. The next command can be sent on this connection.
-- A reply of a type a typed helper (`get`, `set`, `del`, `incr`, `expire`) does not expect is a protocol error and makes the connection unusable, like any other protocol error.
+- If a reply has the wrong type for a typed helper or `scan`, the client reports a protocol error and makes the connection unusable.
 - A timeout, a protocol error, a reply over a limit, or an I/O error (including the server closing the connection) makes the connection **unusable**: every later call says `Error::Unusable` and sends nothing, and the socket is shut down. A late answer to a command that timed out can never be taken for the answer to the next.
 - A call that our own checks refuse (`BadRequest`) sends nothing and changes nothing.
 - On a `Subscriber`, a `next_message` that ran out of time (`Ok(None)`) and a refused `subscribe` or `unsubscribe` (`Error::Server`) leave it usable. A full queue, an answer that does not fit the call that waits, and every error above make it unusable; the messages already in its queue can still be taken.
@@ -145,7 +162,7 @@ Looking up a host name has no deadline (`std` cannot bound it); an address needs
 
 ## Not here yet
 
-A client certificate for TLS, the system's root store, addresses written as `redis://` or `rediss://` (the host, the port and TLS are set one by one), the other start-up options of `HELLO` (such as `SETNAME`), push message delivery to a callback on a `Connection` (a push message is read and dropped while the client waits for a reply; it is never taken for the reply), subscribing to patterns (`PSUBSCRIBE`) and to shard channels (`SSUBSCRIBE`), whose messages a `Subscriber` refuses as a protocol error, other commands on a RESP3 connection while it is subscribed, subscribing again by itself after a lost connection, `SCAN` and the typed collections, connection pooling (see `postgres` for a pool) and connecting again by itself.
+A client certificate for TLS, the system's root store, addresses written as `redis://` or `rediss://` (the host, the port and TLS are set one by one), the other start-up options of `HELLO` (such as `SETNAME`), push message delivery to a callback on a `Connection` (a push message is read and dropped while the client waits for a reply; it is never taken for the reply), subscribing to patterns (`PSUBSCRIBE`) and to shard channels (`SSUBSCRIBE`), whose messages a `Subscriber` refuses as a protocol error, other commands on a RESP3 connection while it is subscribed, subscribing again by itself after a lost connection, connection pooling (see `postgres` for a pool) and connecting again by itself.
 
 ```sh
 stack/test.sh redis

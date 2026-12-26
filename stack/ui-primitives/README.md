@@ -20,6 +20,7 @@ Each component is a plain state value, with a `key` method for the keyboard on t
 | [`src/select.rs`](src/select.rs) | A combobox over a listbox: opens on the choice, Up/Down, typeahead, Enter chooses, Escape cancels |
 | [`src/combobox.rs`](src/combobox.rs) | A text box that filters a list: matches any part of a label, arrows go round the matches, Enter chooses, Escape or leaving puts the choice back |
 | [`src/number_field.rs`](src/number_field.rs) | A whole number typed or stepped by arrows and buttons: kept within its limits, half-typed text left alone until the user is done |
+| [`src/otp_field.rs`](src/otp_field.rs) | A one-time code in one named text box, with decorative slots, filtered paste and a completion signal |
 | [`src/calendar.rs`](src/calendar.rs) | A month as a grid: arrows by day and week, Page Up/Down by month, Home/End in the week, disabled days and limits |
 | [`src/date_picker.rs`](src/date_picker.rs) | A button showing the chosen day that opens a calendar; choosing or Escape closes it |
 | [`src/week.rs`](src/week.rs) | The day a week starts on, by the place or the language of a locale |
@@ -36,7 +37,7 @@ Each component is a plain state value, with a `key` method for the keyboard on t
 | [`src/carousel.rs`](src/carousel.rs) | Slides that move on by themselves, but not under the pointer or focus, nor for people who ask for less motion; a slide the user goes to stays |
 | [`src/data_table.rs`](src/data_table.rs) | A table whose column names sort up, down and not at all, with a filter under each; equal rows keep their order, empty cells come last |
 | [`src/tree_view.rs`](src/tree_view.rs) | Names inside names: Right opens or goes in, Left closes or goes out, a letter finds a visible name |
-| [`src/rich_text.rs`](src/rich_text.rs) and [`src/rich_text/`](src/rich_text/) | The document of a rich text editor: paragraphs, headings and lists with bold, italic and links, a selection, undo by the word, compositions, and pasted HTML read down to those. [Not editable in a browser yet](#rich-text) |
+| [`src/rich_text.rs`](src/rich_text.rs) and [`src/rich_text/`](src/rich_text/) | The document of a rich text editor: paragraphs, headings and lists with bold, italic and links, a selection, undo by the word, compositions, and pasted HTML read down to those. [Browser editing](#rich-text) |
 | [`src/toast.rs`](src/toast.rs) | Toasts in a polite region, errors in an assertive one, closing on time, by button or by Escape |
 | [`src/progress.rs`](src/progress.rs) | A read-only progress bar: a value in a range, or no value while it is indeterminate |
 | [`src/loading.rs`](src/loading.rs) | A spinner and a skeleton: announced waits that take no focus |
@@ -98,9 +99,17 @@ The components hold state and markup; the app passes them what happened. For tho
 | Carousel | Pointer and focus going in and out, the time that passed (`tick`), whether the user asks for less motion, and clicks: `press_play`, `previous`, `next`, `show` |
 | Tree view | A click on a name (`click`) or beside it, where the stylesheet draws the open or closed mark (`toggle`) |
 
+## One-time codes
+
+`OtpField::new("code", 6, Characters::Digits)` keeps ASCII digits. Choose `Characters::Alphanumeric` for ASCII letters and digits. The field has between 1 and 32 slots. Input such as `123 456` or `123-456` loses its separators and keeps any leading zeros. Digits from other scripts are omitted.
+
+Pass the browser's whole input value to `type_text`, including for autofill. If the renderer knows the selection and the replacement text, use `replace` so a paste in the middle keeps the unselected suffix. An overlong edit fills only the available slots, and a nonempty edit with no allowed characters leaves the input alone. Backspace can use the native input, or call `replace` with the deleted range and empty text. Both methods return true only when an incomplete code becomes full. Read `text` and submit it from the app.
+
+Give `view` the field label in the app's language. Style `data-part="slots"` and its `slot` children to draw boxes. Keep the native input focusable and give it a visible focus indication when drawing the slots over it. The field sets `autocomplete="one-time-code"`, with no native length limit so the browser passes an uncut paste. Browser support for filling codes depends on the platform. The renderer owns the caret, selection and input listeners. When an edit is refused, the text on the screen goes back to `text`: in [`ui-web`](../ui-web/README.md) the input's `data-ui-field` does that, and a renderer of your own has to do the same.
+
 ## Rich text
 
-`RichText` is an editor without its surface. The app tells it what the user did (`insert_text`, `split` for Enter, `backspace`, `toggle(Mark::Bold)`, `set_kind`, `set_link`, `paste_html`, `undo` ...) and shows its `view`; `document()` is the text to keep.
+`RichText` holds the document, selection and undo history. The app tells it what the user did (`insert_text`, `split` for Enter, `backspace`, `toggle(Mark::Bold)`, `set_kind`, `set_link`, `paste_html`, `undo` ...) and can show the read-only `view`. Save the text from `document()`.
 
 ```rust
 use ui_primitives::rich_text::{Mark, RichText};
@@ -121,10 +130,15 @@ editor.undo();                        // without " now"
 
 Pass `text/plain` to `paste_text` when `paste_html` is refused or finds nothing. Plain text takes the marks at the insertion point. Each linked run counts its address against the character limit. In the middle of a composition, a paste that not even an empty document has room for is refused, and the composition goes on. Any other edit makes the text composed so far final first, also when it is then refused. Positions count characters. When the platform says which range a key deletes, pass that to `delete_range`: `backspace` and `delete` know letters with combining marks, joined emoji and flags, but not the vowel signs of every script.
 
-Not there yet:
+For browser editing, pass the page's messages to
+[`rich_text::browser::receive`](src/rich_text/browser.rs). It checks both
+selection endpoints, any target range and each command argument before
+applying the edit. Its patch describes the affected blocks. Render those
+blocks with `block_html` and send them with the model selection.
+[The ui-web example](../ui-web/README.md#edit-rich-text) shows the connection.
 
-- The surface that takes typing in a browser, its shortcuts and its browser tests (the second part of [#1458](https://github.com/openrattleorg/rattle/issues/1458)). Until then the view is not `contenteditable`.
-- Lists inside lists: pasted ones become one level.
+Browser paste and input methods are pending for [#1458](https://github.com/openrattleorg/rattle/issues/1458).
+Programmatic paste and composition are available on the model. Lists have one level.
 
 ## Right to left
 

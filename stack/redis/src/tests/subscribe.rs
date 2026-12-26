@@ -42,10 +42,6 @@ fn push(mut item: Vec<u8>) -> Vec<u8> {
     item
 }
 
-fn args(words: &[&[u8]]) -> Vec<Vec<u8>> {
-    words.iter().map(|word| word.to_vec()).collect()
-}
-
 fn told(channel: &[u8], payload: &[u8]) -> Message {
     Message { channel: channel.to_vec(), payload: payload.to_vec() }
 }

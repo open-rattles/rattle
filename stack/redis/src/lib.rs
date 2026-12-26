@@ -5,8 +5,9 @@
 //! and picks a database with `SELECT`, sends commands as arrays of bulk
 //! strings, and reads the replies with an incremental parser for RESP2 and
 //! RESP3 (after `HELLO 3`). Typed helpers cover `GET`, `SET` with expiry,
-//! `DEL`, `INCR` and `EXPIRE`; `pipe` sends several commands in one write and
-//! reads all the replies. On Unix a local socket can carry the same session.
+//! `DEL`, `INCR`, `EXPIRE`, hashes, lists, sets and a key iterator (`SCAN`).
+//! `pipe` sends several commands in one write and reads all the replies.
+//! On Unix a local socket can carry the same session.
 //!
 //! And `Subscriber`, which a connection becomes with `into_subscriber`: it
 //! subscribes to channels, waits for their messages and does nothing else
@@ -18,10 +19,9 @@
 //! it everything crosses the network readable: use that on a private network
 //! only, never across the internet.
 //!
-//! Everything it decides is in the pure modules: `resp` parses what the
-//! server sends and writes what we send, with limits on the nesting depth,
-//! the element count, the bulk size, the line length and the total size of
-//! a reply. What stays here is trusted I/O: the socket and the deadlines.
+//! The pure module `resp` parses replies and writes commands. It limits the
+//! nesting depth, element count, bulk size, line length and total size of
+//! a reply. The socket and deadlines stay here in `lib.rs`.
 //!
 //! The properties it keeps, tested in `tests.rs` and `tests/secure.rs`: the
 //! same reply whether bytes arrive whole or one at a time; every length checked before it
@@ -36,10 +36,12 @@
 //! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so rustc builds
 //! them today; contracts come when a file is renamed to `.rt`.
 
+mod collections;
 pub mod error;
 pub mod resp;
 pub mod subscribe;
 
+pub use collections::Scan;
 pub use error::Error;
 pub use resp::{Limits, Parser, Value};
 pub use subscribe::{Message, QueueLimits};
@@ -152,10 +154,9 @@ pub struct Options {
     /// For connecting, the TLS handshake and the start-up commands (`HELLO`,
     /// `AUTH`, `SELECT`) together.
     pub connect_timeout: Duration,
-    /// For one command, or for a whole `pipe` batch: writing and reading the
-    /// replies under one deadline, so a server that sends a byte now and
-    /// then cannot hold the caller. When it passes the connection is
-    /// unusable.
+    /// One deadline covers all writes and reads for a command, one call to
+    /// `next` on a `Scan` or a whole `pipe` batch. A server sending a byte now
+    /// and then cannot hold the caller. A timeout makes the connection unusable.
     pub timeout: Duration,
     /// The limits of one reply: nesting depth, element count, bulk size,
     /// line length and total reply size.
@@ -529,10 +530,18 @@ impl Connection {
     /// protocol error or an I/O error makes it unusable. A push message is
     /// not a reply: it is read and dropped while waiting.
     pub fn command(&mut self, args: &[&[u8]]) -> Result<Value, Error> {
+        let deadline = self.command_deadline()?;
+        self.command_until(args, deadline)
+    }
+
+    fn command_deadline(&self) -> Result<Instant, Error> {
         if self.unusable {
             return Err(Error::Unusable);
         }
-        let deadline = Instant::now().checked_add(self.options.timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
+        Instant::now().checked_add(self.options.timeout).ok_or(Error::BadRequest("the timeout is too long"))
+    }
+
+    fn command_until(&mut self, args: &[&[u8]], deadline: Instant) -> Result<Value, Error> {
         let result = self.round_trip(args, deadline);
         if let Err(e) = &result {
             if !e.leaves_connection_usable() {
@@ -551,10 +560,7 @@ impl Connection {
     /// replies. A timeout, a protocol error or an I/O error makes the
     /// connection unusable.
     pub fn pipe(&mut self, commands: &[&[&[u8]]]) -> Result<Vec<Value>, Error> {
-        if self.unusable {
-            return Err(Error::Unusable);
-        }
-        let deadline = Instant::now().checked_add(self.options.timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
+        let deadline = self.command_deadline()?;
         let mut bytes = Vec::new();
         for args in commands {
             bytes.extend_from_slice(&command(args));
