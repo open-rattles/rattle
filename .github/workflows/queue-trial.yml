@@ -1,0 +1,32 @@
+name: queue-trial
+on:
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+  push:
+    branches: [queue-trial-bot]
+permissions: {contents: write, pull-requests: write, actions: write, statuses: write}
+jobs:
+  queue-ok:
+    name: queue-ok
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "${{ github.event_name }} ${{ github.actor }} ${{ github.ref }} ${{ github.sha }}"
+  bot:
+    name: bot
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+    steps:
+      - run: |
+          id=$(gh pr list --head queue-trial-d --json id --jq '.[0].id')
+          gh api graphql -f query='mutation($i:ID!){enqueuePullRequest(input:{pullRequestId:$i}){mergeQueueEntry{state position}}}' -f i="$id"
+          for i in $(seq 1 30); do
+            h=$(gh api graphql -f query='query($i:ID!){node(id:$i){... on PullRequest{mergeQueueEntry{state headCommit{oid}}}}}' -f i="$id" --jq '.data.node.mergeQueueEntry|.state+" "+(.headCommit.oid//"")')
+            echo "$h"; case "$h" in "AWAITING_CHECKS "?*) break;; esac; sleep 3
+          done
+          ref=$(gh api "repos/$GH_REPO/git/matching-refs/heads/gh-readonly-queue/queue-trial/" --jq '.[]|select(.object.sha=="'"${h#* }"'")|.ref')
+          echo "ref $ref"; gh workflow run queue-trial.yml --ref "${ref#refs/heads/}"
