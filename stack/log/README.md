@@ -1,6 +1,6 @@
 # log
 
-Structured logs for the Rattle back end: one JSON object for each line, a sink that many threads write to, and one line for each request. Built on `json` (every line is written by its encoder). Tracking: [#283](https://github.com/openrattleorg/rattle/issues/283).
+Structured logs for the Rattle back end: one JSON object for each line, a sink that many threads write to, and one line for each request. Built on `json` (every line is written by its encoder). Issue: [#283](https://github.com/openrattleorg/rattle/issues/283).
 
 ```rust
 use log::{field, Ctx, Level, Logger, Requests, Routed, Secret, Sink};
@@ -36,7 +36,7 @@ let router = requests.route(Router::new(), "GET", "/users/:id", Box::new(|call: 
 
 No global state and no macros: the caller makes a `Logger` and passes it. `Requests` does not change `http` or `server`: like `metrics`, it takes the route pattern where the route is added and returns the handler for `server`. A request that matches no route (404, 405) or is refused before routing never reaches a handler, so it has no line.
 
-Random ids: `stack/` has no random source yet ([#242](https://github.com/openrattleorg/rattle/issues/242)). `Requests::new` takes an `IdSource`, which is any `Fn(&mut [u8])`.
+Random ids: `Requests::new` takes an `IdSource`, which is any `Fn(&mut [u8])`, so this crate needs no other. [`crypto`](../crypto/README.md)'s `random::fill` gives bytes from the operating system.
 
 Not here: an exporter (see [`telemetry`](../telemetry/README.md)), `tracestate` (neither read nor written), a decision to sample, log rotation, sampling, and a global logger.
 

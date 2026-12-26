@@ -1,6 +1,6 @@
 # db
 
-An embedded SQL database in one file, written in Rattle with no C library. The whole database is held in memory and each commit writes the whole file, so it fits an app's own data, not a data warehouse. One process at a time opens a file. Tracking: [#281](https://github.com/openrattleorg/rattle/issues/281).
+An embedded SQL database in one file, written in Rattle with no C library. The whole database is held in memory and each commit writes the whole file, so it fits an app's own data, not a data warehouse. One process at a time opens a file. Issue: [#281](https://github.com/openrattleorg/rattle/issues/281).
 
 ```rust
 use db::store::Database;

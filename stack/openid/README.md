@@ -1,6 +1,6 @@
 # openid
 
-Sign in with any OpenID Connect provider, from the button to a checked ID token (OpenID Connect Core 1.0, the authorization code flow with PKCE), and with GitHub and Discord. Tracking: [#1408](https://github.com/openrattleorg/rattle/issues/1408). The checks are [`auth`](../auth/README.md)'s; this crate makes the requests over https with [`client`](../client/README.md), keeps what a sign-in needs until the person comes back, and ties it to their browser.
+Sign in with any OpenID Connect provider, from the button to a checked ID token (OpenID Connect Core 1.0, the authorization code flow with PKCE), and with GitHub and Discord. Issue: [#1408](https://github.com/openrattleorg/rattle/issues/1408). The checks are [`auth`](../auth/README.md)'s; this crate makes the requests over https with [`client`](../client/README.md), keeps what a sign-in needs until the person comes back, and ties it to their browser.
 
 ```rust
 let sign_in = openid::SignIn::connect(app, roots, now)?;  // once, at start: reads the provider's document and keys

@@ -1,6 +1,6 @@
 # http2
 
-HTTP/2 for the Rattle back end, so far HPACK header compression (RFC 7541) the binary frames, stream states with flow control, and one server connection driven from bytes to events (RFC 9113). Tracking: [#272](https://github.com/openrattleorg/rattle/issues/272).
+HTTP/2 for the Rattle back end, so far HPACK header compression (RFC 7541) the binary frames, stream states with flow control, and one server connection driven from bytes to events (RFC 9113). Issue: [#272](https://github.com/openrattleorg/rattle/issues/272).
 
 All code here is pure (no sockets, no clocks, no threads, no `unsafe`, standard library only) so it can be verified in AnTT when moved from `.rs` to `.rt`.
 

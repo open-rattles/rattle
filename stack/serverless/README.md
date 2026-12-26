@@ -1,6 +1,6 @@
 # serverless
 
-Runs a stack app as a serverless function: on AWS Lambda, and on Google Cloud, Azure and Oracle Cloud ([below](#the-other-clouds)). On AWS it answers behind a Lambda function URL or an API Gateway HTTP API. You keep the `Router<Handler>` you pass to `server::serve` and hand it to `serverless::run`, which serves it at the runtime API that Lambda names in `AWS_LAMBDA_RUNTIME_API`. Tracking: [#287](https://github.com/openrattleorg/rattle/issues/287), [#1421](https://github.com/openrattleorg/rattle/issues/1421).
+Runs a stack app as a serverless function: on AWS Lambda, and on Google Cloud, Azure and Oracle Cloud ([below](#the-other-clouds)). On AWS it answers behind a Lambda function URL or an API Gateway HTTP API. You keep the `Router<Handler>` you pass to `server::serve` and hand it to `serverless::run`, which serves it at the runtime API that Lambda names in `AWS_LAMBDA_RUNTIME_API`. Issue: [#287](https://github.com/openrattleorg/rattle/issues/287), [#1421](https://github.com/openrattleorg/rattle/issues/1421).
 
 ```rust
 fn main() {

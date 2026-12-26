@@ -1,6 +1,6 @@
 # cloud
 
-Ships a stack app as a container. [`Containerfile`](Containerfile) puts the [`notes`](../notes/README.md) example in an empty (`scratch`) image: one static binary that the Rattle compiler made ([`build.sh`](build.sh) tests and builds it first), with no shell, libc or package manager, run as `nobody`. Tracking: [#70](https://github.com/openrattleorg/rattle/issues/70).
+Ships a stack app as a container. [`Containerfile`](Containerfile) puts the [`notes`](../notes/README.md) example in an empty (`scratch`) image: one static binary that the Rattle compiler made ([`build.sh`](build.sh) tests and builds it first), with no shell, libc or package manager, run as `nobody`. Issue: [#70](https://github.com/openrattleorg/rattle/issues/70).
 
 ```sh
 stack/cloud/build.sh notes

@@ -1,6 +1,6 @@
 # json
 
-JSON for the Rattle back end: a `Value`, `decode` and `encode`, with no I/O. Tracking: [#69](https://github.com/openrattleorg/rattle/issues/69).
+JSON for the Rattle back end: a `Value`, `decode` and `encode`, with no I/O. Issue: [#69](https://github.com/openrattleorg/rattle/issues/69).
 
 ```rust
 let value = json::decode(r#"{"name": "rattle", "stars": 5}"#)?;

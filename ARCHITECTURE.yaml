@@ -9,7 +9,7 @@ enforcement:
   - gate:stack/controls.py
   - test:.github/scripts/test_stack_controls.py::test_each_control_changes_a_crate_that_its_test_is_built_from
   only-changed-crates-rebuild:
-  - test:.github/scripts/test_stack_controls.py::test_only_the_changed_crate_and_what_uses_it_are_rebuilt
+  - test:.github/scripts/test_stack_controls.py::test_only_the_changed_crate_and_what_the_named_crate_uses_of_it_are_rebuilt
   one-ledger-of-missing-features:
   - lint:.github/scripts/functionality_checklist.py
   - test:.github/scripts/test_functionality_checklist.py::test_the_real_file_passes

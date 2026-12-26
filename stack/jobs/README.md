@@ -1,6 +1,6 @@
 # jobs
 
-Background jobs and scheduled tasks in plain Rust: a pool of worker threads with retries, cron times in a time zone, and a queue kept on one append-only file so jobs survive restarts. Tracking: [#284](https://github.com/openrattleorg/rattle/issues/284).
+Background jobs and scheduled tasks in plain Rust: a pool of worker threads with retries, cron times in a time zone, and a queue kept on one append-only file so jobs survive restarts. Issue: [#284](https://github.com/openrattleorg/rattle/issues/284).
 
 | Module | What | Notes |
 |---|---|---|

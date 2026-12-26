@@ -12,7 +12,7 @@ The web page shows numbers from GitHub: stars, contributors, commits ahead of up
 | `src/sponsors.js`, `src/sponsors.mjs` | Ask GitHub who sponsors us in public and make `sponsors.json` for the page, and `sponsors.svg` and `sponsors-dark.svg` for the README: organizations first, then people, each oldest first, with their pictures inside the files. A sponsor who chose to be private is never asked for, and one who stops is gone at the next run |
 | [`support_matrix.py`](../../.github/scripts/support_matrix.py) `--publish` | Makes `tables/` from `FUNCTIONALITY-CHECKLIST.yaml` and `site/support.json`: one drawing for each support table of rattle's README, and `tables.json`, the same tables for the page. The table that compares us with the original Rattle has its own drawing and `original.json` |
 | `publish.sh` | One run and its commit: `src/main.mjs`, the support tables and the sponsor list, then `stats.json`, `README.md`, the two drawn fork tables, the three sponsor files and `tables/` are committed and pushed if they changed |
-| `stats.yml` | The workflow of the public repo [`openrattleorg/stats`](https://github.com/openrattleorg/stats): about every six minutes it runs `publish.sh` from this repo's `main`, then starts its own next run |
+| [`stats.yml`](stats.yml) | The copy we keep of the workflow of the public repo [`openrattleorg/stats`](https://github.com/openrattleorg/stats): about every six minutes it runs `publish.sh` from this repo's `main`, then starts its own next run |
 | [`site/live-stats.js`](../../site/live-stats.js) | The page's side: reads `https://raw.githubusercontent.com/openrattleorg/stats/main/stats.json`, and asks GitHub's public API itself when that file is more than 15 minutes old |
 | [`site/live-tables.js`](../../site/live-tables.js) | Puts the tables of `tables.json` and `original.json` on the page when they are newer than the ones it was built with |
 
@@ -91,7 +91,7 @@ The first four need `node`. They run the real code against a made-up GitHub and 
 
 ## Setting it up (maintainers, once)
 
-1. Create the public repo `openrattleorg/stats` with this `stats.yml` as `.github/workflows/stats.yml`, under the same licence.
+1. Create the public repo `openrattleorg/stats` with a copy of [`stats.yml`](stats.yml) as that repository's `.github/workflows/stats.yml`, under the same licence.
 2. In its Settings → Environments, create `every-five-minutes` with a wait timer of 5 minutes and nothing else.
 3. Run the workflow once by hand (Actions → stats → Run workflow); after that each run starts the next.
 4. Protect its `main` branch so only admins and its Actions can push.

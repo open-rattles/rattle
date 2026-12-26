@@ -1,6 +1,6 @@
 # files
 
-Serves a folder of static files over [`server`](../server/README.md), with `ETag`, conditional requests and `Range`: the job of tower-http's `ServeDir`. Tracking: [#275](https://github.com/openrattleorg/rattle/issues/275) (part of [#69](https://github.com/openrattleorg/rattle/issues/69)).
+Serves a folder of static files over [`server`](../server/README.md), with `ETag`, conditional requests and `Range`: the job of tower-http's `ServeDir`. Issue: [#275](https://github.com/openrattleorg/rattle/issues/275) (part of [#69](https://github.com/openrattleorg/rattle/issues/69)).
 
 ```rust
 use files::Files;
