@@ -13,19 +13,12 @@ import programs  # noqa: E402
 
 
 def build(app, output, *, native=False, server=False, also=(), options=()):
-    """Build `app` with ui-web and what it needs, and the crates in `also`. rustc gets `options` for `app` alone."""
+    """Build `app` with ui-web and what it needs, and the crates in `also`: for the browser, or `native` for this
+    computer. `options` are for `app` alone."""
     crates = ["ui-web", *also, *(["server"] if native and server else [])]
-    # Rust embeds source locations in panic messages, even after stripping. test.sh names a library's files
-    # from stack/, and the app's file is named in full.
-    options = [f"--remap-path-prefix={HERE.parent}=stack", *options]
-    flags, compiler = "", None
-    if not native:
-        # The page's program is rustc's until Rattle has the browser for a target.
-        flags, compiler = "--target=wasm32-unknown-unknown -Copt-level=z -Cpanic=abort", "rustc"
-        options = ["--crate-type=cdylib", "-Clto", "-Cstrip=symbols", *options]
     name = Path(app).stem.replace("-", "_")
     with tempfile.TemporaryDirectory() as work:
-        built = programs.build(work, crates, {name: (app, *options)}, flags=flags, compiler=compiler)
+        built = programs.build(work, crates, {name: (app, *options)}, system="Linux" if native else "the browser")
         shutil.copyfile(built[name], output)
         shutil.copymode(built[name], output)
 

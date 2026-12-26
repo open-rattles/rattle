@@ -51,7 +51,8 @@ scripts:
   review_hold.py: Says which requests for changes still hold a pull request, whoever wrote it and however it is merged.
   root_yaml.py: Fails a root YAML document that repeats a key or an id, or lacks a field its row_shapes names, a ruling whose status nothing backs, and a folder with no lane in AUDIT.yaml.
   same_bytes.py: Compares the compilers that two bootstraps of one commit made, for the weekly build from source.
-  rustc_uses.py: Lets the calls of rustc and cargo outside antt/ only become fewer, keeps the list of where each runs (.github/rustc-places.json), and lets rustc leave the stack's build only with proof.
+  rustc_uses.py: Refuses every call of rustc or cargo outside antt/, the proof checker.
+  proved_text.py: Refuses a shipped file of stack/ whose text is not that of the proved .rt file it names.
   site_assets.py: Versions stylesheet and script links by content hash.
   site_faq.py: Keeps the FAQ markup and the visible questions equal.
   skill_models.py: Checks that the shipped skills keep their specialist step.

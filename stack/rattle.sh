@@ -4,29 +4,33 @@
 #
 # rattle.sh PACKAGE [CRATE...]: builds the crates of stack/ with the Rattle compiler, and runs their tests.
 #
-# test.sh does the same with rustc. This one is for the compiler that Rattle is: the stack is written in
-# Rattle's Rust dialect (its .rs files), which rustc reads too, so what rustc builds and Rattle refuses, or
-# builds and runs differently, is a fault in one of them, and this finds it.
+# test.sh calls it with the compiler of compiler.sh. The stack is written in Rattle's Rust dialect (its .rs files), and
+# no other compiler builds it.
 #
 # PACKAGE is a folder with rattle (the compiler) and std/ (the standard library, built: core.rti,
 # core.rtc, core.rtg and core.rts for each of its seven crates): rattle-std.sh makes one from a compiler. Nothing is
 # proved: every build is --unproved, so run this in a sandbox and trust no result as a theorem. No Bazel and no network.
 # .github/scripts/rattle_compiler.py fetch gets the compiler that CI uses, and calls rattle-std.sh.
 # STACK_OUT names the folder for the outputs (default: a new one). STACK_JOBS (a positive integer, default 4) is how many
-# crates run their tests side by side, STACK_TEST_TIMEOUT (default 60) the seconds that one test may take.
+# crates run their tests side by side, STACK_TESTS (the same) how many tests of one crate, and STACK_TEST_TIMEOUT
+# (default 60) the seconds that one test may take.
 #
 # For each crate, in the order of test.sh: its library, then its tests, then each test in a process of its
 # own (the harness of rattle/bazel/harness, as the Bazel rule rattle_test runs it), and the programs
 # (src/main.rs) of the crates that have one. notes is also started and asked for /health.
 #
 # controls.py tests one planted change at a time, and uses the three variables of test.sh to rebuild only what the
-# change can reach. STACK_BUILD_ONLY=1 builds every library and runs no tests and no programs (the clean build).
+# change can reach. STACK_BUILD_ONLY=1 builds every library and runs no tests (the clean build).
 # STACK_REUSE=DIR takes a library from DIR, the STACK_OUT of a clean build, unless its folder is STACK_DIRTY or it
 # depends on a rebuilt one; of the others it builds only those that the crates named on the command line use.
-# A crate named there must be rebuilt: when the change cannot reach it, the run fails instead of testing the clean
-# code. reach.sh makes that choice, for this script and for test.sh.
+# When that is one crate and the change is in it, it is built only with its tests, and without its program: nothing else
+# reads them. A crate named there must be rebuilt: when the change cannot reach it, the run fails instead of testing the clean
+# code. reach.sh makes that choice.
 # STACK_PROGRAMS names further programs to build on these libraries, as $STACK_OUT/asked/NAME (reach.sh says how); a
 # relative SOURCE is one in stack/. They are built also with STACK_BUILD_ONLY, and one that does not build is an error.
+#
+# A library can come out built while its program is wanted too: with STACK_BUILD_ONLY, the crates named on the command line
+# have their programs built, and none of their tests run.
 #
 # What does not pass yet is listed below, each with its reason. The list has to stay true in both directions:
 # a crate or a test that fails and is not listed is an error, and one that is listed and passes is an error,
@@ -36,23 +40,15 @@ cd "$(dirname "$0")"
 
 # ---- what does not pass yet: "crate|reason" or "crate::path::of::the_test|reason" ----------------------
 
-# Left out, and not in the lists below: a test or module under `#[cfg(panic = "unwind")]` is in the build with rustc
-# and not in the build with Rattle, whose `panic` is "abort". The script does not check this list; whoever makes one
-# of them work under Rattle deletes its attribute and its line here.
-#   ui: tests::html::translated_html_compiles_and_renders_back_to_the_same_page,
-#       tests::markup::a_misspelled_name_is_a_compile_error_at_the_markup,
-#       tests::props::a_missing_required_prop_is_a_compile_error_and_a_missing_optional_one_is_not
-#       (they run rustc with std::process::Command, which Rattle's std does not have)
+# Left out, and not in the lists below: a test or module under `#[cfg(panic = "unwind")]` is in no build, since Rattle's
+# `panic` is "abort". The script does not check this list; whoever makes one of them work deletes its attribute and its
+# line here.
 #   server: tests::h2::a_connection_that_waits_for_window_holds_no_more_for_what_the_client_goes_on_to_send
 #       (its counting allocator needs std::alloc::GlobalAlloc, which Rattle's std does not have)
 #   ui-state: tests::mapped, the whole module
 #       (its signals have the type `Mapped<User, str>`, and Rattle refuses `str` as a type argument there)
-#   bindgen: tests::a_program_calls_c_through_the_written_module (runs rustc)
-#   cbindgen: tests::a_c_program_calls_the_crate_through_the_header (runs rustc)
-#   rpc: tests::a_client_build_holds_no_server_body (runs rustc) and
-#       form::tests::a_form_with_a_file_reaches_the_function_the_same_with_or_without_a_script (runs node),
-#       both with std::process::Command
-#   crypto: each NAME::proved::text_is_that_of_NAME_rt but sha256's (they read a file outside src/ with include_str!)
+#   rpc: form::tests::a_form_with_a_file_reaches_the_function_the_same_with_or_without_a_script
+#       (runs node with std::process::Command, which Rattle's std does not have)
 
 # The library does not build. Its dependents are not built either, and are not listed.
 KNOWN_LIBRARY=(
@@ -149,6 +145,11 @@ if ! [ "$jobs_limit" -gt 0 ] 2>/dev/null; then
   echo "rattle.sh: STACK_JOBS must be a positive integer" >&2
   exit 2
 fi
+tests_limit=${STACK_TESTS:-4}
+if ! [ "$tests_limit" -gt 0 ] 2>/dev/null; then
+  echo "rattle.sh: STACK_TESTS must be a positive integer" >&2
+  exit 2
+fi
 
 rattle=$package/rattle
 std=$package/std
@@ -223,6 +224,9 @@ first_error() { grep -m1 '^error' "$1" | cut -c1-200; }
 # The crates whose tests and programs are asked for: none in a build of the libraries alone.
 selected() { [ -z "${STACK_BUILD_ONLY:-}" ] && { [ -z "${want// /}" ] || [[ $want == *" $1 "* ]]; }; }
 
+# The crates whose programs are built: those, and in a build of the libraries the ones named on the command line.
+with_program() { selected "$1" || { [ -n "${STACK_BUILD_ONLY:-}" ] && [[ $want == *" $1 "* ]]; }; }
+
 # ---- the libraries, in order ------------------------------------------------------------------------------
 source ./reach.sh
 asked_programs rattle.sh
@@ -238,6 +242,9 @@ take_clean() {
   cp "$reuse/log/$1.lib"* "$out/log/" || return
   [ "$(cat "$out/log/$1.lib")" != ok ] || ln -sf "$reuse/lib/$1".* "$out/lib/"
 }
+# The one crate that is named and holds the change of a run on a clean build: only its tests are asked for.
+only_tests=
+if [ -n "$reuse" ] && [ "$want" = " ${STACK_DIRTY:-} " ] && [ ${#asked_names[@]} -eq 0 ]; then only_tests=$STACK_DIRTY; fi
 echo "== libraries"
 for spec in "${CRATES[@]}"; do
   IFS=: read -r folder name deps <<< "$spec"
@@ -261,6 +268,7 @@ for spec in "${CRATES[@]}"; do
   # The same folder may hold links to a clean build, from a run with another change: writing through one would
   # change the clean build.
   rm -f "$out/lib/$name".rt?
+  if [ "$folder" = "$only_tests" ]; then echo ok > "$out/log/$name.lib"; echo "  $folder: built with its tests"; continue; fi
   if build_crate "$name" "$here/$folder/src/lib.rs" "$out/lib" > "$out/log/$name.lib.log" 2>&1; then
     echo ok > "$out/log/$name.lib"; echo "  $folder: ok"
   else
@@ -269,8 +277,28 @@ for spec in "${CRATES[@]}"; do
 done
 
 # ---- one crate's tests: build with --tests, list, build the harness, run each test -----------------------
+# run_test NAME ID TEST EXPECTED TEXT: one test, in a process of its own; what came of it goes to its own file
+run_test() {
+  local name=$1 id=$2 test=$3 expected=$4 text=$5 log=$out/log/$1 status=0 reason=
+  # (--foreground: in the process group of this run, so that who stops the run stops the test, and counts its memory)
+  { timeout --foreground "${STACK_TEST_TIMEOUT:-60}" "$out/programs/${name}_tests" "$id" < /dev/null > "$log.$id.out" 2>&1; } 2> /dev/null || status=$?
+  case $status in
+    50) ;;
+    132) reason=panicked ;;
+    133) reason="ran out of room" ;;
+    124) reason="timed out" ;;
+    51) reason="returned an error" ;;
+    *) reason="status $status" ;;
+  esac
+  # #[should_panic]: a panic passes, and with a text, the text has to be in the message (the text is in hexadecimal)
+  if [ "$expected" = panics ]; then
+    if [ $status = 132 ] && grep -qF -- "$(printf "$(sed 's/../\\x&/g' <<< "$text")")" "$log.$id.out"; then reason=; else reason=${reason:-"did not panic"}; fi
+  fi
+  if [ -z "$reason" ]; then echo "ok $test"; else echo "FAILED $test: $reason"; fi > "$log.$id.result"
+}
+
 run_crate() {
-  local folder=$1 name=$2 deps=$3 id test expected text status reason passed=0 failed=0
+  local folder=$1 name=$2 deps=$3 id test expected text
   local log=$out/log/$name
   [ "$(cat "$out/log/$name.lib")" = ok ] || { echo "no library" > "$log.tests"; return; }
   if ! build_crate "$name" "$here/$folder/src/lib.rs" "$out/tests" --tests > "$log.tests.log" 2>&1; then
@@ -288,23 +316,15 @@ run_crate() {
   : > "$log.results"
   while read -r id test expected text; do
     if [ "$expected" = ignored ]; then echo "ignored $test" >> "$log.results"; continue; fi
-    status=0
-    { timeout "${STACK_TEST_TIMEOUT:-60}" "$out/programs/${name}_tests" "$id" < /dev/null > "$log.$id.out" 2>&1; } 2> /dev/null || status=$?
-    reason=
-    case $status in
-      50) ;;
-      132) reason=panicked ;;
-      133) reason="ran out of room" ;;
-      124) reason="timed out" ;;
-      51) reason="returned an error" ;;
-      *) reason="status $status" ;;
-    esac
-    # #[should_panic]: a panic passes, and with a text, the text has to be in the message (the text is in hexadecimal)
-    if [ "$expected" = panics ]; then
-      if [ $status = 132 ] && grep -qF -- "$(printf "$(sed 's/../\\x&/g' <<< "$text")")" "$log.$id.out"; then reason=; else reason=${reason:-"did not panic"}; fi
-    fi
-    if [ -z "$reason" ]; then echo "ok $test" >> "$log.results"; else echo "FAILED $test: $reason" >> "$log.results"; fi
+    run_test "$name" "$id" "$test" "$expected" "$text" &
+    # Many tests wait for a clock or a socket, so they run side by side.
+    while [ "$(jobs -rp | wc -l)" -ge "$tests_limit" ]; do wait -n; done
   done < "$log.list"
+  wait
+  # In the order of the list. A test that left no word is one that failed.
+  while read -r id test expected text; do
+    [ "$expected" = ignored ] || cat "$log.$id.result" 2> /dev/null || echo "FAILED $test: no word from it"
+  done < "$log.list" >> "$log.results"
   echo ran > "$log.tests"
 }
 
@@ -322,7 +342,8 @@ wait
 echo "== programs"
 for spec in "${CRATES[@]}"; do
   IFS=: read -r folder name deps <<< "$spec"
-  selected "$folder" || continue
+  with_program "$folder" || continue
+  [ "$folder" != "$only_tests" ] || continue
   [ -f "$folder/src/main.rs" ] || continue
   [ "$(cat "$out/log/$name.lib")" = ok ] || continue
   direct="$name ${deps//,/ }"
@@ -401,7 +422,7 @@ for spec in "${CRATES[@]}"; do
     p=$(grep -c '^ok ' "$out/log/$name.results"); f=$(grep -c '^FAILED ' "$out/log/$name.results"); counts="$p/$f"
     while read -r line; do
       test=${line#FAILED }; test=${test%%: *}
-      listed "$test" "${KNOWN_TEST_FAILS[@]}" > /dev/null || problem "$test fails and is not listed (see $out/log/$name.results)"
+      listed "$test" "${KNOWN_TEST_FAILS[@]}" > /dev/null || problem "$test fails and is not listed: ${line#*: } (see $out/log/$name.results)"
     done < <(grep '^FAILED ' "$out/log/$name.results")
     for entry in "${KNOWN_TEST_FAILS[@]}"; do
       test=${entry%%|*}
@@ -414,7 +435,7 @@ for spec in "${CRATES[@]}"; do
 done
 for spec in "${CRATES[@]}"; do
   IFS=: read -r folder name deps <<< "$spec"
-  selected "$folder" || continue
+  with_program "$folder" || continue
   [ -f "$out/log/$name.main" ] || continue
   if reason=$(listed "$name" "${KNOWN_PROGRAM[@]}"); then
     [ "$(cat "$out/log/$name.main")" = ok ] && problem "$name: its program builds now: delete it from KNOWN_PROGRAM ($reason)"

@@ -25,7 +25,7 @@ test_inventory:
     - harness: "javascript (bun test)"
     - harness: "python (unittest and self-tests)"
     - harness: "rattle system tests (.rt with expected .txt)"
-    - harness: "rust (cargo test / rustc --test)"
+    - harness: "rust (cargo test in antt/, rattle --test elsewhere)"
   gaps:
     - Test identities are not enumerated per runner yet (cargo test -- --list, bun test, rattle system tests).
 modules:

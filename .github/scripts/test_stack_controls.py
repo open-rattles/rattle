@@ -1,8 +1,8 @@
-"""The shortcuts of stack/controls.py: what stack/test.sh rebuilds for one control.
+"""The shortcuts of stack/controls.py: what stack/rattle.sh rebuilds for one control.
 
 A control plants one bug, and the test run that must catch it rebuilds only the
 crates the bug can reach. These tests pin that choice down with a stand-in for
-rustc that only writes down what it was asked to build.
+the compiler that only writes down what it was asked to build.
 """
 import importlib.util
 import os
@@ -16,23 +16,6 @@ import unittest
 from pathlib import Path
 
 STACK = Path(__file__).resolve().parents[2] / "stack"
-FAKE_RUSTC = """#!/bin/sh
-# Writes down "KIND crate_name" and an output file that does nothing.
-kind=bin; name=; out=
-while [ $# -gt 0 ]; do
-  case $1 in
-    --test) kind=test ;;
-    --crate-type) shift; [ "$1" = rlib ] && kind=rlib ;;
-    --crate-name) shift; name=$1 ;;
-    -o) shift; out=$1 ;;
-  esac
-  shift
-done
-echo "$kind $name" >> "$BUILT"
-printf '#!/bin/sh\\nexit 0\\n' > "$out"
-chmod +x "$out"
-"""
-
 FAKE_RATTLE = """#!/bin/sh
 # Writes down "STEP crate_name" (with " tests" for a build of the tests), and each output file, empty.
 step=$1; shift; name=; tests=; program=
@@ -46,8 +29,11 @@ while [ $# -gt 0 ]; do
   shift
 done
 echo "$step $name$tests" >> "$BUILT"
-# (a program of tests that is never started: the list of tests is empty)
+# (a program of tests that is never started, unless LIST names tests)
 [ "$step" != link ] || chmod +x "$program"
+# With tests to run: their list, and the program that is asked for one of them by its number.
+[ "$step" != test-list ] || printf "%s" "$LIST" > "$program"
+[ "$step" != link ] || printf "%s" "$PROGRAM" > "$program"
 """
 
 
@@ -98,91 +84,9 @@ class EveryControlIsReachable(unittest.TestCase):
                           f"{path} changes code that the tests of {crate} are not built from")
 
 
-@unittest.skipIf(sys.platform == "win32", "test.sh runs in bash with symbolic links")
-class WhatTestShBuilds(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        root = Path(self.tmp.name)
-        (root / "bin").mkdir()
-        rustc = root / "bin" / "rustc"
-        rustc.write_text(FAKE_RUSTC)
-        rustc.chmod(rustc.stat().st_mode | stat.S_IEXEC)
-        # Only the scripts: they do not look at the sources, the stand-in does not either.
-        (root / "stack").mkdir()
-        for name in ("test.sh", "reach.sh"):
-            (root / "stack" / name).write_bytes((STACK / name).read_bytes())
-        self.root = root
-        self.log = root / "built"
-
-    def run_test_sh(self, *args, out="out", **env):
-        self.log.write_text("")
-        result = subprocess.run(
-            ["bash", str(self.root / "stack" / "test.sh"), *args], capture_output=True, text=True,
-            env=dict(os.environ, PATH=f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}",
-                     BUILT=str(self.log), STACK_OUT=str(self.root / out), **env))
-        built = [tuple(line.split()) for line in self.log.read_text().splitlines()]
-        return result, built
-
-    def clean_build(self):
-        result, built = self.run_test_sh(out="clean", STACK_BUILD_ONLY="1")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual({kind for kind, _ in built}, {"rlib"}, "a clean build runs no tests")
-        return {name for _, name in built}
-
-    def test_only_the_named_crates_and_what_they_use_are_built(self):
-        result, built = self.run_test_sh("ui-state", "http")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(built, [("rlib", "ui"), ("rlib", "ui_state"), ("test", "ui_state"),
-                                 ("rlib", "http"), ("test", "http")])
-
-    def test_all_crates_are_built_and_tested_without_names(self):
-        result, built = self.run_test_sh()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        graph = crate_graph()
-        self.assertEqual({n for k, n in built if k == "rlib"}, {name for name, _ in graph.values()})
-        self.assertEqual({n for k, n in built if k == "test"}, {name for name, _ in graph.values()})
-
-    def test_only_the_changed_crate_and_what_uses_it_are_rebuilt(self):
-        self.clean_build()
-        # session uses crypto and server, and server uses http: a change in http
-        # reaches session through server, and crypto is taken from the clean build.
-        result, built = self.run_test_sh("session", STACK_REUSE=str(self.root / "clean"), STACK_DIRTY="http")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(built, [("rlib", "http"), ("rlib", "server"), ("rlib", "session"), ("test", "session")])
-        self.assertTrue((self.root / "out" / "libcrypto.rlib").is_symlink())
-        self.assertFalse((self.root / "out" / "libhttp.rlib").is_symlink())
-
-    def test_a_second_change_in_the_same_folder_leaves_the_clean_build_as_it_was(self):
-        # The first run links crypto to the clean build, and the second rebuilds it: not through that link.
-        self.clean_build()
-        clean = self.root / "clean"
-        for library in clean.glob("*.rlib"):
-            library.write_text("clean")
-        self.run_test_sh("session", STACK_REUSE=str(clean), STACK_DIRTY="http")
-        self.assertTrue((self.root / "out" / "libcrypto.rlib").is_symlink())
-        result, built = self.run_test_sh("crypto", STACK_REUSE=str(clean), STACK_DIRTY="crypto")
-        self.assertEqual(built, [("rlib", "crypto"), ("test", "crypto")], result.stderr)
-        self.assertFalse((self.root / "out" / "libcrypto.rlib").is_symlink())
-        self.assertEqual([path.name for path in clean.glob("*.rlib") if path.read_text() != "clean"], [])
-
-    def test_a_named_crate_that_the_change_cannot_reach_is_an_error_not_a_pass(self):
-        self.clean_build()
-        result, built = self.run_test_sh("server", STACK_REUSE=str(self.root / "clean"), STACK_DIRTY="json")
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("does not reach server", result.stderr)
-        self.assertNotIn(("test", "server"), built)
-
-    def test_a_reuse_without_a_changed_folder_is_an_error_for_the_named_crate(self):
-        self.clean_build()
-        result, built = self.run_test_sh("http", STACK_REUSE=str(self.root / "clean"))
-        self.assertEqual(result.returncode, 2)
-        self.assertNotIn(("test", "http"), built)
-
-
 @unittest.skipUnless(rattle_sh_runs_here(), "rattle.sh needs bash 4 and the realpath of GNU")
 class WhatRattleShBuilds(unittest.TestCase):
-    """What rattle.sh builds with a clean build to take from: the same choice as test.sh makes."""
+    """What rattle.sh builds with a clean build to take from."""
 
     @classmethod
     def setUpClass(cls):
@@ -224,6 +128,21 @@ class WhatRattleShBuilds(unittest.TestCase):
         return result, asked, [name for step, name in asked if step == "object" and " " not in name
                                and not name.endswith(("_tests", "_main"))]
 
+    def test_a_test_that_came_to_no_verdict_catches_no_bug(self):
+        module = load_controls()
+        program = "#!/bin/sh\ncase $1 in 1) exit 132 ;; 2) exec sleep 20 ;; 3) exit 133 ;; esac\n"
+        for ids, why, caught in (("1", "panicked", [("", "t1")]), ("12", "timed out", []), ("13", "ran out of room", [])):
+            listed = "".join(f"{i} http::tests::t{i} passes\n" for i in ids)
+            result, _, _ = self.run_rattle_sh("http", out=self.out, LIST=listed, PROGRAM=program, STACK_TEST_TIMEOUT="1")
+            self.assertIn(f"ERROR: http::tests::t{ids[-1]} fails and is not listed: {why} (see ", result.stdout)
+            self.assertEqual(module.failures(result.stdout), caught, ids)
+
+    def test_a_test_runs_in_the_process_group_of_its_run(self):
+        # controls.py counts the memory of that group and stops it as one.
+        program = '#!/bin/sh\nps -o pgid= -p $$ > "$BUILT.group"; exit 50\n'
+        self.run_rattle_sh("http", out=self.out, LIST="1 http::tests::t1 passes\n", PROGRAM=program)
+        self.assertEqual(int((self.root / "built.group").read_text()), os.getpgrp())
+
     def from_the_clean_build(self, *args, clean=None, **env):
         return self.run_rattle_sh(*args, out=self.out, STACK_REUSE=str(clean or self.clean), **env)
 
@@ -233,6 +152,30 @@ class WhatRattleShBuilds(unittest.TestCase):
         self.assertIn(("object", "http tests"), asked)
         self.assertIn(("link", "http_tests"), asked)
         self.assertNotIn(("object", "server tests"), asked)
+
+    def test_the_one_crate_that_changed_is_built_once_with_its_tests_and_without_its_program(self):
+        source = self.root / "stack" / "docs" / "src"
+        source.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, source.parent)
+        (source / "main.rs").write_text("")
+        _, asked, libraries = self.from_the_clean_build("docs", STACK_DIRTY="docs")
+        self.assertEqual(libraries, [])
+        self.assertIn(("object", "docs tests"), asked)
+        self.assertEqual([crate for step, crate in asked if step == "link"], ["docs_tests"])
+        # The program is still built where it is not one planted change that is judged.
+        _, asked, libraries = self.run_rattle_sh("docs", out=self.out)
+        self.assertIn("docs", libraries)
+        self.assertIn(("link", "docs_main"), asked)
+
+    def test_the_tests_of_a_crate_run_side_by_side_and_are_told_in_order(self):
+        # Each waits until the other has started: one after the other, neither would ever end well.
+        program = ('#!/bin/sh\n: > "$BUILT.$1"; other=$((3 - $1)); n=0\n'
+                   'while [ ! -e "$BUILT.$other" ]; do n=$((n + 1)); [ $n -lt 100 ] || exit 51; sleep 0.1; done\n'
+                   '[ $1 = 2 ] || sleep 0.5\nexit 50\n')
+        listed = "1 http::tests::t1 passes\n2 http::tests::t2 passes\n3 http::tests::t3 ignored\n"
+        self.run_rattle_sh("http", out=self.out, LIST=listed, PROGRAM=program)
+        self.assertEqual((self.out / "log" / "http.results").read_text(),
+                         "ignored http::tests::t3\nok http::tests::t1\nok http::tests::t2\n")
 
     def test_a_clean_build_is_what_the_stand_in_compiler_lets_it_be(self):
         # The stand-in builds everything, also what rattle.sh lists as not building: the verdict names each
@@ -269,8 +212,8 @@ class WhatRattleShBuilds(unittest.TestCase):
             path.write_text("clean")
         self.from_the_clean_build("http", clean=clean, STACK_DIRTY="http")
         self.assertTrue((self.out / "lib" / "json.rti").is_symlink())
-        _, _, libraries = self.from_the_clean_build("json", clean=clean, STACK_DIRTY="json")
-        self.assertEqual(libraries, ["json"])
+        _, _, libraries = self.from_the_clean_build("ui-pwa", clean=clean, STACK_DIRTY="json")
+        self.assertEqual(libraries, ["json", "ui_pwa"])
         self.assertFalse((self.out / "lib" / "json.rti").is_symlink())
         self.assertEqual([path.name for path in built if path.read_text() != "clean"], [])
 
@@ -295,8 +238,8 @@ class WhatRattleShBuilds(unittest.TestCase):
 
     def test_the_links_to_a_clean_build_hold_when_its_path_is_not_absolute(self):
         # (from stack/, where the script goes before it looks at a path, as it does for the package)
-        _, _, libraries = self.from_the_clean_build("http", clean="../clean", STACK_DIRTY="http")
-        self.assertEqual(libraries, ["http"])
+        _, _, libraries = self.from_the_clean_build("ws", clean="../clean", STACK_DIRTY="http")
+        self.assertEqual(libraries, ["http", "ws"])
         self.assertEqual((self.out / "lib" / "json.rts").resolve(), (self.clean / "lib" / "json.rto").resolve())
 
     def test_a_library_that_the_clean_build_could_not_build_is_as_it_was_there(self):
@@ -307,8 +250,8 @@ class WhatRattleShBuilds(unittest.TestCase):
         (clean / "log" / "json.lib.log").write_text("error: no\n")
         for found in (clean / "lib").glob("json.*"):
             found.unlink()
-        result, _, libraries = self.from_the_clean_build("http", clean=clean, STACK_DIRTY="http")
-        self.assertEqual(libraries, ["http"])
+        result, _, libraries = self.from_the_clean_build("ws", clean=clean, STACK_DIRTY="http")
+        self.assertEqual(libraries, ["http", "ws"])
         self.assertIn("ERROR: json: the library does not build and is not listed: error: no", result.stdout)
         self.assertEqual(result.returncode, 1)
 
@@ -374,11 +317,80 @@ class RunPassesTheChangedFolder(unittest.TestCase):
             (Path(work) / "ui" / "src").mkdir(parents=True)
             (Path(work) / "ui" / "src" / "diff.rs").write_text("let a = 1;")
             module.output_of = fake_output
-            module.run(("ui-server", "ui/src/diff.rs", "a = 1", "a = 2", "a_test"), work, "/clean")
+            module.run(("ui-server", "ui/src/diff.rs", "a = 1", "a = 2", "a_test"), work, "/clean", "/package")
             self.assertEqual(Path(work, "ui", "src", "diff.rs").read_text(), "let a = 1;")
-        self.assertEqual(seen["command"][1:], ["ui-server"])
+        self.assertEqual(seen["command"], [os.path.join(work, "rattle.sh"), "/package", "ui-server"])
         self.assertEqual(seen["env"]["STACK_DIRTY"], "ui")
         self.assertEqual(seen["env"]["STACK_REUSE"], "/clean")
+
+
+@unittest.skipIf(sys.platform == "win32", "the scripts run in a Unix shell")
+class WhatRattleShSaysJudges(unittest.TestCase):
+    CONTROL = ("ws", "ws/src/a.rs", "a = 1", "a = 2", "a_test")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.work = self.root / "0" / "stack"
+        (self.work / "ws" / "src").mkdir(parents=True)
+        (self.work / "ws" / "src" / "a.rs").write_text("let a = 1;")
+        self.package = self.root / "package"
+        (self.package / "std").mkdir(parents=True)
+        (self.package / "std" / "std.rti").write_text("")
+        (self.package / "rattle").write_text("#!/bin/sh\n")
+        (self.package / "rattle").chmod(0o755)
+
+    def judged(self, said):
+        """The verdict where rattle.sh is a stand-in that says SAID. self.asked is what it was asked, with the text of
+        the source it saw."""
+        (self.work / "said").write_text(said)
+        (self.work / "rattle.sh").write_text('#!/bin/sh\ncd "$(dirname "$0")"\n'
+                                             f'echo "$* $(cat ws/src/a.rs)" >> "{self.root}/asked"\ncat said\n')
+        (self.work / "rattle.sh").chmod(0o755)
+        (self.root / "asked").write_text("")
+        verdict = load_controls().run(self.CONTROL, str(self.work), "/clean", str(self.package))
+        self.asked = (self.root / "asked").read_text().splitlines()
+        self.assertEqual((self.work / "ws" / "src" / "a.rs").read_text(), "let a = 1;")
+        return verdict
+
+    def test_a_bug_is_caught_when_its_test_fails_and_built_once(self):
+        self.assertIsNone(self.judged("ERROR: ws::tests::a_test fails and is not listed: panicked (see x)\n"))
+        self.assertEqual(self.asked, [f"{self.package} ws let a = 2;"])
+
+    def test_a_bug_that_no_test_notices_is_not_caught(self):
+        self.assertEqual(self.judged("rattle.sh: everything is as listed (outputs: x)\n"), "undetected: every test passed")
+
+    def test_whatever_else_rattle_sh_says_catches_nothing(self):
+        for said, why in (("ERROR: ws: the library does not build and is not listed: x\n", "errored: did not build"),
+                          ("ERROR: ws::tests::b_test fails and is not listed: panicked (see x)\n", "errored: wanted only a_test"),
+                          ("ERROR: ws::tests::a_test fails and is not listed: timed out (see x)\n", "errored: ")):
+            self.assertIn(why, self.judged(said) or "caught", said)
+
+    def test_the_runner_reads_the_words_that_rattle_sh_says(self):
+        script = (STACK / "rattle.sh").read_text()
+        self.assertIn('problem "$test fails and is not listed: ${line#*: } (see ', script)
+        self.assertIn('problem() { echo "ERROR: $*"', script)
+        self.assertIn('echo "rattle.sh: everything is as listed (', script)
+        self.assertIn("../" + load_controls().HARNESS.replace(os.sep, "/"), script)
+
+    def test_every_part_of_ci_has_the_compiler_and_names_it(self):
+        workflow = (STACK.parent / ".github" / "workflows" / "antt.yml").read_text()
+        job = re.search(r"^  stack:\n(.*?)^  \S", workflow, re.M | re.S)[1]
+        fetch, run = job.index('rattle_compiler.py fetch "$RUNNER_TEMP/rattle"\n'), job.index("stack/controls.py --shard \"")
+        self.assertLess(fetch, run)
+        self.assertIn("          STACK_RATTLE: ${{ runner.temp }}/rattle/package\n", job[fetch:run])
+        self.assertIn("actions: read ", job)
+
+    def test_a_package_that_is_not_there_is_an_error(self):
+        module = load_controls()
+        self.assertEqual(module.package_of(str(self.package)), str(self.package))
+        (self.package / "std" / "std.rti").unlink()
+        self.assertIsNone(module.package_of(str(self.package)))
+        result = subprocess.run([sys.executable, "-B", str(STACK / "controls.py"), "ws"], capture_output=True, text=True,
+                                env=dict(os.environ, STACK_RATTLE=str(self.package)))
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("STACK_RATTLE is not a package", result.stderr)
 
 
 class StopsTestsThatRunAway(unittest.TestCase):
@@ -403,6 +415,25 @@ class StopsTestsThatRunAway(unittest.TestCase):
         code = "import time; held = b'x' * (200 << 20); time.sleep(60)"
         self.assertEqual(self.stopped_by(code, most_memory=100 << 20, most_seconds=30), "TooMuchMemory")
 
+    def test_programs_that_fill_the_memory_together_are_stopped(self):
+        code = ("import subprocess, sys, time; held = b'x' * (70 << 20); "
+                "again = sys.argv[1:] or subprocess.Popen([sys.executable, '-c', sys.orig_argv[2], 'last']); time.sleep(60)")
+        self.assertEqual(self.stopped_by(code, most_memory=130 << 20, most_seconds=30), "TooMuchMemory")
+
+    def test_a_second_try_sees_nothing_of_the_first(self):
+        module, seen = load_controls(), []
+
+        def tries(command, env):
+            seen.append(os.path.exists(env["STACK_OUT"]))
+            os.makedirs(env["STACK_OUT"], exist_ok=True)
+            raise subprocess.TimeoutExpired(command, 1)
+
+        module.output_of = tries
+        with tempfile.TemporaryDirectory() as work:
+            Path(work, "a.rs").write_text("let a = 1;")
+            module.run(("ui", "a.rs", "a = 1", "a = 2", "a_test"), work, "/clean", "/package")
+        self.assertEqual(seen, [False, False])
+
     def test_a_program_that_takes_too_long_is_stopped_with_what_it_started(self):
         with tempfile.TemporaryDirectory() as work:
             ended = Path(work, "ended")
@@ -421,9 +452,9 @@ class StopsTestsThatRunAway(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             source = Path(work, "a.rs")
             source.write_text("let a = 1;")
-            said = module.run(("ui", "a.rs", "a = 1", "a = 2", "a_test"), work, "/clean")
+            said = module.run(("ui", "a.rs", "a = 1", "a = 2", "a_test"), work, "/clean", "/package")
             self.assertEqual(source.read_text(), "let a = 1;")
-        self.assertEqual(said, "errored: a program of the tests took more than 3 GB of memory")
+        self.assertEqual(said, "errored: the tests took more than 3 GB of memory")
 
 
 if __name__ == "__main__":

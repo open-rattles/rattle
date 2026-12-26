@@ -11,7 +11,7 @@
 //! that is a tunnel (`conn::Connection::tunnel`).
 //!
 //! Like the rest of `stack/`, these files use Rattle's Rust dialect (`.rs`),
-//! so `rustc` builds them today; contracts come when moved to `.rt`.
+//! so Rattle builds them; contracts come when moved to `.rt`.
 
 pub mod conn;
 pub mod frame;

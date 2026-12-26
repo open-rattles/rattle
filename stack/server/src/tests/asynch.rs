@@ -252,7 +252,7 @@ fn a_status_under_200_that_hands_nothing_over_is_answered_501() {
     asks_for_an_interim_status_then_hi(server.address);
 }
 
-/// No panic is involved, so this test runs the same under rustc and Rattle.
+/// No panic is involved.
 #[test]
 fn a_head_request_gets_no_body_after_a_body_error() {
     // A malformed or short body: the thread mode answers a HEAD with its head only (it still knows the method),

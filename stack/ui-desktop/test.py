@@ -12,6 +12,7 @@ Last, run examples/server.rs as a server and as an app that calls it.
 
 from pathlib import Path
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -20,6 +21,8 @@ import threading
 import zlib
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import programs  # noqa: E402
 
 # (folder, crate name), each built on the ones before it.
 CRATES = [("foreign", "foreign"), ("ui", "ui"), ("ui-state", "ui_state"), ("json", "json"), ("ui-web", "ui_web"),
@@ -31,22 +34,14 @@ SERVER_CRATES = [("no-panic", "no_panic"), ("http", "http"), ("http2", "http2"),
 
 
 def build(directory):
-    flags = ["rustc", "--edition=2024", "-Dwarnings", "-L", str(directory)]
-
-    def crates(them):
-        for folder, name in them:
-            target = directory / f"lib{name}.rlib"
-            subprocess.run([*flags, "--crate-type=rlib", "--crate-name", name, HERE.parent / folder / "src/lib.rs",
-                            "-o", target], check=True)
-            flags.extend(["--extern", f"{name}={target}"])
-
-    crates(CRATES)
-    for example in ("counter", "check", "native", "dialog", "picture", "offscreen", "window", "ticks"):
-        subprocess.run([*flags, HERE / f"examples/{example}.rs", "-o", directory / example], check=True)
-    crates(SERVER_CRATES)
+    crates = [folder for folder, _ in CRATES]
+    examples = ("counter", "check", "native", "dialog", "picture", "offscreen", "window", "ticks")
+    built = programs.build(directory / "built", crates, {name: HERE / f"examples/{name}.rs" for name in examples}, system="macOS")
     source = HERE / "examples/server.rs"
-    subprocess.run([*flags, source, "-o", directory / "shop"], check=True)
-    subprocess.run([*flags, "--cfg", "rpc_server", source, "-o", directory / "shop-server"], check=True)
+    built |= programs.build(directory / "server", [*crates, *(folder for folder, _ in SERVER_CRATES)],
+                            {"shop": source, "shop_server": (source, "--cfg", "rpc_server")}, system="macOS")
+    for name, program in built.items():
+        shutil.copy(program, directory / name.replace("_", "-"))
     return directory
 
 

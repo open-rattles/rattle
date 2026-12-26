@@ -84,8 +84,8 @@ CHECKS = (
     Check("floor documents", script("floor_docs.py")),
     Check("MISTAKES.yaml", script("mistakes.py"), ("--commits", "{base}..HEAD")),
     Check("language of each source file", script("source_language.py"), ("--base", "{base}")),
-    # Asks GitHub one thing, and only for a change that takes rustc out of the stack's build.
-    Check("calls of rustc and cargo", script("rustc_uses.py"), ("--base", "{base}")),
+    Check("calls of rustc and cargo", script("rustc_uses.py")),
+    Check("shipped text of the proved files", script("proved_text.py")),
     Check("REDTEST-CHECKLIST.yaml", script("redtest_checklist.py", "--check"), warns=True),
 )
 

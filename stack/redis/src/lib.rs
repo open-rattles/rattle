@@ -33,8 +33,8 @@
 //! `Error::Unusable`; one deadline covers the whole reply, so a server that
 //! sends a byte now and then cannot hold the caller.
 //!
-//! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so rustc builds
-//! them today; contracts come when a file is renamed to `.rt`.
+//! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so Rattle builds
+//! them; contracts come when a file is renamed to `.rt`.
 
 mod collections;
 pub mod error;

@@ -193,7 +193,6 @@ class Workflows(unittest.TestCase):
                                   ("models.yml", "ready", ("lean",)),
                                   ("model-hardware.yml", "ready", ("compare",)),
                                   ("windows-tests.yml", "ready", ("test",)),
-                                  ("windows-packages.yml", "ready", ("install",)),
                                   ("stack-cloud.yml", "ready", ("container",)),
                                   ("slow-kernel.yml", "ready", ("recheck",))):
             found = jobs(self.texts[name])

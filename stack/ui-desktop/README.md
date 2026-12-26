@@ -15,22 +15,8 @@ fn main() -> Result<(), ui_desktop::Error> {
 ```
 
 `Counter` is an ordinary app: the one in [examples/counter.rs](examples/counter.rs) would run in a browser through
-[`ui-web`](../ui-web/README.md) with only its `main` changed. To run it:
-
-```sh
-STACK_OUT=/tmp/desktop stack/test.sh ui-desktop
-cd /tmp/desktop && rustc --edition 2024 -L . --extern ui=libui.rlib --extern ui_state=libui_state.rlib \
-  --extern ui_desktop=libui_desktop.rlib PATH/TO/stack/ui-desktop/examples/counter.rs && ./counter
-```
-
-On Windows, in PowerShell:
-
-```powershell
-$env:STACK_OUT = "$env:TEMP\desktop"; powershell -NoProfile -File stack\test.ps1 ui-desktop
-cd $env:TEMP\desktop
-rustc --edition 2024 -L . --extern ui=libui.rlib --extern ui_state=libui_state.rlib `
-  --extern ui_desktop=libui_desktop.rlib PATH\TO\stack\ui-desktop\examples\counter.rs; .\counter
-```
+[`ui-web`](../ui-web/README.md) with only its `main` changed. It cannot be run yet: Rattle builds no
+programs for macOS or Windows so far.
 
 | Setting | What |
 |---|---|
@@ -382,6 +368,8 @@ pages does nothing, and on macOS neither do a file input and `alert`. Work on an
 is done: it can't yet report how far it is, and it can't be stopped.
 
 ## Tests
+
+The scripts for macOS and Windows wait until Rattle builds programs for those systems.
 
 ```sh
 stack/test.sh ui-desktop

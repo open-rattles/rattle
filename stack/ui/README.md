@@ -69,7 +69,7 @@ The core of a UI library for Rattle, of our own design. The design is [RFC 0058]
 | A client build holds no code, name or string that is marked as the server's, and gets `None` for its value | `server_only::a_client_build_holds_no_marked_code`, `server_only::shared_code_gets_the_value_on_the_server_and_none_on_a_client` |
 | A server-only report has the rule and a fix | `lint::a_report_has_one_editor_line_per_finding` |
 
-These are tests today, not proofs. The files are in Rattle's Rust dialect (`.rs`), so the same source builds with Rattle and with rustc. Each property becomes a contract when its file is renamed to `.rt`, which needs a built Rattle compiler.
+These are tests today, not proofs. The files are in Rattle's Rust dialect (`.rs`), and Rattle builds them. Each property becomes a contract when its file is renamed to `.rt`.
 
 ## Building a list
 
@@ -562,5 +562,5 @@ stack/test.sh ui
 
 Signals and the app runtime are in [`ui-state`](../ui-state/README.md).
 [`ui-web`](../ui-web/README.md) applies the runtime's patches to the browser
-DOM using rustc's Wasm target. Rattle's own Wasm backend is tracked in
+DOM once Rattle builds for the browser, which is tracked in
 [#20](https://github.com/openrattleorg/rattle/issues/20).

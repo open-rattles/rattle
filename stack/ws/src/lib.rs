@@ -22,8 +22,8 @@
 //! (a client's nonce and mask keys come from its caller), and a clock for
 //! pings and for a peer that never answers a close.
 //!
-//! Like `http`, these files are Rattle's Rust dialect (`.rs`), so rustc
-//! builds them today; contracts come when a file is renamed to `.rt`.
+//! Like `http`, these files are Rattle's Rust dialect (`.rs`), so Rattle
+//! builds them; contracts come when a file is renamed to `.rt`.
 
 mod base64;
 pub mod blocking;

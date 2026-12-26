@@ -47,7 +47,7 @@ let picture = match image::icc::to_srgb(&picture) {
 - **`Unsupported`, each with its own words:** a profile with tables (`A2B0` and the like), of grey or CMYK, that does not lead to XYZ, of another version or a device link, with more than 100 tags, or whose colours do not add up to the white D50, as in some old profiles.
 - **Colours are relative to white**, and what sRGB cannot show is clipped in each channel. The profile's own white (`wtpt`, `chad`) and a `cicp` tag are not used.
 - **A damaged profile is an error, never a panic**, and its size and counts cost neither memory nor time.
-- **The arithmetic is only what IEEE 754 fixes to the last bit** (`+ - * /`, no `powf`), so other machines should give the same bytes. A test pins them; it has been run on x86-64, with rustc and with Rattle's compiler.
+- **The arithmetic is only what IEEE 754 fixes to the last bit** (`+ - * /`, no `powf`), so other machines should give the same bytes. A test pins them; it has been run on x86-64.
 - The one step holds for LittleCMS with its `NOOPTIMIZE` flag, as the test asks it, and by default, where it takes a shorter way for 8-bit pictures: compared once over all 2^24 colours with 16 profiles.
 
 ## What it does not do

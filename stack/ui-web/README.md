@@ -2,13 +2,13 @@
 
 The browser renderer from [RFC 0058](../../rfcs/0058-front-end.md).
 The [counter](examples/counter.rs) is an ordinary [ui-state app](../ui-state/README.md).
-The same Rust code that builds the native tests runs in the browser through
-rustc's `wasm32-unknown-unknown` target. Rattle's own verified Wasm target
-is separate work.
+The same code that builds the native tests is meant for the browser. Rattle does not build the
+stack for the browser yet ([#779](https://github.com/openrattleorg/rattle/issues/779)), so `build.py`
+says so and stops, and the browser tests wait.
 
 ## Run the counter
 
-With Python 3, rustc and its `wasm32-unknown-unknown` standard library installed,
+Once Rattle builds for the browser, with Python 3:
 build into an empty directory and serve that directory on loopback.
 
 ```sh
@@ -615,7 +615,7 @@ the section above.
 
 **When islands are worth it.** On a small page they hardly change the
 download. For [the sample page](examples/islands.rs), ten short static sections
-and one counter, built with rustc 1.100.1:
+and one counter, as measured in 2026 with the compiler used before Rattle:
 
 | Wasm | Bytes | Gzipped |
 |---|---|---|

@@ -15,7 +15,7 @@ in `test.sh`, uses no other crate, and has no dependency.
 
 On any other system the crate is empty.
 
-`ProcessPrng` is declared with `#[link(name = "bcryptprimitives", kind = "raw-dylib")]`, so `rustc` writes the import
+`ProcessPrng` is declared with `#[link(name = "bcryptprimitives", kind = "raw-dylib")]`, so the compiler writes the import
 itself: no import library, no build script, no dependency. It is what Rust's own `std` takes its random keys from.
 [`crypto::random`](../crypto/README.md#random-bytes) is its only user, and decides what a failure means (an error and a
 zeroed buffer): this crate has no logic of its own to get wrong.
@@ -31,7 +31,7 @@ not that function, so a later WebView2 could change it; `run` answers `NoFramewo
 
 ## Tests
 
-`stack\test.ps1 foreign` on Windows: an empty buffer, nine sizes up to 70,000 bytes (every 4 KiB must hold a nonzero
+On Windows, once Rattle builds for it: an empty buffer, nine sizes up to 70,000 bytes (every 4 KiB must hold a nonzero
 byte, and the end must be written), two fills that differ, and a fill of 33 MiB in one call with about half of its bits
 set. That last check finds a broken source (zeros, a pattern), nothing finer. Then, with WebView2 but without a screen:
 a second program is refused while one runs, on another thread too; the next one runs after a panic before the first

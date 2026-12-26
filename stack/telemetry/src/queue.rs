@@ -18,7 +18,7 @@ pub(crate) const BATCH: usize = 512;
 const BATCH_BYTES: usize = 1024 * 1024;
 
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
     lines: VecDeque<String>,
     bytes: usize,
     closing: bool,
@@ -55,7 +55,7 @@ impl Queue {
     }
 
     /// Waits until `ready` or `until`.
-    fn wait(&self, until: Instant, ready: impl Fn(&State) -> bool) -> MutexGuard<'_, State> {
+    pub(crate) fn wait(&self, until: Instant, ready: impl Fn(&State) -> bool) -> MutexGuard<'_, State> {
         let mut state = self.lock();
         while !ready(&state) {
             let left = until.saturating_duration_since(Instant::now());

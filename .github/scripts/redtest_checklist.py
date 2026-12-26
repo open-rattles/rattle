@@ -247,7 +247,7 @@ def module_of(path):
 
 def harness_of(path):
     if path.endswith(".rs"):
-        return "rust (cargo test / rustc --test)"
+        return "rust (cargo test in antt/, rattle --test elsewhere)"
     if path.endswith(".py"):
         return "python (unittest and self-tests)"
     if path.endswith((".ts", ".js", ".mjs")):
