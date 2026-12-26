@@ -1079,6 +1079,9 @@ CONTROLS = [
     ("workflows/crypto-proofs.yml", "key: ${{ steps.sources.outputs.key }}",
      "key: compiler-Linux-${{ hashFiles('rattle/**', 'x86-model/**') }}",
      "test_compiler_key.Workflows", "test_every_compiler_in_the_cache_has_this_key"),
+    # Every run saves the cache of the proofs.
+    ("workflows/crypto-proofs.yml", "github.ref == 'refs/heads/main' && steps.disk", "steps.disk",
+     "test_compiler_key.Workflows", "test_the_cache_of_the_proofs_is_saved_on_main_right_after_them"),
     # A push that changes antt leaves main without a compiler of its own.
     ("workflows/bootstrap.yml", '      - "antt/**"\n', "",
      "test_compiler_key.Workflows", "test_a_push_starts_the_build_for_exactly_the_sources"),
