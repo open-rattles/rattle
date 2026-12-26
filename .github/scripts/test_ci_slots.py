@@ -469,15 +469,22 @@ class Pump(unittest.TestCase):
         self.assertEqual(asked, ["repos/o/r/actions/runs/1/rerun"])
 
     def test_landing_needed_reads_all_pr_files(self):
+        seen = []
+
         def api(path, *args, check=True):
-            if "page=1" in path:
+            seen.append(path)
+            if path.endswith("&page=1"):
                 return [{"filename": "docs/a.md"} for _ in range(100)]
-            if "page=2" in path:
+            if path.endswith("&page=2"):
                 return [{"filename": "antt/src/a.rs"}]
             return []
 
         self.assertTrue(S.landing_needed("o/r", 1, api))
+        self.assertEqual(len(seen), 2)
         self.assertFalse(S.landing_needed("o/r", 1, lambda path, *a, **k: [{"filename": "docs/a.md"}]))
+        self.assertTrue(S.landing_needed(
+            "o/r", 1, lambda path, *a, **k: [{"filename": "antt/docs/a.rs", "previous_filename": "antt/src/a.rs"}]
+        ))
         self.assertTrue(S.landing_needed("o/r", 1, lambda path, *a, **k: None))
 
     def lanes(self, prs, tests, long_runs, tests_wait=False):

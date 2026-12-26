@@ -180,7 +180,7 @@ def event(name, ref="refs/heads/main", number=None, action=None, sha="a" * 40, p
     payload = {"action": action}
     if number is not None:
         payload["pull_request"] = {"number": number}
-    return {"github": {"event_name": name, "ref": ref, "sha": sha, "event": payload},
+    return {"github": {"event_name": name, "ref": ref, "ref_name": ref.rsplit("/", 1)[-1], "sha": sha, "event": payload},
             "inputs": {"pr": pr_input} if pr_input else {}}
 
 
@@ -720,6 +720,12 @@ class Workflows(unittest.TestCase):
             # the merge bot needs a finished run of main.
             self.assertEqual(first[0], second[0], name)
             self.assertFalse(first[1], name)
+
+    def test_a_branch_dispatch_does_not_share_main_landing_group(self):
+        text = self.texts["landing.yml"]
+        main = group_of(text, event("push"))[0]
+        branch = group_of(text, event("workflow_dispatch", ref="refs/heads/upstream-sync"))[0]
+        self.assertNotEqual(main, branch)
 
     def test_only_main_starts_runs_on_a_push(self):
         for name, on in self.on.items():

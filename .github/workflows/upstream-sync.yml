@@ -104,13 +104,15 @@ jobs:
           # the branch by hand, so its checks show on the PR.
           gh workflow run antt.yml --ref upstream-sync
           # The landing gate is required for AnTT code through trusted-base.
-          if git diff --name-only main upstream-sync | python3 -c '
+          git diff -z --no-renames --name-only main upstream-sync > "$RUNNER_TEMP/landing-paths"
+          if python3 -c '
           import sys
           sys.path.insert(0, ".github/scripts")
           from red_runs import needs_landing
-          raise SystemExit(0 if needs_landing(line.strip() for line in sys.stdin) else 1)
-          '; then
-            gh workflow run landing.yml --ref upstream-sync
+          paths = [p.decode() for p in open(sys.argv[1], "rb").read().split(b"\0") if p]
+          raise SystemExit(0 if needs_landing(paths) else 1)
+          ' "$RUNNER_TEMP/landing-paths"; then
+            gh workflow run landing.yml --ref upstream-sync || echo "warning: landing dispatch failed; start landing on the sync head" >&2
           fi
 
           # Which trusted-base paths upstream changes, judged by main's own

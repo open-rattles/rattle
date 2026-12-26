@@ -381,8 +381,11 @@ CONTROLS = [
     ("workflows/main-whole.yml", "gh workflow run antt.yml --ref main -f whole=true", "gh workflow run antt.yml --ref main",
      "test_stack_scope", "test_the_timed_run_is_whole"),
     # The upstream sync drops the required landing gate when its tree needs it.
-    ("workflows/upstream-sync.yml", "gh workflow run landing.yml --ref upstream-sync\n", "",
+    ("workflows/upstream-sync.yml", "gh workflow run landing.yml --ref upstream-sync", "true",
      "test_upstream_sync", "test_it_dispatches_landing_for_antt_code"),
+    # The sync misreads a renamed AnTT source path as the excluded destination.
+    ("workflows/upstream-sync.yml", "git diff -z --no-renames --name-only main upstream-sync",
+     "git diff --name-only main upstream-sync", "test_upstream_sync", "test_it_dispatches_landing_for_antt_code"),
     (ANTT, "          WHOLE: ${{ inputs.whole }}\n", "",
      "test_stack_scope", "test_the_timed_run_is_whole"),
     # The whole run waits in the group of the runs started by hand, and the next of them takes its place.

@@ -38,7 +38,7 @@ permissions:
 # A pull request keeps only its newest run. Main runs one at a time and the
 # newest push waits, as in antt.yml, in a group of its own.
 concurrency:
-  group: landing-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}
+  group: landing-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

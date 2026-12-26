@@ -408,7 +408,12 @@ def landing_needed(repo: str, number: int, api) -> bool:
         files = api(f"repos/{repo}/pulls/{number}/files?per_page=100&page={page}", check=False)
         if not isinstance(files, list):
             return True
-        if red_runs.needs_landing(f["filename"] for f in files):
+        if red_runs.needs_landing(
+            path
+            for f in files
+            for path in (f.get("filename"), f.get("previous_filename"))
+            if path
+        ):
             return True
         if len(files) < 100:
             return False
