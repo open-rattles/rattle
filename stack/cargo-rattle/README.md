@@ -99,6 +99,16 @@ are there: without `--bin` or `--lib` it goes by `src/` (a lone `lib.rt` or `lib
 library, a lone `main.*` or neither file a program, both is refused). A package name is lowercase letters and digits, starting with a letter (`--name` gives one
 when the folder's name is not).
 
+**Apple silicon preview.** If you have a trusted `rattle-aarch64-macos` package, pass its
+folder to `cargo rattle run --compiler /path/to/rattle-aarch64-macos`. You can also set
+`RATTLE_COMPILER` to that folder. Unpacking a preview into `~/Downloads` does not select it.
+Keep `rattle`, `libantt_facade.dylib` and `std/` together. An incomplete package or a quarantine flag on either native file stops the build.
+Verify where the package came from before running it.
+
+The Mac target uses compiled library bodies (`.rtb`) instead of x86 objects. `check` includes
+libraries even when no program imports them. `build --release` uses `-O3 --whole-program`.
+Foreign image linking and `coverage --test` require x86 support and are unavailable in this preview.
+
 **Which compiler.** Every command that builds something without Bazel looks for it in one way (`build`, `run`,
 `check`, `test`, `coverage`, `bench` and `fuzz`). In this order: `--compiler PATH` (the folder, or its `rattle`), `$RATTLE_COMPILER`,
 a [toolchain](#toolchains) that you chose, the `rattle` on `PATH` (with `std/` beside it,

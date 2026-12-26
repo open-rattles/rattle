@@ -31,10 +31,12 @@ Each component is a plain state value, with a `key` method for the keyboard on t
 | [`src/virtual_list.rs`](src/virtual_list.rs) | A list of any length that builds only the rows near the visible part and the focused one; rows of different heights, measured as they show |
 | [`src/scroll_area.rs`](src/scroll_area.rs) | A part that scrolls, with a scroll bar to style: the thumb is dragged, a press beside it moves a page, and the area takes the keys |
 | [`src/pull_to_refresh.rs`](src/pull_to_refresh.rs) | A list that loads again when a finger pulls it down from its top, or by its button |
+| [`src/rating.rs`](src/rating.rs) | A star-rating radio group with arrow keys, and a read-only display with half stars |
 | [`src/resizable_panels.rs`](src/resizable_panels.rs) | Panels with dividers moved by dragging or the arrow keys, never below each panel's smallest size; another window size shares the room as before |
 | [`src/carousel.rs`](src/carousel.rs) | Slides that move on by themselves, but not under the pointer or focus, nor for people who ask for less motion; a slide the user goes to stays |
 | [`src/data_table.rs`](src/data_table.rs) | A table whose column names sort up, down and not at all, with a filter under each; equal rows keep their order, empty cells come last |
 | [`src/tree_view.rs`](src/tree_view.rs) | Names inside names: Right opens or goes in, Left closes or goes out, a letter finds a visible name |
+| [`src/rich_text.rs`](src/rich_text.rs) and [`src/rich_text/`](src/rich_text/) | The document of a rich text editor: paragraphs, headings and lists with bold, italic and links, a selection, undo by the word, compositions, and pasted HTML read down to those. [Not editable in a browser yet](#rich-text) |
 | [`src/toast.rs`](src/toast.rs) | Toasts in a polite region, errors in an assertive one, closing on time, by button or by Escape |
 | [`src/progress.rs`](src/progress.rs) | A read-only progress bar: a value in a range, or no value while it is indeterminate |
 | [`src/loading.rs`](src/loading.rs) | A spinner and a skeleton: announced waits that take no focus |
@@ -55,6 +57,23 @@ use ui_primitives::{switch::Switch, Key};
 let mut wifi = Switch::new(false);
 wifi.key(Key::Space);               // on
 let view = wifi.view("Wi-Fi")?;     // <button role="switch" aria-checked="true" data-state="on">Wi-Fi</button>
+```
+
+## Star ratings
+
+`Rating::new("Review rating", 5)` starts with no choice. The first star takes Tab until a star is chosen. To show a saved selection, call `press` with its zero-based star index before the first view. Arrows move focus and choose the next or previous star, wrapping at the ends. Space or Enter chooses the focused star. Pass a star's zero-based index to `press` on a click. `value` gives the chosen number of stars, starting at one. Render the view again and move focus to the item in the returned `Reply`.
+
+`RatingDisplay::new(5, 7)` shows 3.5 out of 5 stars with one accessible image label and no Tab stop. Its value is given in half-star units and capped at the maximum. Both constructors accept at most 255 stars and treat a maximum of zero as one. The marks are text glyphs. A renderer can style `data-part="star"` with the `empty`, `half`, and `full` states.
+
+Both views take `&Words` to name the rating in the user's language. The formatter receives the value in half-star units and the maximum in whole stars. For example, these English words label seven half stars on a five-star scale as "3.5 out of 5".
+
+```rust
+use ui_primitives::rating::{RatingDisplay, Words};
+
+let words = Words {
+    value: &|half_stars, max| format!("{} out of {max}", f32::from(half_stars) / 2.0),
+};
+let view = RatingDisplay::new(5, 7).view(&words)?;
 ```
 
 ## What the app does
@@ -78,6 +97,34 @@ The components hold state and markup; the app passes them what happened. For tho
 | Resizable panels | `drag` with the position of the pointer, and `resize` with the room for the panels, without the dividers |
 | Carousel | Pointer and focus going in and out, the time that passed (`tick`), whether the user asks for less motion, and clicks: `press_play`, `previous`, `next`, `show` |
 | Tree view | A click on a name (`click`) or beside it, where the stylesheet draws the open or closed mark (`toggle`) |
+
+## Rich text
+
+`RichText` is an editor without its surface. The app tells it what the user did (`insert_text`, `split` for Enter, `backspace`, `toggle(Mark::Bold)`, `set_kind`, `set_link`, `paste_html`, `undo` ...) and shows its `view`; `document()` is the text to keep.
+
+```rust
+use ui_primitives::rich_text::{Mark, RichText};
+
+let mut editor = RichText::default();
+editor.paste_html("<h1 onclick='x()'>Plan</h1><p>See <a href='javascript:x()'>this</a><script>x()</script>").unwrap();
+editor.toggle(Mark::Bold).unwrap();
+editor.insert_text(" now").unwrap();  // a heading "Plan", and a paragraph "See this now" with "now" in bold
+editor.undo();                        // without " now"
+```
+
+| Rule | What it means |
+|---|---|
+| HTML is read, never kept | The reader builds blocks, bold, italic and links from the few elements it knows. Scripts, styles, frames, SVG and drop-down lists go with their content; of any other element and attribute only the text inside stays. Of a `style` only `font-weight` and `font-style` are read |
+| A link leads where it seems to | `Link::new` is the only way to make one, typed or pasted: `http`, `https` or `mailto`, with a host, and without a user, spaces, backslashes or characters that don't show. A pasted link that fails is its text |
+| One undo is one word | With the spaces after it. So is a run of deleted letters, a whole composition of an input method, or one other edit. A cancelled composition leaves no step |
+| There are limits | A document holds 1,000,000 characters and 20,000 blocks, runs and line breaks, pasted HTML 4 MiB, and an edit past that is refused: it returns `Refused` and leaves the text as it was. Undo keeps 100 steps and 16 MiB, and past that the oldest steps go |
+
+Pass `text/plain` to `paste_text` when `paste_html` is refused or finds nothing. Plain text takes the marks at the insertion point. Each linked run counts its address against the character limit. In the middle of a composition, a paste that not even an empty document has room for is refused, and the composition goes on. Any other edit makes the text composed so far final first, also when it is then refused. Positions count characters. When the platform says which range a key deletes, pass that to `delete_range`: `backspace` and `delete` know letters with combining marks, joined emoji and flags, but not the vowel signs of every script.
+
+Not there yet:
+
+- The surface that takes typing in a browser, its shortcuts and its browser tests (the second part of [#1458](https://github.com/openrattleorg/rattle/issues/1458)). Until then the view is not `contenteditable`.
+- Lists inside lists: pasted ones become one level.
 
 ## Right to left
 

@@ -594,7 +594,7 @@ fn signals_that_never_end_keep_no_connection_past_a_stop_or_its_deadline() {
         // Idle: it waits on, until the server stops.
         let stopping = AtomicBool::new(false);
         let mut stream = Signals { limit: 5, stopping: Some(&stopping), ..Signals::new(b"", 1, false) };
-        let life = Life { stopping: &stopping, set_timeout: None, set_write_timeout: None, timeout: Duration::from_secs(10), peer: None, can_switch: false, prior_knowledge, reserve: None };
+        let life = Life { stopping: &stopping, set_timeout: None, set_write_timeout: None, timeout: Duration::from_secs(10), peer: None, can_switch: false, prior_knowledge, reserve: None, reserve_tunnel: None, release_tunnel: None };
         run(&mut stream, &router, &life).map(drop).unwrap();
         assert!(stream.row >= 5 && stream.pipe.output.is_empty(), "{} reads", stream.row);
         // A request that has begun: until its deadline.
@@ -834,6 +834,63 @@ fn a_streamed_response_reads_nothing_for_head_204_205_and_304() {
         "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nHTTP/1.1 204 No Content\r\n\r\nHTTP/1.1 304 Not Modified\r\n\r\nHTTP/1.1 205 Reset Content\r\nContent-Length: 0\r\n\r\n"
     );
     assert_eq!(pulled.load(Ordering::SeqCst), 0);
+}
+
+/// `GET /plain/N` answers with the status N, `GET /pieces/N` with that status and a body that is streamed until the
+/// connection closes (`pulled` counts its pieces), and `GET /hi` with `hi`.
+fn interim(pulled: Arc<AtomicUsize>) -> Router<Handler> {
+    let code = |call: &Call| call.param("code").unwrap().parse::<u16>().unwrap();
+    Router::new()
+        .route("GET", "/plain/:code", Box::new(move |call: &Call| Response::new(code(call))) as Handler)
+        .route("GET", "/pieces/:code", Box::new(move |call: &Call| {
+            let pulled = Arc::clone(&pulled);
+            Response::streaming(code(call), std::iter::from_fn(move || {
+                pulled.fetch_add(1, Ordering::SeqCst);
+                None
+            })).until_close()
+        }) as Handler)
+        .route("GET", "/hi", Box::new(|_: &Call| Response::text(200, "hi")) as Handler)
+}
+
+/// Requests to `interim` for a status that ends no answer, each with one for `/hi` behind it on the same connection,
+/// and the bytes that must come back.
+fn interim_exchanges() -> Vec<(String, String)> {
+    let text = "this connection cannot switch protocols";
+    let refused = |more: &str| format!("HTTP/1.1 501 Not Implemented\r\nContent-Type: text/plain; charset=utf-8\r\n{more}Content-Length: {}\r\n\r\n", text.len());
+    let next = "GET /hi HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n";
+    let hi = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\nContent-Length: 2\r\n\r\nhi";
+    let mut exchanges = Vec::new();
+    for kind in ["plain", "pieces"] {
+        for code in [103, 101, 100, 199, 99, 0] {
+            // The connection goes on, and the next request gets its own answer.
+            exchanges.push((format!("GET /{kind}/{code} HTTP/1.1\r\nHost: a\r\n\r\n{next}"), format!("{}{text}{hi}", refused(""))));
+            exchanges.push((format!("HEAD /{kind}/{code} HTTP/1.1\r\nHost: a\r\n\r\n{next}"), format!("{}{hi}", refused(""))));
+            // HTTP/1.0 has no interim answers at all (RFC 9110 section 15.2), and is closed after each request.
+            exchanges.push((format!("GET /{kind}/{code} HTTP/1.0\r\n\r\n{next}"), format!("{}{text}", refused("Connection: close\r\n"))));
+        }
+    }
+    exchanges
+}
+
+/// Requests on one connection, each sent once the one before is answered, as a client that keeps it does.
+fn asks_for_an_interim_status_then_hi(address: std::net::SocketAddr) {
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    for (path, want) in [("/plain/103", "501"), ("/hi", "200"), ("/plain/101", "501"), ("/hi", "200")] {
+        stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: a\r\n\r\n").as_bytes()).unwrap();
+        assert_eq!(status(&read_answer(&mut stream)), want, "{path}");
+    }
+}
+
+#[test]
+fn a_status_under_200_that_hands_nothing_over_is_answered_501() {
+    let pulled = Arc::new(AtomicUsize::new(0));
+    let router = interim(Arc::clone(&pulled));
+    for (request, want) in interim_exchanges() {
+        assert_eq!(exchange(&router, request.as_bytes()), want, "{request}");
+    }
+    assert_eq!(pulled.load(Ordering::SeqCst), 0, "no piece is read");
+    asks_for_an_interim_status_then_hi(start(router));
 }
 
 #[test]
@@ -1332,7 +1389,7 @@ impl Write for Slow {
 /// What `run` makes of `client` when one request may take `timeout`.
 fn serve_slow(client: &mut Slow, router: &Router<Handler>, timeout: Duration) -> std::io::Result<()> {
     let never = AtomicBool::new(false);
-    run(client, router, &Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout, peer: None, can_switch: false, prior_knowledge: true, reserve: None }).map(drop)
+    run(client, router, &Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout, peer: None, can_switch: false, prior_knowledge: true, reserve: None, reserve_tunnel: None, release_tunnel: None }).map(drop)
 }
 
 fn big() -> Router<Handler> {
@@ -1455,3 +1512,4 @@ mod asynch;
 mod drain;
 mod switch;
 mod transport;
+mod tunnel;
