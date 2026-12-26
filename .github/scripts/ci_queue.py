@@ -76,7 +76,8 @@ LOST_KNOWN_BEFORE = dt.datetime(2026, 12, 21, tzinfo=dt.timezone.utc)
 # The checks that our workflows start on a branch for its pull request. Without
 # one nobody waits for them. Any other dispatched run was started by someone who
 # waits for it, such as check-branch.yml or bootstrap.yml.
-BRANCH_GATES = (".github/workflows/antt.yml", ".github/workflows/trusted-base.yml")
+BRANCH_GATES = (".github/workflows/antt.yml", ".github/workflows/trusted-base.yml",
+                ".github/workflows/landing.yml")
 
 
 def when(stamp: str) -> dt.datetime:

@@ -402,11 +402,29 @@ def lanes(prs: list[dict], tests: list[dict], long_runs: list[dict], tests_wait:
     return cands[:max(0, free)]
 
 
+def landing_needed(repo: str, number: int, api) -> bool:
+    """Whether this pull request's files need the landing gate; unreadable files need it."""
+    for page in range(1, 31):
+        files = api(f"repos/{repo}/pulls/{number}/files?per_page=100&page={page}", check=False)
+        if not isinstance(files, list):
+            return True
+        if red_runs.needs_landing(
+            path
+            for f in files
+            for path in (f.get("filename"), f.get("previous_filename"))
+            if path
+        ):
+            return True
+        if len(files) < 100:
+            return False
+    return True
+
+
 def ask_again(prs: list[dict], gates: list[dict], others: list[dict], holds, limits: dict) -> list[dict]:
     """The runs of trusted-base to start again: another run at the pull request's head ended after it began, and what
     red_runs.py says now does not go with its verdict.
 
-    gates: the runs of trusted-base; others: runs that ended; holds(sha): the exit code of red_runs.py. A red one may
+    gates: the runs of trusted-base; others: runs that ended; holds(pr): the exit code of red_runs.py. A red one may
     have another reason too, and then its new run says so. Nothing is asked again before one more run has ended.
     """
     ended: dict[str, str] = {}
@@ -419,7 +437,7 @@ def ask_again(prs: list[dict], gates: list[dict], others: list[dict], holds, lim
         if run is None or parked(pr) or run.get("conclusion") not in ("success", "failure") \
                 or run.get("run_attempt", 1) >= limits["max_waits"] or ended.get(run["head_sha"], "") <= run["run_started_at"]:
             continue
-        if holds(run["head_sha"]) == (1 if run["conclusion"] == "success" else 0):
+        if holds(pr) == (1 if run["conclusion"] == "success" else 0):
             out.append(run)
     return out
 
@@ -537,7 +555,15 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
 
     gates = listed("workflows/trusted-base.yml/runs?status=completed")
     others = listed("runs?event=pull_request&status=completed") + listed("runs?event=workflow_dispatch&status=completed", (1,))
-    for run in ask_again(prs, gates, others, lambda sha: red_runs.main([repo, sha], lambda path: [api(path)]), limits):
+    needed = {}
+
+    def holds(pr):
+        if pr["number"] not in needed:
+            needed[pr["number"]] = landing_needed(repo, pr["number"], api)
+        return red_runs.main([repo, pr["head"]["sha"]], lambda path: [api(path)],
+                             require_landing=needed[pr["number"]])
+
+    for run in ask_again(prs, gates, others, holds, limits):
         log(f"pump: starting trusted-base again at {run['head_sha'][:9]}, run {run['id']}: the other runs there have ended")
         post(f"repos/{repo}/actions/runs/{run['id']}/rerun")
     main_runs = (api(f"repos/{repo}/actions/workflows/{TESTS}/runs?branch=main&per_page=30", check=False)
