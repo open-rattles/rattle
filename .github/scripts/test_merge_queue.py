@@ -85,7 +85,8 @@ class Workflows(unittest.TestCase):
             stub.write_text(f"""#!/bin/sh
 case "$2" in
   */commits/{GROUP}) echo {parents[1]} ;;
-  */pulls/7) echo '{{"head": {{"sha": "{HEAD}"}}, "base": {{"sha": "{BASE}"}}}}' ;;
+  */pulls/7) echo '{{"head": {{"sha": "{HEAD}"}}, "base": {{"sha": "{'0' * 40}", "ref": "main"}}}}' ;;
+  */git/ref/heads/main) echo {BASE} ;;
   *) exit 1 ;;
 esac
 """)
