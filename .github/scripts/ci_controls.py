@@ -412,7 +412,8 @@ CONTROLS = [
      "test_ci_queue", "test_a_pull_request_counts_as_it_was_merged_for_its_test"),
     # The run of a day is judged by its files like any other, so nothing ever runs every planted bug.
     (ANTT, '          if [ "$WHOLE" = true ]; then everything; fi\n', "",
-     "test_ci_queue", "test_a_run_asked_to_be_whole_runs_everything"),
+     "test_ci_queue", ("test_a_run_asked_to_be_whole_runs_everything",
+                       "test_main_plants_no_bug_again_that_a_merged_pull_request_caught")),
     # A run that was not asked to be whole is one too: GitHub writes `false` for the input, which is not empty.
     (ANTT, 'if [ "$WHOLE" = true ]; then everything; fi', 'if [ -n "$WHOLE" ]; then everything; fi',
      "test_ci_queue", "test_a_run_asked_to_be_whole_runs_everything"),
