@@ -6,7 +6,8 @@
 ghost { from Rattle.elaborate.specs.Internal.Bound use bound };
 ghost {
   from Rattle.elaborate.specs.Internal.Drafting use
-    Has, HasAll, HasAny, HasCleanups, HasOperands, HasValues, IsAsDeep, Keeps
+    Has, HasAll, HasAny, HasCleanups, HasOperands, HasValues, IsAsDeep, Keeps,
+    KeepsOps
 };
 ghost {
   from Rattle.elaborate.specs.Internal.Ends use
@@ -75,7 +76,7 @@ impl Draft {
     #[inline(always)]
     pub fn declare(&mut self, scope: ScopeId, local: Local, ty: Ty) -> Place
         requires { scope < self.old.scopes }
-        ensures keeps { Keeps self.old self.new }
+        ensures keeps { KeepsOps self.old self.new }
         ensures has { Has self.new result }
         ensures typed { self.new.terms ≤ max self.old.terms (ty_end ty) }
     {

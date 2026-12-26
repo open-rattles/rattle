@@ -720,7 +720,11 @@ impl Draft {
 
     fn set_variables(&mut self, scope: ScopeId, variables: Vec<Declared>)
         requires { (scope < self.old.scopes) × Declares self.old variables }
-        ensures { Edits self.old self.new × (self.new.ops ≡ self.old.ops) }
+        ensures {
+            Edits self.old self.new
+            × (self.new.ops ≡ self.old.ops)
+            × (self.new.written ≡ self.old.written)
+        }
     {
         let it = &mut self.scopes[scope as usize];
         it.variables = variables;
