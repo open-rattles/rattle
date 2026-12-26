@@ -46,8 +46,11 @@ while [ $# -gt 0 ]; do
   shift
 done
 echo "$step $name$tests" >> "$BUILT"
-# (a program of tests that is never started: the list of tests is empty)
+# (a program of tests that is never started, unless LIST names tests)
 [ "$step" != link ] || chmod +x "$program"
+# With tests to run: their list, and the program that is asked for one of them by its number.
+[ "$step" != test-list ] || printf "%s" "$LIST" > "$program"
+[ "$step" != link ] || printf "%s" "$PROGRAM" > "$program"
 """
 
 
@@ -224,6 +227,21 @@ class WhatRattleShBuilds(unittest.TestCase):
         return result, asked, [name for step, name in asked if step == "object" and " " not in name
                                and not name.endswith(("_tests", "_main"))]
 
+    def test_a_test_that_came_to_no_verdict_catches_no_bug(self):
+        module = load_controls()
+        program = "#!/bin/sh\ncase $1 in 1) exit 132 ;; 2) exec sleep 20 ;; 3) exit 133 ;; esac\n"
+        for ids, why, caught in (("1", "panicked", [("", "t1")]), ("12", "timed out", []), ("13", "ran out of room", [])):
+            listed = "".join(f"{i} http::tests::t{i} passes\n" for i in ids)
+            result, _, _ = self.run_rattle_sh("http", out=self.out, LIST=listed, PROGRAM=program, STACK_TEST_TIMEOUT="1")
+            self.assertIn(f"ERROR: http::tests::t{ids[-1]} fails and is not listed: {why} (see ", result.stdout)
+            self.assertEqual(module.failures(module.in_words_of_test_sh(result.stdout), ["t1"]), caught, ids)
+
+    def test_a_test_runs_in_the_process_group_of_its_run(self):
+        # controls.py counts the memory of that group and stops it as one.
+        program = '#!/bin/sh\nps -o pgid= -p $$ > "$BUILT.group"; exit 50\n'
+        self.run_rattle_sh("http", out=self.out, LIST="1 http::tests::t1 passes\n", PROGRAM=program)
+        self.assertEqual(int((self.root / "built.group").read_text()), os.getpgrp())
+
     def from_the_clean_build(self, *args, clean=None, **env):
         return self.run_rattle_sh(*args, out=self.out, STACK_REUSE=str(clean or self.clean), **env)
 
@@ -233,6 +251,30 @@ class WhatRattleShBuilds(unittest.TestCase):
         self.assertIn(("object", "http tests"), asked)
         self.assertIn(("link", "http_tests"), asked)
         self.assertNotIn(("object", "server tests"), asked)
+
+    def test_the_one_crate_that_changed_is_built_once_with_its_tests_and_without_its_program(self):
+        source = self.root / "stack" / "docs" / "src"
+        source.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, source.parent)
+        (source / "main.rs").write_text("")
+        _, asked, libraries = self.from_the_clean_build("docs", STACK_DIRTY="docs")
+        self.assertEqual(libraries, [])
+        self.assertIn(("object", "docs tests"), asked)
+        self.assertEqual([crate for step, crate in asked if step == "link"], ["docs_tests"])
+        # The program is still built where it is not one planted change that is judged.
+        _, asked, libraries = self.run_rattle_sh("docs", out=self.out)
+        self.assertIn("docs", libraries)
+        self.assertIn(("link", "docs_main"), asked)
+
+    def test_the_tests_of_a_crate_run_side_by_side_and_are_told_in_order(self):
+        # Each waits until the other has started: one after the other, neither would ever end well.
+        program = ('#!/bin/sh\n: > "$BUILT.$1"; other=$((3 - $1)); n=0\n'
+                   'while [ ! -e "$BUILT.$other" ]; do n=$((n + 1)); [ $n -lt 100 ] || exit 51; sleep 0.1; done\n'
+                   '[ $1 = 2 ] || sleep 0.5\nexit 50\n')
+        listed = "1 http::tests::t1 passes\n2 http::tests::t2 passes\n3 http::tests::t3 ignored\n"
+        self.run_rattle_sh("http", out=self.out, LIST=listed, PROGRAM=program)
+        self.assertEqual((self.out / "log" / "http.results").read_text(),
+                         "ignored http::tests::t3\nok http::tests::t1\nok http::tests::t2\n")
 
     def test_a_clean_build_is_what_the_stand_in_compiler_lets_it_be(self):
         # The stand-in builds everything, also what rattle.sh lists as not building: the verdict names each
@@ -269,8 +311,8 @@ class WhatRattleShBuilds(unittest.TestCase):
             path.write_text("clean")
         self.from_the_clean_build("http", clean=clean, STACK_DIRTY="http")
         self.assertTrue((self.out / "lib" / "json.rti").is_symlink())
-        _, _, libraries = self.from_the_clean_build("json", clean=clean, STACK_DIRTY="json")
-        self.assertEqual(libraries, ["json"])
+        _, _, libraries = self.from_the_clean_build("ui-pwa", clean=clean, STACK_DIRTY="json")
+        self.assertEqual(libraries, ["json", "ui_pwa"])
         self.assertFalse((self.out / "lib" / "json.rti").is_symlink())
         self.assertEqual([path.name for path in built if path.read_text() != "clean"], [])
 
@@ -295,8 +337,8 @@ class WhatRattleShBuilds(unittest.TestCase):
 
     def test_the_links_to_a_clean_build_hold_when_its_path_is_not_absolute(self):
         # (from stack/, where the script goes before it looks at a path, as it does for the package)
-        _, _, libraries = self.from_the_clean_build("http", clean="../clean", STACK_DIRTY="http")
-        self.assertEqual(libraries, ["http"])
+        _, _, libraries = self.from_the_clean_build("ws", clean="../clean", STACK_DIRTY="http")
+        self.assertEqual(libraries, ["http", "ws"])
         self.assertEqual((self.out / "lib" / "json.rts").resolve(), (self.clean / "lib" / "json.rto").resolve())
 
     def test_a_library_that_the_clean_build_could_not_build_is_as_it_was_there(self):
@@ -307,8 +349,8 @@ class WhatRattleShBuilds(unittest.TestCase):
         (clean / "log" / "json.lib.log").write_text("error: no\n")
         for found in (clean / "lib").glob("json.*"):
             found.unlink()
-        result, _, libraries = self.from_the_clean_build("http", clean=clean, STACK_DIRTY="http")
-        self.assertEqual(libraries, ["http"])
+        result, _, libraries = self.from_the_clean_build("ws", clean=clean, STACK_DIRTY="http")
+        self.assertEqual(libraries, ["http", "ws"])
         self.assertIn("ERROR: json: the library does not build and is not listed: error: no", result.stdout)
         self.assertEqual(result.returncode, 1)
 
@@ -384,7 +426,7 @@ class RunPassesTheChangedFolder(unittest.TestCase):
 @unittest.skipIf(sys.platform == "win32", "the scripts run in a Unix shell")
 class RattleJudgesFirst(unittest.TestCase):
     CONTROL = ("ws", "ws/src/a.rs", "a = 1", "a = 2", "a_test")
-    CAUGHT = "ERROR: ws::tests::a_test fails and is not listed (see x)\nrattle.sh: 1 problem(s); outputs are in x\n"
+    CAUGHT = "ERROR: ws::tests::a_test fails and is not listed: panicked (see x)\nrattle.sh: 1 problem(s); outputs are in x\n"
     AS_LISTED = "rattle.sh: everything is as listed (outputs: x)\n"
 
     def setUp(self):
@@ -425,7 +467,8 @@ class RattleJudgesFirst(unittest.TestCase):
         with_rustc = ["test.sh  [1] let a = 1;", "test.sh ws [] let a = 2;"]
         for said in (self.AS_LISTED,  # the test is listed as one that fails with Rattle, or is not in its build
                      "ERROR: ws: the library does not build and is not listed: x\n",
-                     "ERROR: ws::tests::b_test fails and is not listed (see x)\n"):
+                     "ERROR: ws::tests::b_test fails and is not listed: panicked (see x)\n",
+                     "ERROR: ws::tests::a_test fails and is not listed: timed out (see x)\n"):
             self.assertEqual(self.judged(said), (None, True), said)
             self.assertEqual(self.asked[1:], with_rustc, said)
 
@@ -439,7 +482,7 @@ class RattleJudgesFirst(unittest.TestCase):
 
     def test_the_runner_reads_the_words_that_rattle_sh_says(self):
         script = (STACK / "rattle.sh").read_text()
-        self.assertIn('problem "$test fails and is not listed (', script)
+        self.assertIn('problem "$test fails and is not listed: ${line#*: } (see ', script)
         self.assertIn('problem() { echo "ERROR: $*"', script)
         self.assertIn('echo "rattle.sh: everything is as listed (', script)
         self.assertIn("../" + load_controls().HARNESS.replace(os.sep, "/"), script)

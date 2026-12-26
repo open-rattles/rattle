@@ -220,7 +220,19 @@ CONTROLS = [
                              "test_clean_code_that_rustc_does_not_build_judges_nothing")),
     # A test that fails with Rattle is not read, so rustc judges every control and the run is slower than before.
     ("../stack/controls.py", 'r"\\1 --- FAILED"', 'r"\\1 failed"',
-     "test_stack_controls", "test_a_bug_that_rattle_catches_is_never_built_with_rustc"),
+     "test_stack_controls", ("test_a_bug_that_rattle_catches_is_never_built_with_rustc",
+                             "test_a_test_that_came_to_no_verdict_catches_no_bug")),
+    # A test that never ended counts as one that saw the bug, and one that fills the memory runs on unseen (#2062).
+    ("../stack/controls.py", " - HOW_A_TEST_FAILS:", " and False:",
+     "test_stack_controls", ("test_a_test_that_came_to_no_verdict_catches_no_bug",
+                             "test_whatever_else_rattle_says_rustc_judges")),
+    ("../stack/rattle.sh", "timeout --foreground ", "timeout ",
+     "test_stack_controls", "test_a_test_runs_in_the_process_group_of_its_run"),
+    # The tests of a crate wait for each other, or a planted bug builds what nothing reads: 24 minutes for a part (#2062).
+    ("../stack/rattle.sh", '"$(jobs -rp | wc -l)" -ge "$tests_limit"', '"$(jobs -rp | wc -l)" -ge 1',
+     "test_stack_controls", "test_the_tests_of_a_crate_run_side_by_side_and_are_told_in_order"),
+    ("../stack/rattle.sh", "only_tests=$STACK_DIRTY; fi", "only_tests=; fi",
+     "test_stack_controls", "test_the_one_crate_that_changed_is_built_once_with_its_tests_and_without_its_program"),
     ("../stack/controls.py", "    return package if there else None", "    return package",
      "test_stack_controls", "test_a_package_that_is_not_there_is_an_error_not_a_run_with_rustc"),
     (ANTT, "          STACK_RATTLE: ${{ runner.temp }}/rattle/package\n", "",

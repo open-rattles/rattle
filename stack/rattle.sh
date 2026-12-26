@@ -13,7 +13,8 @@
 # proved: every build is --unproved, so run this in a sandbox and trust no result as a theorem. No Bazel and no network.
 # .github/scripts/rattle_compiler.py fetch gets the compiler that CI uses, and calls rattle-std.sh.
 # STACK_OUT names the folder for the outputs (default: a new one). STACK_JOBS (a positive integer, default 4) is how many
-# crates run their tests side by side, STACK_TEST_TIMEOUT (default 60) the seconds that one test may take.
+# crates run their tests side by side, STACK_TESTS (the same) how many tests of one crate, and STACK_TEST_TIMEOUT
+# (default 60) the seconds that one test may take.
 #
 # For each crate, in the order of test.sh: its library, then its tests, then each test in a process of its
 # own (the harness of rattle/bazel/harness, as the Bazel rule rattle_test runs it), and the programs
@@ -23,7 +24,8 @@
 # change can reach. STACK_BUILD_ONLY=1 builds every library and runs no tests and no programs (the clean build).
 # STACK_REUSE=DIR takes a library from DIR, the STACK_OUT of a clean build, unless its folder is STACK_DIRTY or it
 # depends on a rebuilt one; of the others it builds only those that the crates named on the command line use.
-# A crate named there must be rebuilt: when the change cannot reach it, the run fails instead of testing the clean
+# When that is one crate and the change is in it, it is built only with its tests, and without its program: nothing else
+# reads them. A crate named there must be rebuilt: when the change cannot reach it, the run fails instead of testing the clean
 # code. reach.sh makes that choice, for this script and for test.sh.
 # STACK_PROGRAMS names further programs to build on these libraries, as $STACK_OUT/asked/NAME (reach.sh says how); a
 # relative SOURCE is one in stack/. They are built also with STACK_BUILD_ONLY, and one that does not build is an error.
@@ -149,6 +151,11 @@ if ! [ "$jobs_limit" -gt 0 ] 2>/dev/null; then
   echo "rattle.sh: STACK_JOBS must be a positive integer" >&2
   exit 2
 fi
+tests_limit=${STACK_TESTS:-4}
+if ! [ "$tests_limit" -gt 0 ] 2>/dev/null; then
+  echo "rattle.sh: STACK_TESTS must be a positive integer" >&2
+  exit 2
+fi
 
 rattle=$package/rattle
 std=$package/std
@@ -238,6 +245,9 @@ take_clean() {
   cp "$reuse/log/$1.lib"* "$out/log/" || return
   [ "$(cat "$out/log/$1.lib")" != ok ] || ln -sf "$reuse/lib/$1".* "$out/lib/"
 }
+# The one crate that is named and holds the change of a run on a clean build: only its tests are asked for.
+only_tests=
+if [ -n "$reuse" ] && [ "$want" = " ${STACK_DIRTY:-} " ] && [ ${#asked_names[@]} -eq 0 ]; then only_tests=$STACK_DIRTY; fi
 echo "== libraries"
 for spec in "${CRATES[@]}"; do
   IFS=: read -r folder name deps <<< "$spec"
@@ -261,6 +271,7 @@ for spec in "${CRATES[@]}"; do
   # The same folder may hold links to a clean build, from a run with another change: writing through one would
   # change the clean build.
   rm -f "$out/lib/$name".rt?
+  if [ "$folder" = "$only_tests" ]; then echo ok > "$out/log/$name.lib"; echo "  $folder: built with its tests"; continue; fi
   if build_crate "$name" "$here/$folder/src/lib.rs" "$out/lib" > "$out/log/$name.lib.log" 2>&1; then
     echo ok > "$out/log/$name.lib"; echo "  $folder: ok"
   else
@@ -269,8 +280,28 @@ for spec in "${CRATES[@]}"; do
 done
 
 # ---- one crate's tests: build with --tests, list, build the harness, run each test -----------------------
+# run_test NAME ID TEST EXPECTED TEXT: one test, in a process of its own; what came of it goes to its own file
+run_test() {
+  local name=$1 id=$2 test=$3 expected=$4 text=$5 log=$out/log/$1 status=0 reason=
+  # (--foreground: in the process group of this run, so that who stops the run stops the test, and counts its memory)
+  { timeout --foreground "${STACK_TEST_TIMEOUT:-60}" "$out/programs/${name}_tests" "$id" < /dev/null > "$log.$id.out" 2>&1; } 2> /dev/null || status=$?
+  case $status in
+    50) ;;
+    132) reason=panicked ;;
+    133) reason="ran out of room" ;;
+    124) reason="timed out" ;;
+    51) reason="returned an error" ;;
+    *) reason="status $status" ;;
+  esac
+  # #[should_panic]: a panic passes, and with a text, the text has to be in the message (the text is in hexadecimal)
+  if [ "$expected" = panics ]; then
+    if [ $status = 132 ] && grep -qF -- "$(printf "$(sed 's/../\\x&/g' <<< "$text")")" "$log.$id.out"; then reason=; else reason=${reason:-"did not panic"}; fi
+  fi
+  if [ -z "$reason" ]; then echo "ok $test"; else echo "FAILED $test: $reason"; fi > "$log.$id.result"
+}
+
 run_crate() {
-  local folder=$1 name=$2 deps=$3 id test expected text status reason passed=0 failed=0
+  local folder=$1 name=$2 deps=$3 id test expected text
   local log=$out/log/$name
   [ "$(cat "$out/log/$name.lib")" = ok ] || { echo "no library" > "$log.tests"; return; }
   if ! build_crate "$name" "$here/$folder/src/lib.rs" "$out/tests" --tests > "$log.tests.log" 2>&1; then
@@ -288,23 +319,15 @@ run_crate() {
   : > "$log.results"
   while read -r id test expected text; do
     if [ "$expected" = ignored ]; then echo "ignored $test" >> "$log.results"; continue; fi
-    status=0
-    { timeout "${STACK_TEST_TIMEOUT:-60}" "$out/programs/${name}_tests" "$id" < /dev/null > "$log.$id.out" 2>&1; } 2> /dev/null || status=$?
-    reason=
-    case $status in
-      50) ;;
-      132) reason=panicked ;;
-      133) reason="ran out of room" ;;
-      124) reason="timed out" ;;
-      51) reason="returned an error" ;;
-      *) reason="status $status" ;;
-    esac
-    # #[should_panic]: a panic passes, and with a text, the text has to be in the message (the text is in hexadecimal)
-    if [ "$expected" = panics ]; then
-      if [ $status = 132 ] && grep -qF -- "$(printf "$(sed 's/../\\x&/g' <<< "$text")")" "$log.$id.out"; then reason=; else reason=${reason:-"did not panic"}; fi
-    fi
-    if [ -z "$reason" ]; then echo "ok $test" >> "$log.results"; else echo "FAILED $test: $reason" >> "$log.results"; fi
+    run_test "$name" "$id" "$test" "$expected" "$text" &
+    # Many tests wait for a clock or a socket, so they run side by side, as those of a build with rustc do.
+    while [ "$(jobs -rp | wc -l)" -ge "$tests_limit" ]; do wait -n; done
   done < "$log.list"
+  wait
+  # In the order of the list. A test that left no word is one that failed.
+  while read -r id test expected text; do
+    [ "$expected" = ignored ] || cat "$log.$id.result" 2> /dev/null || echo "FAILED $test: no word from it"
+  done < "$log.list" >> "$log.results"
   echo ran > "$log.tests"
 }
 
@@ -323,6 +346,7 @@ echo "== programs"
 for spec in "${CRATES[@]}"; do
   IFS=: read -r folder name deps <<< "$spec"
   selected "$folder" || continue
+  [ "$folder" != "$only_tests" ] || continue
   [ -f "$folder/src/main.rs" ] || continue
   [ "$(cat "$out/log/$name.lib")" = ok ] || continue
   direct="$name ${deps//,/ }"
@@ -401,7 +425,7 @@ for spec in "${CRATES[@]}"; do
     p=$(grep -c '^ok ' "$out/log/$name.results"); f=$(grep -c '^FAILED ' "$out/log/$name.results"); counts="$p/$f"
     while read -r line; do
       test=${line#FAILED }; test=${test%%: *}
-      listed "$test" "${KNOWN_TEST_FAILS[@]}" > /dev/null || problem "$test fails and is not listed (see $out/log/$name.results)"
+      listed "$test" "${KNOWN_TEST_FAILS[@]}" > /dev/null || problem "$test fails and is not listed: ${line#*: } (see $out/log/$name.results)"
     done < <(grep '^FAILED ' "$out/log/$name.results")
     for entry in "${KNOWN_TEST_FAILS[@]}"; do
       test=${entry%%|*}

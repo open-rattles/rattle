@@ -16288,9 +16288,18 @@ def output_of(command, env, most_memory=MOST_MEMORY, most_seconds=MOST_SECONDS):
             process.communicate()
 
 
+# How rattle.sh names a test that failed and that it does not list, and the reasons that are the verdict of the test.
+NOT_LISTED = r"^ERROR: \w+::(\S+) fails and is not listed: "
+HOW_A_TEST_FAILS = {"panicked", "returned an error", "did not panic"}
+
+
 def in_words_of_test_sh(said):
-    """What rattle.sh said, as test.sh says it: a test without its crate in front, and a run where all is well."""
-    said = re.sub(r"^ERROR: \w+::(\S+) fails and is not listed\b.*$", r"\1 --- FAILED", said, flags=re.M)
+    """What rattle.sh said, as test.sh says it: a test without its crate in front, and a run where all is well.
+    A test that took too long or that the system stopped ends a run of test.sh with no word on any test: then nothing
+    that rattle.sh said of a test counts."""
+    if {reason for _, reason in re.findall(NOT_LISTED + r"(.*?) \(see ", said, re.M)} - HOW_A_TEST_FAILS:
+        return said
+    said = re.sub(NOT_LISTED + r".*$", r"\1 --- FAILED", said, flags=re.M)
     return re.sub(r"^rattle\.sh: everything is as listed\b", "test result: ok", said, flags=re.M)
 
 
@@ -16447,12 +16456,15 @@ def main():
 
     def in_a_copy(control):
         work = copies.get()
+        began = time.monotonic()
         try:
-            return judge(control, work, clean, package, rustc) if package else (run(control, work, clean), True)
+            found = judge(control, work, clean, package, rustc) if package else (run(control, work, clean), True)
+            return *found, time.monotonic() - began
         finally:
             copies.put(work)
 
     bad = by_rustc = 0
+    took = {}  # crate: the seconds of each of its controls
     with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         for job in range(jobs):
             work = os.path.join(tmp, str(job), "stack")
@@ -16467,8 +16479,9 @@ def main():
         if broken:
             print("controls.py: the clean code does not build\n" + broken, file=sys.stderr)
             return 1
-        for control, (problem, with_rustc) in zip(controls, pool.map(in_a_copy, controls)):
+        for control, (problem, with_rustc, seconds) in zip(controls, pool.map(in_a_copy, controls)):
             by_rustc += with_rustc
+            took.setdefault(control[0], []).append(seconds)
             print("%s %s: %s -> %s" % ("ok  " if problem is None else "FAIL", control[1],
                                        control[3].strip() or "(deleted)", ", ".join(tests_of(control))), flush=True)
             if problem:
@@ -16478,6 +16491,9 @@ def main():
                                            " (part %d of %d)" % (part, parts) if parts > 1 else ""))
     if package:
         print("judged with Rattle: %d, with rustc: %d" % (len(controls) - by_rustc, by_rustc))
+    # Where the time went, so that the slow crate is known and not guessed.
+    for crate, each in sorted(took.items(), key=lambda pair: -sum(pair[1]))[:10]:
+        print("time: %-14s %5d s for %d controls, the longest %d s" % (crate, sum(each), len(each), max(each)))
     return 1 if bad else 0
 
 

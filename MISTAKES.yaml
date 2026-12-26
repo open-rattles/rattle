@@ -4,6 +4,9 @@ document: MISTAKES
 enforcement:
   a-check-ran-a-file-nobody-owns:
   - test:.github/scripts/test_tree_checks.py::test_every_file_a_check_runs_has_an_owner
+  a-faster-compiler-did-not-make-the-tests-faster:
+  - test:.github/scripts/test_stack_controls.py::test_the_tests_of_a_crate_run_side_by_side_and_are_told_in_order
+  - test:.github/scripts/test_stack_controls.py::test_the_one_crate_that_changed_is_built_once_with_its_tests_and_without_its_program
   a-hook-failed-without-a-name:
   - test:.github/scripts/test_pre_push_hook.py::test_a_failed_control_is_named_in_what_the_push_prints
   - test:.github/scripts/test_ci_controls.py::test_a_push_runs_the_controls_of_what_it_changes_and_the_new_rows
@@ -19,6 +22,9 @@ enforcement:
   a-run-on-a-mac-kept-a-test-slot:
   - test:.github/scripts/test_ci_slots.py::test_a_run_with_only_mac_jobs_left_takes_no_slot
   - test:.github/scripts/test_ci_slots.py::test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left
+  a-test-that-gave-no-verdict-caught-a-planted-bug:
+  - test:.github/scripts/test_stack_controls.py::test_a_test_that_came_to_no_verdict_catches_no_bug
+  - test:.github/scripts/test_stack_controls.py::test_a_test_runs_in_the_process_group_of_its_run
   a-workflow-failed-every-run-unseen:
   - test:.github/scripts/test_ci_slots.py::test_a_workflow_that_failed_every_time_is_named
   - test:.github/scripts/test_ci_slots.py::test_each_issue_is_greeted_in_its_own_line_by_a_step_of_ours
@@ -460,6 +466,10 @@ lessons:
     cause: A check of the whole tree ran a program that CODEOWNERS gave no owner, so a change of it needed no person to read it
     prevention: Every program that a check runs has an owner, held by a test over the list of checks
     guards: [.github/scripts/test_tree_checks.py in the repo checks job]
+  a-faster-compiler-did-not-make-the-tests-faster:
+    cause: 'The planted bugs went from rustc to Rattle to make a part faster, and a part still took 24 minutes: rattle.sh ran the tests of a crate one after the other, many of which wait for a clock, built the changed crate twice and linked programs that nothing reads. The time of each step had not been measured before the change.'
+    prevention: 'The tests of a crate run side by side, and a run for one planted bug builds only what judges it. controls.py prints where the time of a part went, crate by crate, so the next slow step is read and not guessed.'
+    guards: [test_stack_controls.py, its planted bugs in ci_controls.py]
   a-hook-failed-without-a-name:
     cause: 'The pre-push hook ran every planted bug, 15 minutes and more, on each push that touched one CI file, and threw the output away: a failed push named no control, so the whole run had to be made again to learn which one it was (26 Dec 2026)'
     prevention: A hook runs what the push changes and prints the last lines of what failed; the repo checks job runs all of it
@@ -480,6 +490,10 @@ lessons:
     cause: 'A run gave its test slot back while its last job waited for a Mac and took it again when the Mac started, and it kept the slot while only ci-ok was left; so on 24 Dec 2026 three runs that held no Linux machine took three of the four slots, and 15 runs waited'
     prevention: 'A run takes a slot only while a job other than ci-ok that runs on no Mac is unfinished; the admit step, the pump and the cancelling of the sweep all count with in_the_way of ci_slots.py, which reads the labels of the jobs'
     guards: [.github/scripts/test_ci_slots.py and its planted bugs in ci_controls.py in the repo checks job]
+  a-test-that-gave-no-verdict-caught-a-planted-bug:
+    cause: 'With Rattle as the judge of a planted bug, a test that ran out of time or was stopped by the system counted as a test that saw the bug, and the tests ran in process groups of their own, where the memory watch of controls.py did not see them. A reviewer found both on the pull request (26 Dec 2026, #2062).'
+    prevention: 'Only the ways in which a test itself says no (a panic, an error, no panic where one is due) count as caught; any other end leaves the judgement to rustc. A test stays in the process group of its run.'
+    guards: [test_stack_controls.py, its planted bugs in ci_controls.py]
   a-workflow-failed-every-run-unseen:
     cause: The greeting for a first issue failed on every run for days (52 failed and 48 cancelled of the last 100, none passed, read 23 Dec 2026). The action it used wanted a second message the workflow never gave, and all issues shared one waiting line so a newer issue cancelled the older one's run. Nobody saw it, because a run started by an issue or a schedule shows on no pull request and nothing counted them
     prevention: A run that no pull request shows needs its own alarm; the daily usage report now opens one issue naming each workflow that failed three or more times in a day outside pull requests without passing once, and closes it when that stops. The greeting is a plain step of ours with one line per issue
