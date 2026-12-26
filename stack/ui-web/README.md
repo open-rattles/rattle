@@ -44,6 +44,8 @@ An unchanged signal can refuse an edit even when there are no patches.
 The host reconciles the live field with its rendered default, skips
 matching values to keep the caret, and lets the IME finish composing
 before replacing a draft. Ordinary inputs keep their existing behavior.
+The code field of [`ui-primitives`](../ui-primitives/README.md) carries the
+mark too, since it refuses characters.
 
 ## Where the work happens
 
@@ -107,6 +109,7 @@ python3 -B stack/ui-web/test_work.py
 python3 -B stack/ui-web/test_motion.py
 python3 -B stack/ui-web/test_print.py
 python3 -B stack/ui-web/test_theme.py
+python3 -B stack/ui-web/test_rich_text.py
 ```
 
 The [native tests](src/tests.rs) check both frame shapes, dispatch and teardown.
@@ -160,6 +163,42 @@ define("rattle-dial", () => new WebAssembly.Instance(module).exports, {attribute
 | Dispatches each emitted event from itself, bubbling and composed | A page or another app listens as it would to any element |
 | Keeps its app when moved, stops it when removed | A move is a disconnect and a connect in one task |
 
+## Edit rich text
+
+Serve [`rich-text.js`](rich-text.js) beside `ui.js` on pages with the
+editor. [The example](examples/rich_text.rs) connects two documents to
+[a page with editing buttons](examples/rich_text.html).
+
+- Give each model an empty `<rattle-rich-text>` with its own `id`,
+  `aria-label`, and `data-on-rich-text` handler. Keep the slot childless in
+  every app view. The module manages its editable children in the light DOM.
+  The slot forwards key, pointer, mouse and focus events to the app. App
+  handlers can cancel a forwarded event to prevent its edit or shortcut.
+  Set `white-space: pre-wrap` on the editable child to display typed spaces.
+- Pass the handler's JSON string to `ui_primitives::rich_text::browser::receive`.
+  Emit its block delta as `rich-text-patch` with the slot id, directed
+  selection and undo availability. Wire `mount`'s `emit` callback to
+  `richTextOutput(root, name, detail)`, then call `startRichText(root)`
+  after mounting or hydrating. An edit within one block sends that block.
+- Use `editor.command(action, argument)` from a toolbar. It supports
+  `bold`, `italic`, `undo`, `redo`, `kind` (with `p`, `h1`–`h6`,
+  `ul` or `ol`), and `link` (a checked address, or empty to remove).
+  The slot sends `rich-text-state` with `undo` and `redo` availability.
+- In server HTML, keep the empty slot for hydration and render any read-only
+  fallback after it. A rule such as `rattle-rich-text:not(:empty) + .fallback`
+  can hide that fallback once the editor starts. For an app in an open shadow root, start the editors
+  in that root after `ui-ready` and route the emitted patches back to it.
+  Selection inside that root uses the browser's composed ranges.
+
+The editor supports typing, native caret motion and selection, Enter and
+Shift+Enter, deletion, copy, cut, and model undo and redo. It accepts a
+native correction when it can read it as a plain replacement of one text
+node. Browser paste, input methods and drag editing are pending. Paste and
+drop are blocked. Everything that arrives by composition is thrown away,
+including Chinese or Japanese input, accents by dead key (´ then e), and
+nearly all typing on Android. Wait for input method support before shipping
+the editor for those uses.
+
 ## The user's languages
 
 `ui_web::languages()` gives the browser's list, `navigator.languages`, with
@@ -180,10 +219,10 @@ so that both render the same text. The list is empty outside a browser.
 ## Follow the window's size, dark mode and less motion
 
 `ui_web::environment()` gives the window's size in CSS pixels, its color
-scheme and whether the user asked for less motion, and `ui_web::report`
-passes them to a `ui_state::window::Window`
-([`ui-state`](../ui-state/README.md)), which wakes only the readers of what
-changed:
+scheme and whether the user asked for less motion, as
+`ui_desktop::environment()` does for a native window. `ui_web::report` passes
+them to a `ui_state::window::Window` ([`ui-state`](../ui-state/README.md)),
+which wakes only the readers of what changed:
 
 ```rust
 fn first() -> State {
@@ -198,15 +237,29 @@ fn first() -> State {
 "changed" => ui_web::report(&mut state.window),
 ```
 
-The host hands the size, color scheme and motion preference over before
-`ui_start` or `ui_hydrate`, so the first frame already follows them. When the
-window resizes or either media query changes while the app runs, its root
-element gets a `window-change` event: listen with `data-on-window-change`,
-report again and read again each query whose reader woke. A woken reader is
-not subscribed until it reads again. `environment()` is `None` outside a
-browser and on a page that sent nothing valid. [The theme example](examples/theme.rs)
-follows all three. `test_theme.py` checks in Chrome or Chromium that dark and
-light, less motion and resizing change the app and its styles while it runs.
+The host hands the three over together before `ui_start` or `ui_hydrate`, so
+the first frame already follows them, and again when one of them changes. Then
+the root element gets a `window-change` event: listen with
+`data-on-window-change`, report again and read again each query whose reader
+woke. A woken reader is not subscribed until it reads again. A query sees the
+new size and the new preferences at once, never one with the old value of the
+other. [The theme example](examples/theme.rs) follows all three, and
+`test_theme.py` changes them in Chrome or Chromium while it runs.
+
+For [server HTML](#start-from-server-html), restore the server's layout first:
+the server cannot know the window. After `mount` has added its listeners and
+replayed early edits, it sends one `window-change`, and the app reports the
+browser's values. [The panes example](examples/panes.rs) corrects its layout
+in place this way, without waiting for a resize.
+
+Ship `ui.js` and the Wasm app from the same build. The host now calls
+`ui_environment` instead of `ui_window`. If a browser loads one file from
+each version, the app gets no window updates and can keep the server's
+layout even after a resize. Give both files versioned URLs and switch
+them together when deploying or rolling back.
+
+`environment()` is `None` outside a browser, and `report` then changes
+nothing.
 
 ## Run JavaScript and talk to it
 
@@ -470,7 +523,7 @@ earlier handler.
 If one handler suggests a default for a later field, a pending edit in that
 field takes priority. If a patch changes a pending field's identity or
 input handler, the host discards the old edit before rebinding the node.
-The host sends no synthetic DOM events. Passwords and other input types are excluded.
+The host sends no synthetic DOM input events. Passwords and other input types are excluded.
 
 An element with a different id is replaced. The same goes
 for a field whose name, form owner attribute or input type changed. This

@@ -4,10 +4,13 @@
 """Tests of tools/maintainer/land-queue.py: what is ready lands, and what waits holds nobody."""
 import importlib.util
 import json
+import os
 import pathlib
 import subprocess
+import tempfile
 import time
 import unittest
+from unittest import mock
 
 PATH = pathlib.Path(__file__).resolve().parents[2] / "tools/maintainer/land-queue.py"
 spec = importlib.util.spec_from_file_location("land_queue", PATH)
@@ -21,7 +24,14 @@ def pull(number=1, **other):
     return {"number": number, "title": f"change {number}", "isDraft": False, "mergeable": "MERGEABLE", "headRefOid": HEAD,
             "reviewDecision": "APPROVED", "body": "", "author": {"login": "someone"}, "labels": {"nodes": []},
             "reviews": {"nodes": [{"author": {"login": queue.OWNER}, "commit": {"oid": HEAD}}]},
-            "reviewThreads": {"pageInfo": {"hasNextPage": False}, "nodes": []}, **other}
+            "reviewThreads": {"pageInfo": {"hasNextPage": False}, "nodes": []}, "createdAt": "2026-12-01T00:00:00Z",
+            "commits": {"nodes": [{"commit": {"oid": HEAD, "status": None}}]}, **other}
+
+
+def alive(process):
+    """Whether the process still runs; one that ended and that nobody has collected yet does not."""
+    stat = subprocess.run(["ps", "-o", "stat=", "-p", str(process)], capture_output=True, text=True).stdout.strip()
+    return bool(stat) and not stat.startswith("Z")
 
 
 def check(name, conclusion="success", number=1, status="completed", app=queue.ACTIONS):
@@ -71,21 +81,99 @@ class LandQueue(unittest.TestCase):
         self.assertIn("proofs", queue.one_pass([pull()], clone, lambda head: GREEN)[0][2])
 
     def test_a_landing_that_waits_too_long_is_left_for_the_next_pass(self):
-        clone = queue.Clone("/")
-        begun = time.monotonic()
-        with self.assertRaises(subprocess.TimeoutExpired):
-            clone.run("sh", "-c", "sleep 30 & wait", limit=0.2)  # what it started ends with it, or its output stays open
-        self.assertLess(time.monotonic() - begun, 15)
-        limits = []
+        rows, limits, _ = self.stopped_landing("OPEN")
+        self.assertIn("next pass", rows[0][2])
+        self.assertEqual(limits[-1], queue.LANDING)
+
+    def test_a_stopped_command_ends_with_all_it_started(self):
+        with tempfile.TemporaryDirectory() as folder:
+            clone, begun = queue.Clone(folder), time.monotonic()
+            with self.assertRaises(subprocess.TimeoutExpired):
+                clone.run("sh", "-c", "sleep 60 & echo $! >child; wait", limit=2)
+            child = int(pathlib.Path(folder, "child").read_text())
+            try:
+                while alive(child) and time.monotonic() - begun < 20:
+                    time.sleep(0.1)
+                self.assertFalse(alive(child), "what the command started still runs")
+            finally:
+                if alive(child):
+                    os.kill(child, 9)
+
+    def test_no_command_can_hold_the_pass(self):
+        clone = queue.Clone("/", lambda *args: "[]")
+        with mock.patch.object(queue.subprocess, "Popen") as started:
+            started.return_value.__enter__.return_value.communicate.side_effect = subprocess.TimeoutExpired("git", 600)
+            with mock.patch.object(queue.os, "killpg") as killed:
+                rows = queue.one_pass([pull(1), pull(2)], clone, lambda head: GREEN)
+        self.assertEqual(["too slow" in state for *_, state in rows], [True, True])
+        self.assertEqual(killed.call_count, 2)
+        for call in started.return_value.__enter__.return_value.communicate.call_args_list:
+            self.assertEqual(call.kwargs["timeout"], queue.QUICK)
+
+    def stopped_landing(self, state, publishes=True):
+        """A landing that reaches its limit, when GitHub then says the pull request is in `state`."""
+        clone, limits, ran = queue.Clone("/", lambda *args: json.dumps({"state": state})), [], []
 
         def run(*command, limit=None, **env):
             limits.append(limit)
+            ran.append(command)
             if limit:
                 raise subprocess.TimeoutExpired(command, limit)
-            return subprocess.CompletedProcess(command, 0, "")
-        clone.run, clone.proofs = run, lambda pull, start: None
-        self.assertIn("next pass", queue.one_pass([pull()], clone, lambda head: GREEN, land=True)[0][2])
-        self.assertEqual(limits[-1], queue.LANDING)
+            return subprocess.CompletedProcess(command, int("deploy" in command[-1] and not publishes), "")
+        clone.run, clone.proofs, clone.recover = run, lambda pull, start: None, lambda: None
+        return queue.one_pass([pull()], clone, lambda head: GREEN, land=True), limits, ran
+
+    def test_a_landing_stopped_after_its_merge_still_publishes_the_site(self):
+        rows, _, ran = self.stopped_landing("MERGED")
+        self.assertEqual(rows[0][2], "LANDED")
+        self.assertEqual(ran[-1], ("bash", "tools/maintainer/deploy-site.sh"))
+        self.assertIn("did not publish", self.stopped_landing("MERGED", publishes=False)[0][0][2])
+
+    def test_a_killed_landing_leaves_nothing_in_the_way_of_the_next(self):
+        with tempfile.TemporaryDirectory() as top:
+            def git(*args, folder):
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.org", *args], cwd=folder, check=True,
+                               capture_output=True)
+            there, here = pathlib.Path(top, "there"), pathlib.Path(top, "here")
+            there.mkdir()
+            git("init", "-q", "-b", "main", folder=there)
+            (there / "text").write_text("one\n")
+            git("add", "text", folder=there)
+            git("commit", "-q", "-m", "one", folder=there)
+            git("clone", "-q", str(there), str(here), folder=top)
+            git("switch", "-q", "-c", "land-7", folder=here)
+            (here / "text").write_text("half a merge\n")
+            (here / "new").write_text("half a merge\n")
+            for lock in ("index.lock", "refs/heads/main.lock"):
+                (here / ".git" / lock).write_text("")
+            clone = queue.Clone(str(here))
+            try:
+                clone.fresh()
+            except OSError as error:
+                self.fail(f"the next pass cannot start: {error}")
+            self.assertEqual((here / "text").read_text(), "one\n")
+            self.assertFalse((here / "new").exists())
+            self.assertEqual(clone.must("git", "for-each-ref", "--format=%(refname:short)", "refs/heads"), "main")
+            (here / "mine").write_text("work\n")  # without a trace of a landing nothing is thrown away
+            clone.fresh()
+            self.assertTrue((here / "mine").exists())
+
+    def test_the_approval_of_a_commit_that_the_landing_pushed_counts(self):
+        def pushed(who, state="SUCCESS", oid=HEAD):
+            status = {"context": {"state": state, "creator": {"login": who}}}
+            return pull(reviews={"nodes": []}, commits={"nodes": [{"commit": {"oid": oid, "status": status}}]})
+        self.assertIsNone(queue.waits_for_a_person(pushed(queue.OWNER)))
+        for other in (pushed("someone-else"), pushed(queue.OWNER, "FAILURE"), pushed(queue.OWNER, oid="b" * 40),
+                      pull(reviews={"nodes": []})):
+            self.assertIn("approved this commit", queue.waits_for_a_person(other) or "")
+
+    def test_a_report_knows_main_as_it_is_now(self):
+        ran = []
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(queue, "open_pulls", return_value=[]), \
+                mock.patch.object(queue.Clone, "run", lambda clone, *command, **more: ran.append(command) or
+                                  subprocess.CompletedProcess(command, 0, "")):
+            self.assertEqual(queue.main(["--clone", folder + "/clone"]), 0)
+        self.assertEqual(ran, [("git", "fetch", "-q", "origin", "main")])
 
     def test_what_only_a_person_can_settle(self):
         thread = {"isResolved": False, "comments": {"nodes": [{"author": {"login": "asker"}}]}}
@@ -110,6 +198,14 @@ class LandQueue(unittest.TestCase):
         self.assertIn("ci-ok", queue.waits_for_ci([check("tests")]))
         self.assertIn("ci-ok", queue.waits_for_ci([check("ci-ok", app=1)]))  # another app's word counts for nothing
 
+    def test_a_check_that_neither_passed_nor_failed_by_name_is_red(self):
+        for conclusion in ("startup_failure", "action_required", "stale", "cancelled", "timed_out"):
+            self.assertIn("red: tests", queue.waits_for_ci([check("ci-ok"), check("tests", conclusion)]) or "")
+        for conclusion in queue.red_runs.PASSING:
+            self.assertIsNone(queue.waits_for_ci([check("ci-ok"), check("tests", conclusion)]))
+        for name in queue.red_runs.ADVISORY:  # it reports, and ci-ok does not ask for it either
+            self.assertIsNone(queue.waits_for_ci([check("ci-ok"), check(name, "failure")]))
+
     def test_one_pass_reads_each_pull_request_once(self):
         asked = []
 
@@ -127,6 +223,7 @@ class LandQueue(unittest.TestCase):
 
         def ask(*args):
             if args[:2] == ("run", "list"):
+                self.assertIn(">=2026-12-01T00:00:00Z", args)  # all since the pull request was opened
                 return json.dumps(runs)
             if refused and args[0] == "api":
                 raise OSError(refused)
@@ -151,6 +248,11 @@ class LandQueue(unittest.TestCase):
             said, started = self.proofs([{"displayTitle": title, "conclusion": conclusion}])
             self.assertIn(reason, said)
             self.assertEqual(started, [])
+
+    def test_a_cut_history_never_starts_a_second_run(self):
+        said, started = self.proofs([{"displayTitle": "prove stack/c at other", "conclusion": ""}] * queue.HISTORY)
+        self.assertIn("by hand", said)
+        self.assertEqual(started, [])
 
     def test_a_run_of_only_some_of_the_crates_does_not_stand_for_the_rest(self):
         for conclusion in ("", "success", "failure"):
@@ -185,6 +287,7 @@ class LandQueue(unittest.TestCase):
     def test_every_landing_goes_through_land_pr(self):
         ran = []
         clone = queue.Clone("/")
+        clone.recover = lambda: None
         clone.run = lambda *command, **env: ran.append(command) or subprocess.CompletedProcess(command, 0, "")
         self.assertIsNone(clone.land(pull(7)))
         self.assertEqual(ran[-1], ("bash", "tools/maintainer/land-pr.sh", "7", "--reviewed", HEAD))

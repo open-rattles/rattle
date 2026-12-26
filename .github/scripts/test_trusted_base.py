@@ -1,5 +1,6 @@
 """Tests for trusted_base.py: which paths are trusted, and what counts as a reason."""
 import os
+import shutil
 import unittest
 
 import trusted_base as T
@@ -211,6 +212,7 @@ class CoreSelfMerge(unittest.TestCase):
         text = (T.ROOT / ".github/workflows/trusted-base.yml").read_text()
         self.assertIn("\n  actions: read\n", text[text.index("\npermissions:"):text.index("\nconcurrency:")])
 
+    @unittest.skipUnless(shutil.which("jq") or os.environ.get("CI"), "the step needs jq")
     def test_the_pull_request_is_judged_by_the_base_branch_as_it_is_now(self):
         """GitHub's .base.sha is main at the last push, so a proof that ran from a newer main never counted."""
         import pathlib, subprocess, tempfile, textwrap
