@@ -534,7 +534,7 @@ class PassedBase(unittest.TestCase):
 def step_script(workflow, step_id):
     """The `run:` text of one step, as the runner would get it."""
     text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
-    block = re.search(rf"^      - id: {step_id}\n(?:        .*\n)*?        run: \|\n((?:(?:          .*)?\n)+)", text, re.M)[1]
+    block = re.search(rf"^      - (?:name: .*\n        )?id: {step_id}\n(?:        .*\n)*?        run: \|\n((?:(?:          .*)?\n)+)", text, re.M)[1]
     return "".join(line[10:] if line.strip() else "\n" for line in block.splitlines(keepends=True))
 
 

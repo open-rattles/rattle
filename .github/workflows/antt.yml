@@ -318,8 +318,8 @@ jobs:
           done
       # The list is in the script, which tools/check.py, the merge bot and land-pr.sh run too:
       # a new quick check is a row there, never a step here.
-      - id: tree
-        name: The quick checks of the whole tree (tree_checks.py)
+      - name: The quick checks of the whole tree (tree_checks.py)
+        id: tree
         env:
           GH_TOKEN: ${{ github.token }}   # only read, and only when rustc leaves the stack's build
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
