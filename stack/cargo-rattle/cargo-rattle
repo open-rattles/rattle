@@ -777,13 +777,24 @@ def _read_root_manifest(folder):
     die("no %s and no rattle.toml in %s" % (MANIFEST, folder))
 
 
+def _requires_problem(requires):
+    """What is wrong with `requires`, or None: it names packages, and a version of three
+    numbers for each."""
+    if type(requires) is not dict or any(type(v) is not str for v in requires.values()):
+        return "has to be an object of version texts"
+    for name, version in sorted(requires.items()):
+        if not _NAME_OK.fullmatch(name) or not _VERS.fullmatch(version):
+            return ("asks for %s %s, and has to name packages (lowercase letters and digits) "
+                    "and versions like 1.2.3" % (q(name), q(version)))
+    return None
+
+
 def _manifest_requires(manifest, where):
-    """`requires` of a manifest, as an object of version texts, or die."""
+    """`requires` of a manifest, or die."""
     requires = manifest.get("requires")
-    if requires is not None and (
-            type(requires) is not dict
-            or any(type(v) is not str for v in requires.values())):
-        die("`requires` of %s has to be an object of version texts" % where)
+    problem = None if requires is None else _requires_problem(requires)
+    if problem:
+        die("`requires` of %s %s" % (where, problem))
     return requires
 
 
@@ -1228,9 +1239,9 @@ def _nodes(loaded, problems):
         if manifest is not None:
             crates = sorted(manifest["crates"]) if type(manifest.get("crates")) is dict else []
             requires = manifest.get("requires") or {}
-            if type(requires) is not dict or any(type(v) is not str for v in requires.values()):
-                problems.append({"package": name, "message": "`requires` is not an object "
-                                 "of version texts"})
+            problem = _requires_problem(requires)
+            if problem:
+                problems.append({"package": name, "message": "`requires` " + problem})
                 requires = {}
             deps = _edges(requires, loaded)
         info.update(crates=crates, dependencies=deps)
@@ -1246,9 +1257,10 @@ def _direct_edges(data, package, names, loaded, where):
     if requires is None:
         return [{"name": n, "req": None, "found": True, "compatible": None}
                 for n in sorted(names)]
-    if type(requires) is dict and all(type(v) is str for v in requires.values()):
-        return _edges(requires, loaded)
-    die("`requires` of %s has to be an object of version texts" % where)
+    problem = _requires_problem(requires)
+    if problem:
+        die("`requires` of %s %s" % (where, problem))
+    return _edges(requires, loaded)
 
 
 def read_graph(folder, *archives):
@@ -5116,10 +5128,10 @@ def _release(file, vers):
 
 def _record_requires(record, name):
     requires = record.get("requires", {})
-    if type(requires) is not dict or any(
-            type(k) is not str or type(v) is not str for k, v in requires.items()):
-        raise Refusal("index-invalid", "the index has `requires` of %s %s that is not an "
-                      "object of version texts" % (name, q(record.get("vers"))))
+    problem = _requires_problem(requires)
+    if problem:
+        raise Refusal("index-invalid", "`requires` of %s %s in the index %s"
+                      % (name, q(record.get("vers")), problem))
     return requires
 
 
