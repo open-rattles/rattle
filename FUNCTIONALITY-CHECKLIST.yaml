@@ -319,8 +319,8 @@ rows:
     area: compiler
     feature: "A stack overflow prints a message instead of a bare trap"
     rust: "thread main has overflowed its stack"
-    openrattle: "No"
-    issue: 126
+    openrattle: "Others"
+    reason: "No write before the trap can be proved to come back, so the runtime stays silent (RFC 1309). `cargo rattle run`, `test` and `bench` say after the program what a trap without a panic message probably means."
   - id: compiler-large-returns
     area: compiler
     feature: "Large return values as cheap as in Rust"
