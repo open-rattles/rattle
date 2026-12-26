@@ -58,7 +58,8 @@ class Scope(unittest.TestCase):
 
     def test_shared_files_and_the_runner_run_everything(self):
         for f in ("stack/test.sh", "stack/controls.py", "stack/rattle.sh", "stack/assets/x.css",
-                  ".github/workflows/antt.yml", ".github/scripts/stack_scope.py", ".github/scripts/stack_browser.py"):
+                  ".github/workflows/antt.yml", ".github/scripts/stack_scope.py", ".github/scripts/stack_browser.py",
+                  ".github/scripts/rattle_compiler.py", ".github/rattle-compiler.json", "rattle/bazel/harness/plain.rt"):
             self.assertIsNone(S.scope(["stack/log/src/lib.rs", f], GRAPH), f)
 
     def test_every_real_control_is_in_scope_when_its_planted_file_changes(self):
@@ -210,11 +211,11 @@ class Browser(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
-    def test_main_prints_the_four_outputs(self):
+    def test_main_prints_the_five_outputs(self):
         out = subprocess.run([sys.executable, "-B", str(ROOT / ".github/scripts/stack_scope.py"), "--all"],
                              input="", capture_output=True, text=True, check=True).stdout
         total = len(S.load_controls(ROOT / "stack/controls.py"))
-        self.assertEqual(out, f"stack_crates=\nstack_controls=true\nstack_parts={S.parts(total)}\n".replace(" ", "")
+        self.assertEqual(out, f"stack_crates=\nstack_planted=\nstack_controls=true\nstack_parts={S.parts(total)}\n".replace(" ", "")
                          + "stack_browser=\n", "a browser test runs, but Rattle has no target for the browser")
 
     def test_no_browser_test_runs_before_rattle_builds_for_the_browser(self):
@@ -231,7 +232,7 @@ class Workflow(unittest.TestCase):
         self.assertIn("          stack/test.sh $CRATES\n", job)
         self.assertNotIn("continue-on-error", job)
         # A new compiler, or a new way to fetch it, is tried on the stack by the pull request that brings it.
-        self.assertIn(r"rattle_compiler)\.py$|\.github/rattle-compiler\.json$)')", text)
+        self.assertIn(r"rattle_compiler)\.py$|\.github/rattle-compiler\.json$|rattle/bazel/harness/)')", text)
         self.assertRegex(text.split("\n  ci-ok:\n")[1], r"needs: \[.*\bstack-rattle\b.*\]")
 
     def test_antt_yml_feeds_the_stack_job_from_the_scope(self):
@@ -240,6 +241,8 @@ class Workflow(unittest.TestCase):
         self.assertIn("part: ${{ fromJSON(needs.changes.outputs.stack_parts) }}", job)
         self.assertIn("if: needs.changes.outputs.stack_controls == 'true'", job)
         self.assertRegex(job, r'controls\.py --shard "[^"]+" \$CRATES')
+        crates = re.findall(r"CRATES: \$\{\{ needs\.changes\.outputs\.(\w+) \}\}", job)
+        self.assertEqual(crates, ["stack_planted", "stack_crates"], "the planted bugs, then every test in scope")
         self.assertRegex(job, r"if: \$\{\{ !cancelled\(\) && strategy\.job-index == 0 && "
                               r"needs\.changes\.outputs\.stack_browser != '' \}\}\n"
                               r"\s+env:\n\s+TESTS: \$\{\{ needs\.changes\.outputs\.stack_browser \}\}\n")

@@ -28,10 +28,10 @@ still waits to start.
                judged by what it changes from that commit, so a push that
                leaves antt/ and stack/ alone starts none of their jobs.
   passed-merges WORKFLOW BASE
-               print MERGE:TESTED for each merge on main since BASE whose
-               pull request passed WORKFLOW: TESTED is the tree which that
-               run tested, or the merge itself when the merge queue tested
-               it. stack_scope.py leaves out the planted bugs those runs caught.
+               print BASE:TESTED for each merge on main since BASE whose
+               pull request passed WORKFLOW: the commit of main which that
+               run started from, and the tree which it tested (the merge
+               itself when the merge queue tested it). stack_scope.py leaves out the planted bugs those runs caught.
 
 Run by .github/workflows/ci-sweep.yml and antt.yml from a checkout of main,
 with GITHUB_TOKEN in GH_TOKEN. It reads runs and pull requests as API data
@@ -55,8 +55,8 @@ from pathlib import Path
 # started": a run goes back to queued each time its next job waits for a
 # runner, so only its jobs tell (see started()).
 ACTIVE = ("queued", "in_progress", "pending", "requested", "waiting")
-TESTED_ON = re.compile(r" \[on main at ([0-9a-f]{40})\]$")  # the run-name of antt.yml
-MAX_MERGES = 40  # passed-merges asks GitHub twice for each
+TESTED_AS = re.compile(r" \[tested as ([0-9a-f]{40})\]$")  # the run-name of antt.yml
+MAX_MERGES = 40  # passed-merges asks GitHub up to three times for each
 PULL_REF = re.compile(r"^refs/pull/\d+/(head|merge)$")
 GC_YAML = Path(__file__).resolve().parents[2] / "GC.yaml"
 
@@ -198,14 +198,14 @@ def passed_base(runs, repo, jobs_of):
     return sha if said == "green" else None
 
 
-def passed_merges(log, runs_of, merged_tree):
-    """[(merge, what was tested)] for the merges whose pull request's run was green.
+def passed_merges(log, runs_of, tested_as):
+    """[(base, what was tested)] for the merges whose pull request's run was green.
 
     log: lines `COMMIT PARENT...` of main; runs_of(sha) lists the finished green runs on a commit.
     Only a run of a pull request or of the merge queue counts: that is what let it merge.
-    A pull request is tested merged into the main of its day, which its run's name holds
-    (antt.yml, run-name): merged_tree(base, head) is that tree, or None. A run without the
-    name counts with the head alone, which can only leave more to run.
+    A pull request is tested merged into the main of its day, and its run's name holds that
+    merge (antt.yml, run-name): tested_as(commit, head) is the main and the tree of it, or None.
+    Where that is not known the run counts for nothing: which crates it tested is a guess then.
     """
     out = []
     for line in log.splitlines():
@@ -217,8 +217,10 @@ def passed_merges(log, runs_of, merged_tree):
                         and run.get("conclusion") == "success" and run.get("head_sha") == tested), None)
             if run is None:
                 continue
-            base = TESTED_ON.search(run.get("display_title") or "") if event == "pull_request" else None
-            out.append((merge, base and merged_tree(base[1], tested) or tested))
+            name = TESTED_AS.search(run.get("display_title") or "")
+            pair = (parents[0], merge) if event == "merge_group" else name and tested_as(name[1], tested)
+            if pair:
+                out.append(pair)
             break
     return out
 
@@ -229,6 +231,16 @@ def merged_tree(base, head):
         return None
     done = subprocess.run(["git", "merge-tree", "--write-tree", "--no-messages", base, head], capture_output=True, text=True)
     return done.stdout.split()[0] if done.returncode == 0 else None
+
+
+def tested_as(repo, commit, head, api):
+    """(the commit of main, the tree) of the merge that GitHub made of a pull request for its test; None when unsure."""
+    said = api(f"repos/{repo}/commits/{commit}", check=False) or {}
+    parents = [parent["sha"] for parent in said.get("parents", [])]
+    if len(parents) != 2 or parents[1] != head:
+        return None
+    tree = merged_tree(parents[0], head)
+    return (parents[0], tree) if tree and tree == said["commit"]["tree"]["sha"] else None
 
 
 # ---------- the API ----------
@@ -367,10 +379,10 @@ def main(argv):
     if len(argv) == 4 and argv[1] == "passed-merges":
         merges = subprocess.run(["git", "log", "--first-parent", "--merges", f"--max-count={MAX_MERGES}", "--format=%H %P",
                                  f"{argv[3]}..HEAD"], check=True, capture_output=True, text=True).stdout
-        for merge, tested in passed_merges(merges, lambda sha: (gh(
+        for base, tested in passed_merges(merges, lambda sha: (gh(
                 f"repos/{repo}/actions/workflows/{argv[2]}/runs?head_sha={sha}&status=success&per_page=20",
-                check=False) or {}).get("workflow_runs", []), merged_tree):
-            print(f"{merge}:{tested}")
+                check=False) or {}).get("workflow_runs", []), lambda commit, head: tested_as(repo, commit, head, gh)):
+            print(f"{base}:{tested}")
         return 0
     sys.exit(__doc__)
 

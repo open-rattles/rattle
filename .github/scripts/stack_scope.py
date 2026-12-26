@@ -19,16 +19,17 @@ judged the same way, by what main changed since its last green run; after a red
 run, and in the whole run that main-whole.yml asks for once a day, every control
 runs (--all). A push to main leaves out what a merged pull request's own green
 run already caught, where the crate, all it builds on and its controls are the
-same on main as in that run (--passed, from ci_queue.py). cargo-rattle/ and stack/README.md are read by no control.
+same on main as in that run (--passed, from ci_queue.py); their tests still run. cargo-rattle/ and stack/README.md are read by no control.
 
 The browser tests (stack_browser.py) follow the same rule: one runs when the
 change reaches its own crate or a crate that it builds. They are found by what
 they say, not listed, so a new one cannot be forgotten. None runs while the
 compiler has no target for the browser (the row BROWSER of rattle-compiler.json).
 
-    git diff --name-only --no-renames BASE HEAD | stack_scope.py [--all] [--base BASE] [--passed MERGE:TESTED ...]
-prints four lines for $GITHUB_OUTPUT:
-    stack_crates=NAMES     space separated; empty means every crate
+    git diff --name-only --no-renames BASE HEAD | stack_scope.py [--all] [--base BASE] [--passed BASE:TESTED ...]
+prints five lines for $GITHUB_OUTPUT:
+    stack_crates=NAMES     whose tests run, space separated; empty means every crate
+    stack_planted=NAMES    those whose controls run: without what --passed leaves out
     stack_controls=true    false when no control is in scope (the tests still run)
     stack_parts=[1,2,...]  the matrix
     stack_browser=TESTS    space separated, below stack/; empty means none
@@ -47,7 +48,10 @@ ROOT = Path(__file__).resolve().parents[2]
 # A part of 300 controls takes about 3 minutes, inside the job's timeout (#748).
 PER_PART = 300
 # Files outside stack/ that decide how the controls run: changing one runs them all.
-RUNS_ALL = {".github/workflows/antt.yml", ".github/scripts/stack_scope.py", ".github/scripts/stack_browser.py"}
+RUNS_ALL = {".github/workflows/antt.yml", ".github/scripts/stack_scope.py", ".github/scripts/stack_browser.py",
+            ".github/scripts/rattle_compiler.py", ".github/rattle-compiler.json"}
+# The program that runs each test (rattle.sh): what another one said of a planted bug is no proof either.
+HARNESS = "rattle/bazel/harness/"
 # In stack/, but no crate builds or reads them, so no control can notice them.
 # `stack/db-proofs/` is a standalone Bazel crate checked by `crypto-proofs.yml`.
 NO_CONTROL = ("stack/cargo-rattle/", "stack/db-proofs/", "stack/README.md")
@@ -146,7 +150,7 @@ def scope(files, graph, shared=None):
     shared = shared or {}
     changed, own = set(), set()
     for f in files:
-        if f in RUNS_ALL:
+        if f in RUNS_ALL or f.startswith(HARNESS):
             return None
         if not f.startswith("stack/") or f.startswith(NO_CONTROL):
             continue
@@ -184,16 +188,16 @@ def reach_between(old, new, graph):
 def proved(passed, graph, reach=reach_between):
     """The crates whose controls a merged pull request's green run has caught as they are now.
 
-    passed: [(merge, tested)], a merge on main and the commit or tree whose run was green. That run
-    covered what the merge changes. What differs between that and HEAD, and all that is
+    passed: [(base, tested)], the commit of main that a green run started from and the commit or tree
+    that it tested. The run covered what differs between the two, whatever the merge changed in the end. What differs between that and HEAD, and all that is
     built on it, does not count: there only a new run can tell.
     """
     out = set()
-    for merge, tested in passed:
+    for base, tested in passed:
         try:
-            ran, differs = reach(f"{merge}^1", merge, graph), reach(tested, "HEAD", graph)
+            ran, differs = reach(base, tested, graph), reach(tested, "HEAD", graph)
         except (OSError, subprocess.SubprocessError) as e:  # nothing is known of it: its crates run
-            print(f"stack_scope.py: {merge} proves nothing: {e}", file=sys.stderr)
+            print(f"stack_scope.py: {tested} proves nothing: {e}", file=sys.stderr)
             continue
         if differs is not None:
             out |= (set(graph) if ran is None else ran) - differs
@@ -244,12 +248,14 @@ def main(argv):
     everything = "--all" in argv[1:]
     passed = [pair.split(":") for pair in argv[argv.index("--passed") + 1:]] if "--passed" in argv else []
     done = proved(passed, graph)
-    names, run, parts = plan(files, graph, per_crate, everything, shared=shared, done=done)
+    names, _, _ = plan(files, graph, per_crate, everything, shared=shared)
+    planted, run, parts = plan(files, graph, per_crate, everything, shared=shared, done=done)
     if done:
         print(f"stack_scope.py: controls that a merged pull request's green run caught: {' '.join(sorted(done))}", file=sys.stderr)
     rows = json.loads((ROOT / ".github/rattle-compiler.json").read_text(encoding="utf-8"))["targets"]
     browser = [] if browser_waits(rows) else browser_plan(files, graph, browser_tests(ROOT / "stack", graph), everything, shared)
     print(f"stack_crates={' '.join(names)}")
+    print(f"stack_planted={' '.join(planted)}")
     print(f"stack_controls={'true' if run else 'false'}")
     print(f"stack_parts=[{','.join(map(str, parts))}]")
     print(f"stack_browser={' '.join(browser)}")

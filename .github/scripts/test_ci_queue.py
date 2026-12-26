@@ -520,27 +520,39 @@ class PassedBase(unittest.TestCase):
 
 class PassedMerges(unittest.TestCase):
     def runs(self, **events):
-        return lambda sha: [{"head_sha": sha, "event": e, "conclusion": "success"} for e in events.get(sha, ())]
+        return lambda sha: [{"head_sha": sha, "event": e, "conclusion": "success",
+                             "display_title": "T [tested as %s]" % ("a" * 40)} for e in events.get(sha, ())]
 
     def test_only_the_run_that_let_a_merge_in_counts(self):
         log = "m1 m0 p1\nm2 m1 p2\nm3 m2 p3\nc4 m3\n"
         runs = self.runs(p1=["pull_request"], p2=["workflow_dispatch", "push"], m3=["merge_group"], c4=["push"])
-        self.assertEqual(Q.passed_merges(log, runs, None), [("m1", "p1"), ("m3", "m3")])
+        self.assertEqual(Q.passed_merges(log, runs, lambda commit, head: ("m0", head)), [("m0", "p1"), ("m2", "m3")])
 
     def test_a_pull_request_counts_as_it_was_merged_for_its_test(self):
         name = re.search(r"(?m)^run-name: .\$\{\{ github.event_name == 'pull_request' && format\('(.*)', "
-                         r"github.event.pull_request.title, github.event.pull_request.base.sha\) \|\| '' \}\}.$",
+                         r"github.event.pull_request.title, github.sha\) \|\| '' \}\}.$",
                          (WORKFLOWS / "antt.yml").read_text(encoding="utf-8"))[1]
-        base = "ab" * 20
+        test = "ab" * 20
 
-        def tested(title, tree):
+        def tested(title, as_what):
             run = {"head_sha": "p1", "event": "pull_request", "conclusion": "success", "display_title": title}
-            return Q.passed_merges("m1 m0 p1", lambda sha: [run] if sha == "p1" else [], tree)
+            return Q.passed_merges("m1 m0 p1", lambda sha: [run] if sha == "p1" else [], as_what)
 
-        self.assertEqual(tested(name.format("A title", base), lambda *of: "/".join(of)), [("m1", base + "/p1")])
-        # Without a base, or with one that main does not hold, the head alone counts.
-        self.assertEqual(tested("A title", None), [("m1", "p1")])
-        self.assertEqual(tested(name.format("A title", base), lambda *of: None), [("m1", "p1")])
+        self.assertEqual(tested(name.format("A title", test), lambda *of: of), [(test, "p1")])
+        # Where it is not known what was tested, the run counts for nothing: not for its head either.
+        self.assertEqual(tested("A title", None), [])
+        self.assertEqual(tested(name.format("A title", test), lambda *of: None), [])
+
+    def test_the_tested_merge_counts_only_when_it_is_the_one_that_git_makes(self):
+        def asked(*parents, tree="t1", made="t1"):
+            said = {"parents": [{"sha": p} for p in parents], "commit": {"tree": {"sha": tree}}}
+            with mock.patch.object(Q, "merged_tree", lambda base, head: made):
+                return Q.tested_as("o/r", "c1", "p1", lambda path, check: said if path == "repos/o/r/commits/c1" else None)
+
+        self.assertEqual(asked("b1", "p1"), ("b1", "t1"))
+        for unsure in (asked("b1", "p2"), asked("p1"), asked("b1", "p1", tree="t2"), asked("b1", "p1", made=None),
+                       Q.tested_as("o/r", "c1", "p1", lambda path, check: None)):
+            self.assertIsNone(unsure)
 
     def test_a_run_that_was_not_green_or_of_another_commit_proves_nothing(self):
         for run in ({"head_sha": "p1", "conclusion": "failure"}, {"head_sha": "p0", "conclusion": "success"}):
@@ -575,7 +587,8 @@ class WhatAPushToMainStarts(unittest.TestCase):
         self.first = self.commit({"antt/a.rs": "1", "stack/s.rs": "1", "docs/d.md": "1",
                                   ".github/scripts/ci_queue.py": STUB, ".gitignore": "run.sh\nout\n",
                                   ".github/scripts/stack_scope.py": (HERE / "stack_scope.py").read_text(),
-                                  "stack/test.sh": STACK_TEST_SH, "stack/controls.py": STACK_CONTROLS})
+                                  "stack/test.sh": STACK_TEST_SH, "stack/controls.py": STACK_CONTROLS,
+                                  ".github/rattle-compiler.json": '{"targets": [{"name": "browser-wasm32", "state": "required"}]}'})
 
     def git(self, *args):
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
@@ -598,13 +611,13 @@ class WhatAPushToMainStarts(unittest.TestCase):
         env.update(EVENT=event, REF=ref, BASE=base, HEAD=head, WHOLE=whole, GITHUB_OUTPUT=str(out))
         if passed:
             env["STUB_BASE"] = passed
-        env["STUB_MERGES"] = "\n".join(f"{merge}:{tested}" for merge, tested in merges)
+        env["STUB_MERGES"] = "\n".join(f"{base}:{tested}" for base, tested in merges)
         subprocess.run(["bash", "-e", "run.sh"], cwd=self.dir, env=env, check=True, capture_output=True)
         self.all = dict(line.split("=", 1) for line in out.read_text().splitlines())
         return {k: v for k, v in self.all.items() if k in ("antt", "stack")}
 
     def scope(self):
-        return self.all["stack_crates"], self.all["stack_controls"], self.all["stack_parts"]
+        return self.all["stack_planted"], self.all["stack_controls"], self.all["stack_parts"]
 
     def test_a_pull_request_runs_only_the_controls_its_crates_can_break(self):
         self.git("checkout", "-q", "-b", "topic")
@@ -674,19 +687,19 @@ class WhatAPushToMainStarts(unittest.TestCase):
         self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
 
     def merged(self, files, start="main"):
-        """Merge a branch that changes these files; (the merge, the branch's head)."""
+        """Merge a branch that changes these files; (where its run started, the branch's head)."""
         self.git("checkout", "-q", "-B", "topic", start)
         head = self.commit(files)
         self.git("checkout", "-q", "main")
         self.git("merge", "-q", "--no-ff", "-m", "m", "topic")
-        return self.git("rev-parse", "HEAD"), head
+        return self.git("merge-base", "HEAD^1", head), head
 
     def test_main_plants_no_bug_again_that_a_merged_pull_request_caught(self):
         one = self.merged({"stack/a/x.rs": "2"})
         self.outputs(passed=self.first, merges=[one])
         self.assertEqual(self.scope(), ("", "false", "[1]"))
         # The tests themselves still run on main; only the planted bugs are left out.
-        self.assertEqual(self.all["stack"], "true")
+        self.assertEqual((self.all["stack"], self.all["stack_crates"]), ("true", "a b"))
         two = self.merged({"stack/c/y.rs": "2"}, start=self.first)
         self.outputs(passed=self.first, merges=[one, two])
         self.assertEqual(self.scope(), ("", "false", "[1]"))
@@ -703,13 +716,14 @@ class WhatAPushToMainStarts(unittest.TestCase):
 
     def test_what_changed_beside_the_tested_commit_is_planted_again(self):
         one = self.merged({"stack/b/x.rs": "2"})
+        after = self.git("rev-parse", "HEAD")
         two = self.merged({"stack/a/x.rs": "2"}, start=self.first)
         # b builds on a: neither run saw b's change on top of a's.
         self.outputs(passed=self.first, merges=[one, two])
         self.assertEqual(self.scope(), ("b", "true", "[1]"))
         # The run of a, merged into a main that held b's change, saw both.
-        tree = self.git("merge-tree", "--write-tree", "--no-messages", one[0], two[1])
-        self.outputs(passed=self.first, merges=[one, (two[0], tree)])
+        tree = self.git("merge-tree", "--write-tree", "--no-messages", after, two[1])
+        self.outputs(passed=self.first, merges=[one, (after, tree)])
         self.assertEqual(self.scope(), ("", "false", "[1]"))
         # A control that main gained since, and a runner that main changed since.
         control = STACK_CONTROLS.replace('("a", "a/x.rs")', '("a", "a/y.rs")')
@@ -719,6 +733,26 @@ class WhatAPushToMainStarts(unittest.TestCase):
         self.commit({"stack/controls.py": control + "PER_RUN = 1\n"})
         self.outputs(passed=self.first, merges=[one, two])
         self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
+
+    def test_what_the_merge_changes_and_the_run_did_not_is_planted(self):
+        # The branch brings a change that main has too, so its run plants nothing of it. Main takes its own back,
+        # and then the merge brings the change in.
+        start = self.commit({"stack/a/x.rs": "1"})
+        held = self.commit({"stack/a/x.rs": "2"})
+        self.commit({"stack/a/x.rs": "1"})
+        _, head = self.merged({"stack/a/x.rs": "2", "docs/d.md": "2"}, start=start)
+        tree = self.git("merge-tree", "--write-tree", "--no-messages", held, head)
+        self.outputs(passed=start, merges=[(held, tree)])
+        self.assertEqual(self.scope(), ("a b", "true", "[1]"))
+
+    def test_another_compiler_or_harness_plants_everything_again(self):
+        one = self.merged({"stack/a/x.rs": "2"})
+        for judge in (".github/rattle-compiler.json", "rattle/bazel/harness/plain.rt"):
+            before = self.git("rev-parse", "HEAD")
+            self.commit({judge: "{\"targets\": []}"})
+            self.assertEqual(self.outputs(passed=self.first, merges=[one])["stack"], "true")
+            self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"), judge)
+            self.git("reset", "-q", "--hard", before)
 
     def test_a_merge_that_git_does_not_know_proves_nothing(self):
         self.merged({"stack/a/x.rs": "2"})

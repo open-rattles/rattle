@@ -7,6 +7,9 @@ enforcement:
   a-faster-compiler-did-not-make-the-tests-faster:
   - test:.github/scripts/test_stack_controls.py::test_the_tests_of_a_crate_run_side_by_side_and_are_told_in_order
   - test:.github/scripts/test_stack_controls.py::test_the_one_crate_that_changed_is_built_once_with_its_tests_and_without_its_program
+  a-green-run-counted-for-what-it-never-tested:
+  - .github/scripts/test_ci_queue.py:test_what_the_merge_changes_and_the_run_did_not_is_planted
+  - .github/scripts/test_ci_queue.py:test_a_pull_request_counts_as_it_was_merged_for_its_test
   a-hook-failed-without-a-name:
   - test:.github/scripts/test_pre_push_hook.py::test_a_push_runs_no_test_that_the_whole_check_runs
   - test:.github/scripts/test_ci_controls.py::test_a_push_runs_the_controls_of_what_it_changes_and_the_new_rows
@@ -480,6 +483,10 @@ lessons:
     cause: 'The planted bugs went from rustc to Rattle to make a part faster, and a part still took 24 minutes: rattle.sh ran the tests of a crate one after the other, many of which wait for a clock, built the changed crate twice and linked programs that nothing reads. The time of each step had not been measured before the change.'
     prevention: 'The tests of a crate run side by side, and a run for one planted bug builds only what judges it. controls.py prints where the time of a part went, crate by crate, so the next slow step is read and not guessed.'
     guards: [test_stack_controls.py, its planted bugs in ci_controls.py]
+  a-green-run-counted-for-what-it-never-tested:
+    cause: 'main left out the planted bugs that a merged pull request''s run had caught, and took what the merge changed for what that run had tested (#2067). A change that both main and the branch held, and that main then took back, came in with the merge untested; and where the tested merge was not known, the head of the branch stood in for it'
+    prevention: 'what a run proved is read from the two commits it compared, the main it started from and the merge that GitHub made for it; where either is not known, or the compiler or harness changed since, the run counts for nothing'
+    guards: [test_ci_queue.py in the repo checks job]
   a-hook-failed-without-a-name:
     cause: 'The pre-push hook ran every planted bug, 15 minutes and more, on each push that touched one CI file, and threw the output away: a failed push named no control, so the whole run had to be made again to learn which one it was (26 Dec 2026)'
     prevention: A hook takes seconds and runs no test that the whole check runs too; tools/check.py shows each failure at the end, and the repo checks job runs all of it again

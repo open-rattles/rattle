@@ -91,7 +91,7 @@ CONTROLS = [
      'run: stack/fetch.sh "$RUNNER_TEMP/rattle"\n      # Nothing is proved here.',
      "test_rattle_compiler", "test_the_job_gets_its_compiler_here_and_nowhere_else"),
     # A pull request that moves the pin does not try the new compiler on the stack.
-    (ANTT, "|\\.github/rattle-compiler\\.json$)')", ")')",
+    (ANTT, "|\\.github/rattle-compiler\\.json$|", "|",
      "test_stack_scope", "test_a_stack_change_must_build_and_pass_with_rattle_before_it_merges"),
     # Our own reminder mentions the holder, and GitHub lists that under their name: no claim ever lapses.
     ("scripts/stale_claims.py", 'elif kind in ("referenced", "cross-referenced"):', 'elif kind != "commented":',
@@ -185,7 +185,7 @@ CONTROLS = [
      "test_unsafe_owners", "test_what_cannot_be_followed_fails"),
     # A control whose bug fills the memory took the CI machine with it, and its log (HTTP/3, 23 Dec 2026).
     ("../stack/controls.py", "int(rss) * 1024 for", "int(rss) for",
-     "test_stack_controls", "test_a_program_that_fills_the_memory_is_stopped"),
+     "test_stack_controls", ("test_a_program_that_fills_the_memory_is_stopped", "test_programs_that_fill_the_memory_together_are_stopped")),
     # A bug that no test sees passes.
     ("../stack/controls.py", 'return "undetected: every test passed" if built', "return None if built",
      "test_stack_controls", "test_a_bug_that_no_test_notices_is_not_caught"),
@@ -346,7 +346,7 @@ CONTROLS = [
      "test_stack_scope", ("test_the_browser_tests_are_found_by_what_they_say",
                           "test_no_script_that_speaks_of_chrome_is_overlooked")),
     # A changed runner of the browser tests is not tried out by its own pull request.
-    ("scripts/stack_scope.py", ', ".github/scripts/stack_browser.py"}', "}",
+    ("scripts/stack_scope.py", ', ".github/scripts/stack_browser.py",', ",",
      "test_stack_scope", "test_shared_files_and_the_runner_run_everything"),
     (ANTT, "stack_(scope|browser)", "stack_(scope)",
      "test_ci_queue", "test_a_pull_request_opens_a_browser_only_for_the_crates_it_reaches"),
@@ -356,7 +356,8 @@ CONTROLS = [
      """          printf '%s\\n' "$files" | python3 -B .github/scripts/stack_scope.py --base "$BASE" $all >> "$GITHUB_OUTPUT"\n""",
      "test_ci_queue", ("test_a_merge_that_git_does_not_know_proves_nothing", "test_a_push_to_main_runs_only_its_scope",
                        "test_main_plants_no_bug_again_that_a_merged_pull_request_caught",
-                       "test_what_changed_beside_the_tested_commit_is_planted_again")),
+                       "test_what_changed_beside_the_tested_commit_is_planted_again",
+                       "test_what_the_merge_changes_and_the_run_did_not_is_planted")),
     # Main plants again every bug that the merged pull requests' own runs caught.
     (ANTT, 'ci_queue.py passed-merges antt.yml "$BASE") || passed=', 'ci_queue.py passed-merges antt.yml "$BASE" > /dev/null) || passed=',
      "test_ci_queue", ("test_main_plants_no_bug_again_that_a_merged_pull_request_caught",
@@ -368,8 +369,35 @@ CONTROLS = [
     ("scripts/ci_queue.py", 'for run in runs_of(tested) if run.get("event") == event\n                        and run', 'for run in runs_of(tested) if run',
      "test_ci_queue", "test_only_the_run_that_let_a_merge_in_counts"),
     # The run no longer says which main it was tested on, so everything that landed beside it is planted again.
-    (ANTT, "[on main at {1}]", "[{1}]",
+    (ANTT, "[tested as {1}]", "[{1}]",
      "test_ci_queue", "test_a_pull_request_counts_as_it_was_merged_for_its_test"),
+    # The run of a pull request counts for its head where nobody knows what was tested, so what main misses is skipped.
+    ("scripts/ci_queue.py", "name and tested_as(name[1], tested)", "(name and tested_as(name[1], tested) or (parents[0], tested))",
+     "test_ci_queue", "test_a_pull_request_counts_as_it_was_merged_for_its_test"),
+    # The merge of another push of the branch stands in for the one that this run tested.
+    ("scripts/ci_queue.py", "if len(parents) != 2 or parents[1] != head:", "if len(parents) != 2:",
+     "test_ci_queue", "test_the_tested_merge_counts_only_when_it_is_the_one_that_git_makes"),
+    # What the merge changed counts as tested, though the pull request's run started from another main.
+    ("scripts/stack_scope.py", "reach(base, tested, graph)", 'reach(f"{base}^1", tested, graph)',
+     "test_ci_queue", ("test_main_plants_no_bug_again_that_a_merged_pull_request_caught",
+                       "test_what_changed_beside_the_tested_commit_is_planted_again",
+                       "test_what_the_merge_changes_and_the_run_did_not_is_planted")),
+    # Another compiler, or another program that runs the tests, is believed on the word of the one before.
+    ("scripts/stack_scope.py", ".github/rattle-compiler.json\"}", "\"}",
+     "test_ci_queue", "test_another_compiler_or_harness_plants_everything_again"),
+    ("scripts/stack_scope.py", " or f.startswith(HARNESS)", "",
+     "test_ci_queue", "test_another_compiler_or_harness_plants_everything_again"),
+    # The tests of a crate are left out on main together with its planted bugs.
+    ("scripts/stack_scope.py", "names, _, _ = plan(files, graph, per_crate, everything, shared=shared)",
+     "names, _, _ = plan(files, graph, per_crate, everything, shared=shared, done=done)",
+     "test_ci_queue", "test_main_plants_no_bug_again_that_a_merged_pull_request_caught"),
+    # Four tests side by side fill the machine, each of them within the limit.
+    ("../stack/controls.py", "return sum(int(rss) * 1024 for pgid, rss in rows if int(pgid) == group)",
+     "return max([int(rss) * 1024 for pgid, rss in rows if int(pgid) == group], default=0)",
+     "test_stack_controls", "test_programs_that_fill_the_memory_together_are_stopped"),
+    # The second try reads what the first said of a test.
+    ("../stack/controls.py", "            shutil.rmtree(out, ignore_errors=True)  # (nothing that the try before said may count)\n", "",
+     "test_stack_controls", "test_a_second_try_sees_nothing_of_the_first"),
     # The run of a day is judged by its files like any other, so nothing ever runs every planted bug.
     (ANTT, '          if [ "$WHOLE" = true ]; then everything; fi\n', "",
      "test_ci_queue", ("test_a_run_asked_to_be_whole_runs_everything",
@@ -515,7 +543,7 @@ CONTROLS = [
      "test_proved_text", "test_a_changed_line_is_named"),
     # Browser tests are planned before Rattle builds for the browser.
     ("scripts/stack_scope.py", '    browser = [] if browser_waits(rows) else ', "    browser = ",
-     "test_stack_scope", "test_main_prints_the_four_outputs"),
+     "test_stack_scope", "test_main_prints_the_five_outputs"),
     # Bazel builds with rustc again in a file that the list does not name.
     ("scripts/rustc_uses.py", "elif path not in BAZEL_ANTT:", 'elif path not in BAZEL_ANTT and ".bazel" not in path:',
      "test_rustc_uses", "test_a_bazel_file_loads_the_rust_rules_only_if_it_is_listed"),

@@ -1,9 +1,9 @@
 # CI for AnTT, stack/ and the repository's own checks, on free GitHub-hosted runners (public repo: no cost).
 # The full Rattle bootstrap needs 32 GiB and 4-6 hours on 12 cores, which a free runner cannot give, so it is not here.
 name: antt
-# A pull request's run says which main it was merged into for the test, so that main
+# A pull request's run says which merge GitHub made of it for the test, so that main
 # knows what that run proved (ci_queue.py passed-merges). Other runs keep GitHub's name.
-run-name: "${{ github.event_name == 'pull_request' && format('{0} [on main at {1}]', github.event.pull_request.title, github.event.pull_request.base.sha) || '' }}"
+run-name: "${{ github.event_name == 'pull_request' && format('{0} [tested as {1}]', github.event.pull_request.title, github.sha) || '' }}"
 
 on:
   push:
@@ -51,6 +51,7 @@ jobs:
       stack: ${{ steps.diff.outputs.stack }}
       # Which crates' negative controls run, on how many parts, and which browser tests (stack_scope.py).
       stack_crates: ${{ steps.diff.outputs.stack_crates }}
+      stack_planted: ${{ steps.diff.outputs.stack_planted }}
       stack_controls: ${{ steps.diff.outputs.stack_controls }}
       stack_parts: ${{ steps.diff.outputs.stack_parts }}
       stack_browser: ${{ steps.diff.outputs.stack_browser }}
@@ -141,9 +142,9 @@ jobs:
           fi
           {
             echo "antt=$(touches '^(antt/|\.github/workflows/antt\.yml$|\.github/scripts/(antt_std_check|first_proof)\.py$)')"
-            echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/(stack_(scope|browser)|rattle_compiler)\.py$|\.github/rattle-compiler\.json$)')"
+            echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/(stack_(scope|browser)|rattle_compiler)\.py$|\.github/rattle-compiler\.json$|rattle/bazel/harness/)')"
           } >> "$GITHUB_OUTPUT"
-          # shellcheck disable=SC2086 # each word of passed is one merge
+          # shellcheck disable=SC2086 # each word of passed is one green run
           # Only the controls that these files can break: for a pull request its own
           # change, for main what it changed since its last green run. Every control
           # ran on each push to main, three machine-hours a merge, to test again what
@@ -228,7 +229,7 @@ jobs:
         if: needs.changes.outputs.stack_controls == 'true'
         env:
           # Empty means every crate; crate folder names never hold a space.
-          CRATES: ${{ needs.changes.outputs.stack_crates }}
+          CRATES: ${{ needs.changes.outputs.stack_planted }}
           STACK_RATTLE: ${{ runner.temp }}/rattle/package
         run: |
           # shellcheck disable=SC2086 # CRATES is split into words on purpose

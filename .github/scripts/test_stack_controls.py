@@ -415,6 +415,25 @@ class StopsTestsThatRunAway(unittest.TestCase):
         code = "import time; held = b'x' * (200 << 20); time.sleep(60)"
         self.assertEqual(self.stopped_by(code, most_memory=100 << 20, most_seconds=30), "TooMuchMemory")
 
+    def test_programs_that_fill_the_memory_together_are_stopped(self):
+        code = ("import subprocess, sys, time; held = b'x' * (70 << 20); "
+                "again = sys.argv[1:] or subprocess.Popen([sys.executable, '-c', sys.orig_argv[2], 'last']); time.sleep(60)")
+        self.assertEqual(self.stopped_by(code, most_memory=130 << 20, most_seconds=30), "TooMuchMemory")
+
+    def test_a_second_try_sees_nothing_of_the_first(self):
+        module, seen = load_controls(), []
+
+        def tries(command, env):
+            seen.append(os.path.exists(env["STACK_OUT"]))
+            os.makedirs(env["STACK_OUT"], exist_ok=True)
+            raise subprocess.TimeoutExpired(command, 1)
+
+        module.output_of = tries
+        with tempfile.TemporaryDirectory() as work:
+            Path(work, "a.rs").write_text("let a = 1;")
+            module.run(("ui", "a.rs", "a = 1", "a = 2", "a_test"), work, "/clean", "/package")
+        self.assertEqual(seen, [False, False])
+
     def test_a_program_that_takes_too_long_is_stopped_with_what_it_started(self):
         with tempfile.TemporaryDirectory() as work:
             ended = Path(work, "ended")
@@ -435,7 +454,7 @@ class StopsTestsThatRunAway(unittest.TestCase):
             source.write_text("let a = 1;")
             said = module.run(("ui", "a.rs", "a = 1", "a = 2", "a_test"), work, "/clean", "/package")
             self.assertEqual(source.read_text(), "let a = 1;")
-        self.assertEqual(said, "errored: a program of the tests took more than 3 GB of memory")
+        self.assertEqual(said, "errored: the tests took more than 3 GB of memory")
 
 
 if __name__ == "__main__":

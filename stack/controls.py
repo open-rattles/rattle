@@ -16319,7 +16319,8 @@ HOW_A_TEST_FAILS = {"panicked", "returned an error", "did not panic"}
 
 def failures(log):
     """The (module, test) pairs that LOG, what rattle.sh said, reports as failed. A test that took too long or that the
-    system stopped gave no verdict, and then nothing that the run said of a test counts."""
+    system stopped gave no verdict, and then nothing that the run said of a test counts. (One that rattle.sh lists is
+    not seen here: no control names it, and some of them never end.)"""
     found = re.findall(NOT_LISTED, log, re.M)
     if {reason for _, reason in found} - HOW_A_TEST_FAILS:
         return []
@@ -16327,7 +16328,8 @@ def failures(log):
     return [(name[1] or "", name[2]) for name in named if name]
 
 
-# What one program of a control's tests may hold in memory, and how long the
+# What the programs of a control's tests may hold in memory together, as they run
+# side by side, and how long the
 # tests may take. A bug can take a limit away, and then a test fills the memory:
 # a CI machine has 16 GB for four controls, and when that is gone the machine
 # stops answering and its log is lost, so nobody learns which bug it was.
@@ -16339,16 +16341,16 @@ class TooMuchMemory(Exception):
     pass
 
 
-def largest_in(group):
-    """The most memory that one process of a process group holds, in bytes."""
+def memory_of(group):
+    """The memory that the processes of a process group hold together, in bytes."""
     listed = subprocess.run(["ps", "-axo", "pgid=,rss="], capture_output=True, text=True).stdout
     rows = [line.split() for line in listed.splitlines()]
-    return max([int(rss) * 1024 for pgid, rss in rows if int(pgid) == group], default=0)
+    return sum(int(rss) * 1024 for pgid, rss in rows if int(pgid) == group)
 
 
 def output_of(command, env, most_memory=MOST_MEMORY, most_seconds=MOST_SECONDS):
     """What a command prints. It is stopped, with every program it started,
-    when one of them takes too much memory or the whole takes too long."""
+    when they take too much memory or too long."""
     started = time.monotonic()
     process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                text=True, start_new_session=True)
@@ -16358,7 +16360,7 @@ def output_of(command, env, most_memory=MOST_MEMORY, most_seconds=MOST_SECONDS):
                 out, err = process.communicate(timeout=0.25)
                 return out + err
             except subprocess.TimeoutExpired:
-                if largest_in(process.pid) > most_memory:
+                if memory_of(process.pid) > most_memory:
                     raise TooMuchMemory() from None
                 if time.monotonic() - started > most_seconds:
                     raise
@@ -16400,16 +16402,16 @@ def run(control, work, clean, package):
     with open(source, "w") as f:
         f.write(text.replace(old, new))
     out = os.path.join(work, ".out")
-    shutil.rmtree(out, ignore_errors=True)
     try:
         for last in (False, True):
+            shutil.rmtree(out, ignore_errors=True)  # (nothing that the try before said may count)
             try:
                 log = output_of(
                     [os.path.join(work, "rattle.sh"), package, crate],
                     dict(os.environ, STACK_OUT=out, STACK_REUSE=clean, STACK_DIRTY=path.split("/")[0]))
                 break
             except TooMuchMemory:
-                return "errored: a program of the tests took more than %d GB of memory" % (MOST_MEMORY >> 30)
+                return "errored: the tests took more than %d GB of memory" % (MOST_MEMORY >> 30)
             except subprocess.TimeoutExpired:
                 # One more try, for a busy runner; then it counts as a failure, and the other controls still run.
                 if last:
