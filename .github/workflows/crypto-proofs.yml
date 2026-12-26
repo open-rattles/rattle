@@ -110,12 +110,14 @@ jobs:
         run: grep -q avx2 /proc/cpuinfo || { echo "::error::this runner lacks the AVX2 rattle/README.md requires"; exit 1; }
       - uses: bazelbuild/setup-bazelisk@b39c379c82683a5f25d34f0d062761f62693e0b2 # v3.0.0
       # Before the compiler: once build/rattle is on disk, rattle/** hashes differently.
+      # A run on main saves this cache, right after the proofs of stack/crypto. Other runs only read it.
       - name: Restore the Bazel disk cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: disk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bazel-disk-cache
-          key: crypto-disk-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**', 'stack/crypto/**', 'stack/db-proofs/**', 'stack/playground/examples/**') }}
-          restore-keys: crypto-disk-${{ runner.os }}-
+          key: crypto-proofs-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**', 'stack/crypto/**', 'stack/db-proofs/**', 'stack/playground/examples/**') }}
+          restore-keys: crypto-proofs-${{ runner.os }}-
       - name: Name the compiler's sources
         id: sources
         run: python3 -B .github/scripts/compiler_key.py >> "$GITHUB_OUTPUT"
@@ -208,6 +210,12 @@ jobs:
           done
           echo "::error::failed with an earlier compiler. If this commit's own compiler is needed, start bootstrap.yml by hand on the branch, then crypto-proofs.yml, then run this job again"
           exit 1
+      - name: Save the Bazel disk cache, on main only
+        if: github.ref == 'refs/heads/main' && steps.disk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bazel-disk-cache
+          key: ${{ steps.disk.outputs.cache-primary-key }}
       # Skipped when a run started by hand has checked this commit with its own compiler (the step above):
       # the cached one refuses these too, and #1577 could never pass (26 Dec 2026).
       - name: Check stack/db-proofs
