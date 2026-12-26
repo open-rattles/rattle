@@ -24,21 +24,29 @@ import argparse
 import fcntl
 import json
 import os
+import pathlib
 import re
 import shlex
 import signal
 import subprocess
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / ".github/scripts"))
+import red_runs  # noqa: E402
+
 REPO = "openrattleorg/rattle"
 OWNER = "noler-projects"
 ACTIONS = 15368  # the GitHub Actions app
+APPROVAL = "owner-approved"  # the status by which land-pr.sh records the owner's word on a commit that it pushed
 LANDING = 20 * 60  # seconds one landing may take; land-pr.sh itself would wait hours for a check
+QUICK = 10 * 60  # seconds any other command may take, so that none of them holds the pass
+HISTORY = 1000  # proof runs in one answer; GitHub gives no more
 PARKED = {"hold", "do-not-merge", "blocked"}
 QUESTION = """query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequests(states: OPEN, first: 25, after: $after) {
     pageInfo { hasNextPage endCursor }
-    nodes { number title isDraft mergeable headRefOid reviewDecision body
+    nodes { number title isDraft mergeable headRefOid reviewDecision body createdAt
+      commits(last: 1) { nodes { commit { oid status { context(name: "owner-approved") { state creator { login } } } } } }
       author { login } labels(first: 20) { nodes { name } }
       reviews(last: 60, states: APPROVED) { nodes { author { login } commit { oid } } }
       reviewThreads(first: 100) { pageInfo { hasNextPage }
@@ -78,6 +86,21 @@ def login(node):
     return (node.get("author") or {}).get("login", "ghost")
 
 
+def approved(pull):
+    """Whether the owner's account said yes to exactly this commit: in a review, or in the status that land-pr.sh sets.
+
+    A landing that had to push made a new commit, which no review names.
+    """
+    head = pull["headRefOid"]
+    if any(login(review) == OWNER and (review["commit"] or {}).get("oid") == head for review in pull["reviews"]["nodes"]):
+        return True
+    for node in pull["commits"]["nodes"]:
+        status = (node["commit"]["status"] or {}).get("context") or {}
+        if node["commit"]["oid"] == head and status.get("state") == "SUCCESS":
+            return (status.get("creator") or {}).get("login") == OWNER
+    return False
+
+
 def waits_for_a_person(pull):
     """What only a person can settle, or None."""
     if pull["isDraft"]:
@@ -89,9 +112,7 @@ def waits_for_a_person(pull):
         return "conflict: main has to be merged in"
     if pull["reviewDecision"] == "CHANGES_REQUESTED":
         return "person: a request for changes stands"
-    head = pull["headRefOid"]
-    if login(pull) != OWNER and not any(login(review) == OWNER and (review["commit"] or {}).get("oid") == head
-                                        for review in pull["reviews"]["nodes"]):
+    if login(pull) != OWNER and not approved(pull):
         return "person: nobody has approved this commit for the owner"
     threads = pull["reviewThreads"]
     asking = [login((thread["comments"]["nodes"] or [{}])[0]) for thread in threads["nodes"] if not thread["isResolved"]]
@@ -109,9 +130,10 @@ def waits_for_ci(runs):
     """
     newest = {}
     for run in sorted(runs, key=lambda run: run["id"]):
-        if run["app"]["id"] == ACTIONS and run["name"] != "trusted-base":
+        if run["app"]["id"] == ACTIONS and run["name"] not in {"trusted-base", *red_runs.ADVISORY}:
             newest[run["name"]] = run
-    red = sorted(name for name, run in newest.items() if run["conclusion"] in ("failure", "timed_out", "cancelled"))
+    red = sorted(name for name, run in newest.items() 
+                 if run["status"] == "completed" and run["conclusion"] not in red_runs.PASSING)
     if red:
         return f"ci: red: {', '.join(red[:3])}" + (f" and {len(red) - 3} more" if len(red) > 3 else "")
     going = [name for name, run in newest.items() if run["status"] != "completed"]
@@ -133,25 +155,48 @@ class Clone:
     def __init__(self, folder, ask=gh):
         self.folder, self.ask = folder, ask
 
-    def run(self, *command, limit=None, **env):
+    def run(self, *command, limit=QUICK, **env):
         """The command's end and all it said. After `limit` seconds it is stopped with everything it started."""
         with subprocess.Popen(command, cwd=self.folder, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              env={**os.environ, **env}, start_new_session=limit is not None) as going:
+                              env={**os.environ, **env}, start_new_session=True) as going:
             try:
                 said, _ = going.communicate(timeout=limit)
-            except subprocess.TimeoutExpired:
+            except BaseException:  # the limit, or a person who stops the pass
                 os.killpg(going.pid, signal.SIGKILL)
                 raise
         return subprocess.CompletedProcess(command, going.returncode, said)
 
+    def must(self, *command, **more):
+        done = self.run(*command, **more)
+        if done.returncode:
+            raise OSError(f"{' '.join(command)}: {done.stdout.strip()}")
+        return done.stdout.strip()
+
+    def recover(self):
+        """Undo what a killed landing left half done: git's locks, and a tree between two branches.
+
+        Only where a landing was: on a land-N branch, or behind a lock. The caller holds the clone's lock, and
+        a landing is killed with all it started, so no git still writes here.
+        """
+        git = pathlib.Path(self.must("git", "rev-parse", "--absolute-git-dir"))
+        locks = [*git.glob("*.lock"), *(git / "refs").rglob("*.lock")]
+        if not locks and not self.must("git", "branch", "--show-current").startswith("land-"):
+            return
+        for lock in locks:
+            lock.unlink(missing_ok=True)
+        self.must("git", "reset", "-q", "--hard")  # ends a merge that was under way, too
+        self.must("git", "clean", "-qfd")
+
+    def base(self):
+        """main as GitHub has it now: a proof that ran from a newer main than this clone knows would not count."""
+        self.must("git", "fetch", "-q", "origin", "main")
+
     def fresh(self):
         """main as it is now, with nothing left of a landing that was stopped. The caller holds the lock."""
-        self.run("git", "merge", "--abort")
-        for command in (("git", "fetch", "-q", "origin", "main"), ("git", "switch", "-q", "main"),
-                        ("git", "merge", "-q", "--ff-only", "origin/main")):
-            done = self.run(*command)
-            if done.returncode:
-                raise OSError(done.stdout.strip())
+        self.recover()
+        self.base()
+        self.must("git", "switch", "-q", "main")
+        self.must("git", "merge", "-q", "--ff-only", "origin/main")
         for branch in self.run("git", "for-each-ref", "--format=%(refname:short)", "refs/heads/land-*").stdout.split():
             self.run("git", "branch", "-qD", branch)
 
@@ -171,8 +216,9 @@ class Clone:
         starts = [line for line in lines if START.fullmatch(line)]
         if not starts:
             return f"proofs: {(lines or ['no answer'])[0][:200]}"
-        known = json.loads(self.ask("run", "list", "-R", REPO, "--workflow", "prove-crates.yml", "-L", "200",
-                                    "--json", "displayTitle,conclusion"))
+        # Every run since the pull request was opened, for a commit of it can have no earlier one.
+        known = json.loads(self.ask("run", "list", "-R", REPO, "--workflow", "prove-crates.yml", "-L", str(HISTORY),
+                                    "--created", f">={pull['createdAt']}", "--json", "displayTitle,conclusion"))
         newest = {}  # crate: how its newest proof run at this commit ended; "" while it goes on
         for run in known:
             title = run["displayTitle"]
@@ -186,6 +232,8 @@ class Clone:
                 wanted.append(line)
             else:
                 met.update("going" if end == "" else "passed" if end == "success" else "failed" for end in ends)
+        if wanted and len(known) >= HISTORY:
+            return "proofs: more runs than one answer lists, so one may have run already; start it by hand"
         if wanted and not start:
             return f"proofs: {len(wanted)} proof run(s) to start"
         for line in (*(line for line in lines if wanted and BRANCH.fullmatch(line)), *wanted):
@@ -205,11 +253,26 @@ class Clone:
     def land(self, pull):
         """One landing, by land-pr.sh alone. None when it merged. One that still waits is left for the next pass."""
         self.fresh()
-        done = self.run("bash", "tools/maintainer/land-pr.sh", str(pull["number"]), "--reviewed", pull["headRefOid"],
+        try:
+            done = self.run("bash", "tools/maintainer/land-pr.sh", str(pull["number"]), "--reviewed", pull["headRefOid"],
                             limit=LANDING)
+        except subprocess.TimeoutExpired:
+            if json.loads(self.ask("pr", "view", str(pull["number"]), "-R", REPO, "--json", "state"))["state"] != "MERGED":
+                raise
+            return self.publish()
         if done.returncode == 0:
             return None
         return "not landed: " + (done.stdout.strip().splitlines() or ["no output"])[-1][:300]
+
+
+    def publish(self):
+        """The web page once more, after a landing that merged and was stopped before its end. No later pass sees it."""
+        failed = "LANDED, but the site did not publish; run tools/maintainer/deploy-site.sh"
+        try:
+            self.fresh()
+            return failed if self.run("bash", "tools/maintainer/deploy-site.sh").returncode else None
+        except (OSError, subprocess.SubprocessError):
+            return failed
 
 
 def one_pass(pulls, clone, checks=checks, land=False):
@@ -220,8 +283,8 @@ def one_pass(pulls, clone, checks=checks, land=False):
             state = waits_for_a_person(pull) or waits_for_ci(checks(pull["headRefOid"]))
             if state is None:
                 state = clone.proofs(pull, start=land) or ((clone.land(pull) or "LANDED") if land else "ready")
-        except subprocess.TimeoutExpired:
-            state = "ci: a check took too long; the next pass goes on"
+        except subprocess.TimeoutExpired as late:
+            state = f"too slow: stopped after {late.timeout:.0f} seconds; the next pass goes on"
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             state = f"unread: {error}"
         rows.append((pull["number"], pull["title"], state))
@@ -244,8 +307,11 @@ def main(argv):
             print("land-queue: another landing has the clone; the next pass goes on")
             return 0
         clone = Clone(folder)
-        if args.land:
-            clone.fresh()
+        try:
+            clone.fresh() if args.land else clone.base()
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"land-queue: the clone cannot be used: {error}")
+            return 1
         pulls = [pull for pull in open_pulls() if not args.numbers or pull["number"] in args.numbers]
         one_pass(pulls, clone, land=args.land)
     return 0

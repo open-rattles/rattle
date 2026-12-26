@@ -104,6 +104,23 @@ class Verdict(unittest.TestCase):
         self.assertEqual(ci_ok.main(["a" * 40, "--wait"], lambda *_: [check("failure")], rerun=again.append), 1)
         self.assertEqual(len(again), 1)
 
+    def test_an_old_red_run_beside_a_green_one_judges_again(self):
+        """GitHub counts the last run of every check suite, so one from before the approval refused the merge (HTTP 405)."""
+        def of(suite, conclusion, number, status="completed"):
+            return {**check(conclusion, status, number, name="trusted-base"), "check_suite": {"id": suite}}
+        ask = ["a" * 40, "--check", "trusted-base", "--rerun", "--wait"]
+        for end, code in (("success", 0), ("failure", 1)):
+            old, cut, green = of(1, "failure", 1), of(2, "cancelled", 2), of(3, "success", 3)
+            answers = [[old, cut, green], [of(1, None, 4, "queued"), cut, green], [of(1, "success", 4), cut, green],
+                       [of(1, "success", 4), of(2, None, 5, "queued"), green], [of(1, "success", 4), of(2, end, 5), green]]
+            again = []
+            got = ci_ok.main(ask, lambda *_: answers.pop(0) if answers else self.fail("it asks for ever"), lambda _: None,
+                             rerun=again.append)
+            self.assertEqual((got, again), (code, [old, cut]), end)
+        again = []
+        self.assertEqual(ci_ok.main(ask[:3] + ask[4:], lambda *_: [old, cut, green], rerun=again.append), 0)
+        self.assertEqual(again, [])  # without --rerun nothing is started
+
     def test_an_answer_github_did_not_give_is_no_pass(self):
         def down(*_):
             raise OSError("no network")
