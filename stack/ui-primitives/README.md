@@ -139,8 +139,10 @@ blocks with `block_html` and send them with the model selection.
 
 The same browser bridge passes HTML and plain text to the model's paste
 readers and tracks input-method drafts in the model. Committing a draft
-records one undo step. Browser drop inserts at the pointed-to caret.
-Lists have one level.
+records one undo step. If an app sends undo while a draft is open, the
+bridge finishes the draft before choosing what to undo. Redo also finishes
+the draft. A changed draft replaces the old redo history.
+Browser drop inserts at the pointed-to caret. Lists have one level.
 
 ## Right to left
 
