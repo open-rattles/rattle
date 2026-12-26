@@ -1,6 +1,6 @@
 # http
 
-HTTP/1.1 for the Rattle back end, with no I/O: read a request head from bytes, write a response to bytes, and route a method and path to a handler. The [`server`](../server/README.md) crate owns the socket and calls this one. Tracking: [#69](https://github.com/openrattleorg/rattle/issues/69).
+HTTP/1.1 for the Rattle back end, with no I/O: read a request head from bytes, write a response to bytes, and route a method and path to a handler. The [`server`](../server/README.md) crate owns the socket and calls this one. Issue: [#69](https://github.com/openrattleorg/rattle/issues/69).
 
 | Module | What it does |
 |---|---|

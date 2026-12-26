@@ -28,6 +28,7 @@ scripts:
   functionality_checklist.py: Keeps FUNCTIONALITY-CHECKLIST.yaml honest.
   indexnow.py: Tells search engines which site pages changed.
   keep_both.py: Lets a landing keep both of two rows added at the same place of a list; a changed row waits for a person.
+  kept_soundness.py: Keeps what a maintainer checked in the text of the weekly upstream pull request when a refresh writes it again.
   md_links.py: Fails a link, in a Markdown file or a root YAML document, to a repo file or heading that is not there.
   mistakes.py: Fails a MISTAKES.yaml lesson whose guard does not exist.
   model_declaration.py: Fails an AI disclosure that does not name the harness and the exact model.
@@ -35,7 +36,7 @@ scripts:
   model_hardware.py: Runs single instructions on this processor and on the Lean model of it, and needs a wrong rule planted in the model to be found (model-hardware.yml).
   naming.py: Enforces NAMING.yaml (Rust or plain names only).
   outside_projects.py: Builds public projects with the last compiler and the new one before a release, and holds it when one is worse (outside-projects.yml).
-  plan.py: Fails a second order of work, and an open row, goal or chore left on a closed issue.
+  plan.py: Fails a second order of work, and an open row, goal, chore or ruling left on a closed issue; once a day also a sentence that says not yet because of one, release notes that are not the tags, and a chore that is done.
   landing_proofs.py: Says which crates' proofs a pull request needs before it lands, which of them have passed, and which are due on main at night.
   nightly.py: Keeps one issue for each scheduled workflow while its newest run on main is red, and tells a long daily job whether main has a commit it has not passed on (nightly.yml).
   no_secrets.py: Refuses a change that adds a key, token or key file.
@@ -48,7 +49,7 @@ scripts:
   redtest_checklist.py: Writes or checks REDTEST-CHECKLIST.yaml.
   red_runs.py: Says which runs of the workflows beside ci-ok's are red or still going at a pull request's newest commit, and so hold its merge.
   review_hold.py: Says which requests for changes still hold a pull request, whoever wrote it and however it is merged.
-  root_yaml.py: Fails a root YAML document that repeats a key or an id, or lacks a field its row_shapes names, and a folder with no lane in AUDIT.yaml.
+  root_yaml.py: Fails a root YAML document that repeats a key or an id, or lacks a field its row_shapes names, a ruling whose status nothing backs, and a folder with no lane in AUDIT.yaml.
   same_bytes.py: Compares the compilers that two bootstraps of one commit made, for the weekly build from source.
   rustc_uses.py: Lets the calls of rustc and cargo outside antt/ only become fewer, keeps the list of where each runs (.github/rustc-places.json), and lets rustc leave the stack's build only with proof.
   site_assets.py: Versions stylesheet and script links by content hash.

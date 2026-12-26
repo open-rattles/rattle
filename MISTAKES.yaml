@@ -7,8 +7,14 @@ enforcement:
   a-hook-failed-without-a-name:
   - test:.github/scripts/test_pre_push_hook.py::test_a_failed_control_is_named_in_what_the_push_prints
   - test:.github/scripts/test_ci_controls.py::test_a_push_runs_the_controls_of_what_it_changes_and_the_new_rows
+  a-log-typed-by-hand-stopped-after-a-day:
+  - test:.github/scripts/test_plan.py::test_the_release_notes_are_the_tags
+  - gate:.github/scripts/floor_docs.py
   a-new-field-missed-a-test-that-only-an-on-demand-run-compiles:
   - test:rattle/compiler/backend/tests/pause/src/tests.rt::flat_pauses
+  a-not-yet-sentence-outlived-its-issue:
+  - test:.github/scripts/test_plan.py::test_a_sentence_that_waits_on_a_closed_issue_is_found
+  - workflow:.github/workflows/plan-drift.yml::Nothing open points at a closed issue (.github/scripts/plan.py)
   a-proof-not-tried-was-called-failed:
   - test:.github/scripts/test_prove_crates.py::test_a_program_is_proved_by_its_verdict
   - test:.github/scripts/test_prove_crates.py::test_a_proof_that_was_not_tried_is_not_called_failed
@@ -16,6 +22,11 @@ enforcement:
   a-proof-was-judged-by-an-old-main:
   - test:.github/scripts/test_trusted_base.py::test_the_pull_request_is_judged_by_the_base_branch_as_it_is_now
   - gate:.github/scripts/ci_controls.py
+  a-rule-rested-on-a-step-that-is-skipped:
+  - test:.github/scripts/test_floor_docs.py::test_a_rule_held_only_by_a_step_that_needs_a_secret_is_refused
+  a-ruling-waited-without-an-issue:
+  - test:.github/scripts/test_root_yaml.py::test_a_ruling_that_waits_names_its_issue
+  - test:.github/scripts/test_root_yaml.py::test_an_implemented_ruling_names_a_check_that_exists
   a-run-on-a-mac-kept-a-test-slot:
   - test:.github/scripts/test_ci_slots.py::test_a_run_with_only_mac_jobs_left_takes_no_slot
   - test:.github/scripts/test_ci_slots.py::test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left
@@ -114,6 +125,9 @@ enforcement:
   - test:.github/scripts/test_workflow_limits.py::test_a_missing_codeql_workflow_is_refused
   - test:.github/scripts/test_workflow_limits.py::test_codeql_on_pull_requests_is_refused
   - workflow:.github/workflows/codeql.yml::analyze (${{ matrix.language }})
+  commands-of-a-document-ran-beside-a-token:
+  - test:.github/scripts/test_plan.py::test_a_command_of_the_tree_runs_where_no_token_is
+  - test:.github/scripts/test_plan.py::test_the_words_of_the_probes_say_only_which_items_pass
   common-feature-shown-as-only-one-has-it:
   - test:.github/scripts/test_support_matrix.py::test_sign_in_is_its_own_table_with_a_row_for_each_provider
   deadline-missed-by-a-rounding-error:
@@ -473,10 +487,18 @@ lessons:
     cause: 'The pre-push hook ran every planted bug, 15 minutes and more, on each push that touched one CI file, and threw the output away: a failed push named no control, so the whole run had to be made again to learn which one it was (26 Dec 2026)'
     prevention: A hook runs what the push changes and prints the last lines of what failed; the repo checks job runs all of it
     guards: [.github/scripts/test_pre_push_hook.py, .github/scripts/test_ci_controls.py, its planted bug in ci_controls.py]
+  a-log-typed-by-hand-stopped-after-a-day:
+    cause: 'FIXLOG.yaml was filled by hand on 20 Dec 2026 and never again, RELEASE_NOTES.yaml had two entries for tags that do not exist, and MYTHOS-QUESTIONS.yaml never had a row. A reader could not tell an empty log from a forgotten one.'
+    prevention: 'No list repeats by hand what git or GitHub already knows. FIXLOG.yaml says how to ask the history, the release notes are compared with the tags, and a retired document cannot come back.'
+    guards: ['plan.py --tags in plan-drift.yml; RETIRED in floor_docs.py']
   a-new-field-missed-a-test-that-only-an-on-demand-run-compiles:
     cause: '#1949 added a field to the options of the passes. One test crate built the struct field by field, and only the on-demand bootstrap run compiles it, so main carried the error from 25 Dec 2026 and every later bootstrap proof failed after hours on it (#1670)'
     prevention: A test that builds an options struct names only the fields it sets and takes the rest from the usual value (..Options::usual()), so a new field reaches it
     guards: [rattle/compiler/backend/tests/pause/src/tests.rt]
+  a-not-yet-sentence-outlived-its-issue:
+    cause: 'Documents said that something was still to come and gave an issue as the reason, and nothing read those sentences when the issue closed. On 26 Dec 2026 stack/log still said that stack/ had no random source, 24 crates said that a closed issue tracked them, and CONTRIBUTING.yaml named a closed issue for the landing gate.'
+    prevention: 'A README names its issue with the word Issue, which stays true. A sentence that says not yet, until or tracked in and names an issue is read every day against the issues that are closed.'
+    guards: ['plan.py --issues in plan-drift.yml, which opens one issue that lists the sentences and closes itself']
   a-proof-not-tried-was-called-failed:
     cause: prove_crates.py gave every crate to a theorem_test, which takes only a library, so Bazel stopped at the program compiler/cli/verified before it proved anything, and the report said that its proof had failed (24 Dec 2026)
     prevention: Call a proof failed only when a step of that crate's own proof failed, and everything else that stops the build not tried, with Bazel's reason; prove a program by its verdict
@@ -485,6 +507,14 @@ lessons:
     cause: 'trusted-base read the base commit from the pull request, where GitHub keeps main as it was at the last push. A proof run counts only if its scripts are an ancestor of that commit, so a proof started from a newer main never counted, and the check stayed red however often it ran again (26 Dec 2026, #1890)'
     prevention: A check that judges by the base branch asks for the branch as it is now, never for the commit that the pull request remembers
     guards: [.github/scripts/test_trusted_base.py, its planted bug in ci_controls.py]
+  a-rule-rested-on-a-step-that-is-skipped:
+    cause: 'OPERATIONS.yaml named as the only check of a rule a workflow step that needs a secret. The secret is not set, so the step published nothing and was green on every run.'
+    prevention: 'A rule needs at least one check that runs without a secret.'
+    guards: ['floor_docs.py on every pull request']
+  a-ruling-waited-without-an-issue:
+    cause: 'Seven rulings in OPTIMIZE.yaml said pending-implementation and named no issue. Four of them had landed or were overtaken and still said pending, and what the finished ones named as their check was a sentence that no script could look up.'
+    prevention: 'A ruling that waits names its open issue, and a finished one names checks that exist, in the form MISTAKES.yaml uses.'
+    guards: ['root_yaml.py on every pull request; plan.py says when the issue of a waiting ruling closes']
   a-run-on-a-mac-kept-a-test-slot:
     cause: 'A run gave its test slot back while its last job waited for a Mac and took it again when the Mac started, and it kept the slot while only ci-ok was left; so on 24 Dec 2026 three runs that held no Linux machine took three of the four slots, and 15 runs waited'
     prevention: 'A run takes a slot only while a job other than ci-ok that runs on no Mac is unfinished; the admit step, the pump and the cancelling of the sweep all count with in_the_way of ci_slots.py, which reads the labels of the jobs'
@@ -581,6 +611,10 @@ lessons:
     cause: GitHub's CodeQL default setup scanned eight languages, C, C++, Java and Kotlin among them, on every pull request ref; its dynamic runs cannot be cancelled through the API, so 335 of them, 204 for PRs already merged, sat in the queue ahead of every PR's checks on the free runners (21 Dec 2026)
     prevention: Code scanning is .github/workflows/codeql.yml, reviewed like any workflow; it scans the languages the repo is written in, on push to main and weekly, never on a pull request, one scan at a time with only the newest push waiting; default setup stays off, and a scan from codeql.yml fails if it is turned back on
     guards: [.github/scripts/workflow_limits.py --check in the repo checks job, .github/scripts/test_workflow_limits.py, codeql workflow]
+  commands-of-a-document-ran-beside-a-token:
+    cause: 'A new daily job ran the done_when commands of TODO.yaml with a token that may write issues. Taking the token out of their environment did not help: a command could still read it from the process or the files of the job. A reviewer saw it on the pull request (26 Dec 2026).'
+    prevention: 'Commands that come from a file of the tree run in a job of their own with contents: read and no token. The job that may write takes only words from it, and believes them only for the items that it finds itself.'
+    guards: [test_plan.py, its planted bug in ci_controls.py]
   common-feature-shown-as-only-one-has-it:
     cause: Signing in with GitHub and with Entra ID were listed under "only one provider has it", though nearly every provider offers sign-in (the owner, 22 Dec 2026)
     prevention: Sign-in has its own table with a row for each provider; a feature that several providers offer is compared across them and never goes in the table of things only one has

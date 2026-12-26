@@ -149,7 +149,7 @@ class Code(unittest.TestCase):
         """The merge bot takes T.CODE from main; code that is not named there would run as a pull request wrote it."""
         self.assertEqual(self.watched(T.CODE), [])
         # The watch sees what it looks for.
-        self.assertEqual(len(self.watched(T.CODE[:1])), 2)
+        self.assertEqual(len(self.watched(T.CODE[:1])), 3)
 
 
 class Merged(unittest.TestCase):

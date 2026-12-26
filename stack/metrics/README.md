@@ -1,6 +1,6 @@
 # metrics
 
-Metrics and health checks for the Rattle back end: counters, gauges and histograms that many threads update without a lock, the text that Prometheus reads, two health questions (alive, ready), and a wrapper that counts and times requests by route. Tracking: [#288](https://github.com/openrattleorg/rattle/issues/288). Logs and traces are [#283](https://github.com/openrattleorg/rattle/issues/283) and not here.
+Metrics and health checks for the Rattle back end: counters, gauges and histograms that many threads update without a lock, the text that Prometheus reads, two health questions (alive, ready), and a wrapper that counts and times requests by route. Issue: [#288](https://github.com/openrattleorg/rattle/issues/288). Logs and traces are [#283](https://github.com/openrattleorg/rattle/issues/283) and not here.
 
 ```rust
 use http::router::Router;

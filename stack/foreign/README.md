@@ -2,7 +2,7 @@
 
 The calls into other languages that the stack needs and plain Rust cannot make. Each is one module with its
 declarations, its `unsafe` blocks with their `SAFETY` comments, and safe functions around them; the crates that use it
-stay free of `unsafe`. Tracking: [#850](https://github.com/openrattleorg/rattle/issues/850). It is the first crate
+stay free of `unsafe`. Issue: [#850](https://github.com/openrattleorg/rattle/issues/850). It is the first crate
 in `test.sh`, uses no other crate, and has no dependency.
 
 | Module | What | Notes |

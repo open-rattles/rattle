@@ -4,7 +4,7 @@ This page says how to get the Rattle compiler onto a Windows machine today, how 
 
 Short version:
 
-- There is no Windows installer and no prebuilt `rattle.exe` anywhere. On 21 December 2026 the repository had no release and no tag. `RELEASE_NOTES.yaml` lists an entry named `compiler-windows-preview-1`, but no archive belongs to it.
+- There is no Windows installer and no prebuilt `rattle.exe` anywhere. On 21 December 2026 the repository had no release and no tag.
 - You build `rattle.exe` yourself. That takes a Linux x86-64 machine (hours) and a Windows x86-64 machine (about 20 minutes).
 - The programs it makes run on Windows. **Nothing about them is proved**: nothing models Windows yet, so the compiler refuses every proof step for it.
 - It is a preview. [`FUNCTIONALITY-CHECKLIST.yaml`](../../FUNCTIONALITY-CHECKLIST.yaml) lists "The Rattle compiler runs on Windows" ([#291](https://github.com/openrattleorg/rattle/issues/291)) and "Compile programs for Windows x86-64 and ARM64" ([#294](https://github.com/openrattleorg/rattle/issues/294)) as `No`.

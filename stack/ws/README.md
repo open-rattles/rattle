@@ -1,6 +1,6 @@
 # ws
 
-The WebSocket protocol ([RFC 6455](https://www.rfc-editor.org/rfc/rfc6455), with its errata) for the Rattle back end, with no I/O: read the client's handshake and answer it, or write a client's and check the answer, read frames in any split, write frames, and keep the closing handshake straight. It owns no socket and no clock: `blocking::Socket` runs a connection over any stream that reads and writes. The [`server`](../server/README.md) crate hands its socket to a handler after a `101`, and the [`client`](../client/README.md) crate opens one with `websocket::connect`. Tracking: [#274](https://github.com/openrattleorg/rattle/issues/274), part of [#69](https://github.com/openrattleorg/rattle/issues/69).
+The WebSocket protocol ([RFC 6455](https://www.rfc-editor.org/rfc/rfc6455), with its errata) for the Rattle back end, with no I/O: read the client's handshake and answer it, or write a client's and check the answer, read frames in any split, write frames, and keep the closing handshake straight. It owns no socket and no clock: `blocking::Socket` runs a connection over any stream that reads and writes. The [`server`](../server/README.md) crate hands its socket to a handler after a `101`, and the [`client`](../client/README.md) crate opens one with `websocket::connect`. Issue: [#274](https://github.com/openrattleorg/rattle/issues/274), part of [#69](https://github.com/openrattleorg/rattle/issues/69).
 
 | Module | What it does |
 |---|---|

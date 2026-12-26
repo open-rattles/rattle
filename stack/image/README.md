@@ -1,6 +1,6 @@
 # image
 
-PNG and JPEG read and written, pictures made smaller, and their colours turned into sRGB, in plain Rust, for the asset pipeline ([`assets`](../assets/README.md)). Tracking: [#323](https://github.com/openrattleorg/rattle/issues/323).
+PNG and JPEG read and written, pictures made smaller, and their colours turned into sRGB, in plain Rust, for the asset pipeline ([`assets`](../assets/README.md)). Issue: [#323](https://github.com/openrattleorg/rattle/issues/323).
 
 ```rust
 let (format, picture) = image::decode(&std::fs::read("photo.jpg")?)?;
