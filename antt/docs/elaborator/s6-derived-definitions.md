@@ -12,6 +12,7 @@ A host may ask for none (`Built::derives_nothing`), since for many sorts they ta
 `ℓ̄` are the declaration's levels, `κ` one more, which comes last and is primed past `ℓ̄`; `ℓ_Y` is the signature's universe, `L = κ ⊔ ℓ_Y`, and `ps` the parameters.
 
 - R6.7.1 A signature with a path constructor has none; one with an index, in any of its sorts, has all but the levels by fields.
+  Of these, a built-in one (`Id`, and `≤` of ℕ) has the course-of-values equipment alone: the kernel holds the built-in modules as a text of its own (`antt-core/built-in`), and that text is not made anew for this.
   They are admitted right after the data type, all or none, but for R6.7.4.
   A refusal by the kernel is `Internal`, but for a limit and `LevelTooLarge` (they sit a level above the type); the sorts and constructors stay.
 - R6.7.2 A field is *dependent* iff a later type that names it differs, by conversion, from its copy at a new variable.

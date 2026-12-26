@@ -11,7 +11,7 @@ use antt_terms::syntax::{DefId, Ix, Name, SortRef, Terms, Tm, TmId};
 pub struct SortDerived {
     pub sort: SortRef,
     /// `Y.ap_c` per constructor of THIS sort, by the constructor's index in the signature — empty
-    /// where `NoConfusion`/`diag`/`no_confusion` are `None`, as in a signature with an index for which making them met a limit
+    /// where `NoConfusion`/`diag`/`no_confusion` are `None`, as in a signature with an index that is built in, or for which making them met a limit
     pub ap: std::collections::BTreeMap<u32, DefId>,
     /// per constructor of THIS sort, by its index in the signature: its tail helpers
     /// `Y.tail_c_d` as (dependent position `d`, definition) pairs, in order (§6.7)

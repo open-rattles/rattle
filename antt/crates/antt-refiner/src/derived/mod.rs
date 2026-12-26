@@ -503,7 +503,9 @@ impl Gen<'_, '_, '_> {
             found[s as usize].below_ty = Some(self.put(&whole, true, &ps, ty, body)?);
         }
         (0..sorts).try_for_each(|s| self.below(s, &ps, &mut found))?;
-        if !self.data.info().plain {
+        // (the kernel holds the built-in modules as a text of its own, and there `Id` and `◌≤◌` have none; no library's module is named so)
+        let built_in = self.names.0.iter().any(|it| it.starts_with("Prim."));
+        if !self.data.info().plain && !built_in {
             self.confusion_over_indices(&mut found)?;
         }
         Ok(found)
