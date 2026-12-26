@@ -165,6 +165,8 @@ for spec in "${CRATES[@]}"; do
   stale=
   if must_rebuild test.sh "$folder" "$name" "$deps"; then
     stale=1
+    # The same folder may hold a link to a clean build, from a run with another change: nothing writes through it.
+    rm -f "$out/lib$name.rlib"
   fi
   # STACK_RUSTFLAGS adds flags, e.g. "-C opt-level=3" for a release build.
   flags=(--edition 2024 -D warnings -L "$out" ${externs[@]+"${externs[@]}"} ${STACK_RUSTFLAGS:-})

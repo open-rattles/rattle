@@ -153,6 +153,19 @@ class WhatTestShBuilds(unittest.TestCase):
         self.assertTrue((self.root / "out" / "libcrypto.rlib").is_symlink())
         self.assertFalse((self.root / "out" / "libhttp.rlib").is_symlink())
 
+    def test_a_second_change_in_the_same_folder_leaves_the_clean_build_as_it_was(self):
+        # The first run links crypto to the clean build, and the second rebuilds it: not through that link.
+        self.clean_build()
+        clean = self.root / "clean"
+        for library in clean.glob("*.rlib"):
+            library.write_text("clean")
+        self.run_test_sh("session", STACK_REUSE=str(clean), STACK_DIRTY="http")
+        self.assertTrue((self.root / "out" / "libcrypto.rlib").is_symlink())
+        result, built = self.run_test_sh("crypto", STACK_REUSE=str(clean), STACK_DIRTY="crypto")
+        self.assertEqual(built, [("rlib", "crypto"), ("test", "crypto")], result.stderr)
+        self.assertFalse((self.root / "out" / "libcrypto.rlib").is_symlink())
+        self.assertEqual([path.name for path in clean.glob("*.rlib") if path.read_text() != "clean"], [])
+
     def test_a_named_crate_that_the_change_cannot_reach_is_an_error_not_a_pass(self):
         self.clean_build()
         result, built = self.run_test_sh("server", STACK_REUSE=str(self.root / "clean"), STACK_DIRTY="json")
@@ -246,6 +259,20 @@ class WhatRattleShBuilds(unittest.TestCase):
         self.assertEqual((lib / "crypto.rts").resolve(), (self.clean / "lib" / "crypto.rto").resolve())
         self.assertFalse((lib / "http.rti").is_symlink())
         self.assertEqual((self.out / "log" / "crypto.lib").read_text(), "ok\n")
+
+    def test_a_second_change_in_the_same_folder_leaves_the_clean_build_as_it_was(self):
+        # The first run links json to the clean build, and the second rebuilds it: not through that link.
+        clean = self.out.parent / "clean"
+        shutil.copytree(self.clean, clean, symlinks=True)
+        built = [path for path in (clean / "lib").iterdir() if not path.is_symlink()]
+        for path in built:
+            path.write_text("clean")
+        self.from_the_clean_build("http", clean=clean, STACK_DIRTY="http")
+        self.assertTrue((self.out / "lib" / "json.rti").is_symlink())
+        _, _, libraries = self.from_the_clean_build("json", clean=clean, STACK_DIRTY="json")
+        self.assertEqual(libraries, ["json"])
+        self.assertFalse((self.out / "lib" / "json.rti").is_symlink())
+        self.assertEqual([path.name for path in built if path.read_text() != "clean"], [])
 
     def test_a_named_crate_that_the_change_cannot_reach_is_an_error_not_a_pass(self):
         result, asked, _ = self.from_the_clean_build("server", STACK_DIRTY="json")
