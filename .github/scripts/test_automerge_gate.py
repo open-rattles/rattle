@@ -69,6 +69,9 @@ class Repo:
         self.write("rattle/examples/hello.rt", "fn main() {}\n")
         self.write("docs/sealed.rs", "#![forbid(unsafe_code)]\npub fn f() {}\n")
         self.write("rattle/examples/run.py", "print(1)\n", mode=0o755)
+        self.write("rattle/examples/head/BUILD.bazel", "rattle_library(\n    name = \"head\",\n    srcs = [\"src/head.rt\"],\n)\n")
+        self.write("rattle/examples/head/open/BUILD.bazel", "rattle_library(name = \"open\", proved = False)\n")
+        self.write("rattle/examples/head/tests/BUILD.bazel", "rattle_binary(name = \"tests\")\n")
         self.write("REDTEST-CHECKLIST.yaml", "rows: []\n")
         self.write(".github/workflows/ci.yml", "name: ci\n")
         git(self.dir, "add", "-A")
@@ -99,7 +102,7 @@ class Repo:
     def ctx(self, **over):
         lower, hosts = G.tree_context("main", cwd=self.dir)
         c = {"policy": POLICY, "owners": G.owner_rules(CODEOWNERS), "tree_lower": lower,
-             "known_hosts": hosts, "switch": "on", "main_red": False}
+             "known_hosts": hosts, "packages": G.proved_packages("main", cwd=self.dir), "switch": "on", "main_red": False}
         c.update(over)
         return c
 
@@ -508,6 +511,20 @@ class Approval(Judging):
     def test_proved_code_waits_for_its_proof_run_whoever_approved(self):
         for path in ("rattle/library/std/src/a.rt", "rattle/compiler/cli/proofs/A.antt"):
             self.assertEqual(self.approved({path: "fn a() {}\n"}), ("hold", ["unproved"]), path)
+
+    def test_a_proved_crate_is_proved_code_wherever_it_lies(self):
+        for path in ("rattle/examples/head/src/head.rt", "rattle/examples/head/specs/Head.antt", "rattle/examples/head/proofs/deep/Head.antt"):
+            self.assertEqual(self.judge({path: "a\n"}), ("hold", ["unproved"]), path)
+        for path in ("rattle/examples/head/src/head.rs", "rattle/examples/head/README.md", "rattle/examples/head/open/src/lib.rt",
+                     "rattle/examples/head/tests/a.rt", "rattle/examples/other/src/lib.rt"):
+            self.assertEqual(self.judge({path: "a\n"}), ("auto", []), path)
+
+    def test_a_build_file_that_cannot_be_read_counts_as_a_proof(self):
+        repo = Repo()
+        self.addCleanup(repo.tmp.cleanup)
+        repo.write("rattle/examples/head/open/BUILD.bazel", "rattle_library(\n")
+        git(repo.dir, "commit", "-qam", "broken")
+        self.assertIs(G.proved_packages("main", cwd=repo.dir)["rattle/examples/head/open"], True)
 
     def review(self, who, state="APPROVED", head="x"):
         return {"user": {"login": who}, "state": state, "commit_id": head}
