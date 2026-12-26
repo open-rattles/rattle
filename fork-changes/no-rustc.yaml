@@ -2,23 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 files:
-  - {"path": "rattle/docs/hello-world-timing.md", "change": "edited", "why": "No rustc or cargo outside antt/: take the Rust program out of the measured set"}
-  - {"path": "rattle/examples/hello-world-timing/measure.sh", "change": "edited", "why": "No rustc or cargo outside antt/: measure Rattle and C only"}
-  - {"path": "rattle/examples/hello-world-timing/rust/Cargo.lock", "change": "deleted", "why": "No rustc or cargo outside antt/: the Rust program was only built by cargo"}
-  - {"path": "rattle/examples/hello-world-timing/rust/Cargo.toml", "change": "deleted", "why": "No rustc or cargo outside antt/: the Rust program was only built by cargo"}
-  - {"path": "rattle/examples/hello-world-timing/rust/src/main.rs", "change": "deleted", "why": "No rustc or cargo outside antt/: the Rust program was only built by cargo"}
   - {"path": "rattle/examples/zlib/benchmark/build.sh", "change": "edited", "why": "No rustc or cargo outside antt/: build no Rust codec"}
   - {"path": "rattle/examples/zlib/benchmark/codecs.js", "change": "edited", "why": "No rustc or cargo outside antt/: list no Rust codec"}
   - {"path": "rattle/examples/zlib/benchmark/drivers/miniz_oxide.rs", "change": "deleted", "why": "No rustc or cargo outside antt/: the driver of the Rust codec, which cargo built"}
   - {"path": "rattle/examples/zlib/benchmark/sources.txt", "change": "edited", "why": "No rustc or cargo outside antt/: fetch no Rust codec"}
   - {"path": "rattle/examples/zlib/benchmark/unpack.sh", "change": "edited", "why": "No rustc or cargo outside antt/: unpack no Rust codec"}
-  - {"path": "rattle/tests/codegen_bench/README.md", "change": "edited", "why": "No rustc or cargo outside antt/: compare with C only"}
-  - {"path": "rattle/tests/codegen_bench/bench.py", "change": "edited", "why": "No rustc or cargo outside antt/: build no kernel with rustc"}
-  - {"path": "rattle/tests/codegen_bench/test_bench.py", "change": "edited", "why": "No rustc or cargo outside antt/: test no build with rustc"}
-  - {"path": "rattle/tests/performance/matmul/README.md", "change": "edited", "why": "No rustc or cargo outside antt/: leave out the comparison with rustc"}
-  - {"path": "rattle/tests/performance/matmul/rustc/main.rs", "change": "deleted", "why": "No rustc or cargo outside antt/: the program was only built by rustc"}
-  - {"path": "rattle/tests/unproved/std_windows_paths/table.rs", "change": "edited", "why": "No rustc or cargo outside antt/: say how the table was made without a call to rustc"}
-  - {"path": "rattle/tests/windows/build_check.sh", "change": "edited", "why": "No rustc or cargo outside antt/: build the test library without rustc"}
-  - {"path": "rattle/tests/windows/image/build.sh", "change": "edited", "why": "No rustc or cargo outside antt/: build the test library without rustc"}
-  - {"path": "rattle/tests/windows/image/dll/image_test.rs", "change": "edited", "why": "No rustc or cargo outside antt/: describe the build without rustc"}
-  - {"path": "rattle/tests/windows/image/mkdll.py", "change": "edited", "why": "No rustc or cargo outside antt/: describe the build without rustc"}
