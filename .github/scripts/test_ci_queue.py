@@ -727,6 +727,12 @@ class Workflows(unittest.TestCase):
         branch = group_of(text, event("workflow_dispatch", ref="refs/heads/upstream-sync"))[0]
         self.assertNotEqual(main, branch)
 
+    def test_a_branch_named_like_a_pull_request_does_not_share_its_landing_group(self):
+        text = self.texts["landing.yml"]
+        pr = group_of(text, pull(7))[0]
+        branch = group_of(text, event("workflow_dispatch", ref="refs/heads/pr-7"))[0]
+        self.assertNotEqual(pr, branch)
+
     def test_only_main_starts_runs_on_a_push(self):
         for name, on in self.on.items():
             if "push" in on:
