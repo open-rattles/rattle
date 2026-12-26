@@ -7,7 +7,7 @@
 //! An item is inside namespaces that spell its path. An enum with fields is a struct whose fields depend
 //! on its tag, as DWARF has it, and each variant's fields are in a struct of their own.
 
-use super::lines::{Found, Header, file_number, put_string, put_unsigned};
+use super::lines::{Found, Header, file_number, put_signed, put_string, put_unsigned};
 use super::format::{put_u16s, put_u32s, put_u64s};
 use debug_info::{DebugInfo, Encoding, Enum, Field, Shape, Type, TypeIndex};
 
@@ -78,9 +78,12 @@ const VARIANT: u8 = 19;
 /// Its number.
 const NUMBERED_VARIANT: u8 = 20;
 
+/// Its name and number, in an enum whose tag is signed.
+const SIGNED_ENUMERATOR: u8 = 21;
+
 /// Each kind of entry: its number, its tag, whether it has children, and its attributes with their
 /// forms. Then the end of the table.
-pub const ABBREVIATIONS: [u8; 197] = [
+pub const ABBREVIATIONS: [u8; 206] = [
     // UNIT
     1, 0x11, 1, 0x25, 8, 0x13, 5, 3, 8, 0x1b, 8, 0x11, 1, 0x12, 7, 0x10, 0x17, 0, 0,
     // NAMESPACE
@@ -121,6 +124,8 @@ pub const ABBREVIATIONS: [u8; 197] = [
     0x13, 0x19, 1, 0, 0,
     // NUMBERED_VARIANT
     0x14, 0x19, 1, 0x16, 15, 0, 0,
+    // SIGNED_ENUMERATOR
+    0x15, 0x28, 0, 3, 8, 0x1c, 13, 0, 0,
     0,
 ];
 
@@ -421,10 +426,17 @@ impl<'a> Entries<'a> {
             put_string(&mut self.out, name);
             self.put_reference(tag.ty);
             put_unsigned(&mut self.out, it.size);
+            let signed_size = match self.info.types.get(tag.ty as usize) {
+                Some(Type { shape: Shape::Scalar(Encoding::Signed, size), .. }) => Some(*size),
+                _ => None,
+            };
             for (variant, number) in it.variants.iter().zip(numbers) {
-                self.out.push(ENUMERATOR);
+                self.out.push(if signed_size.is_some() { SIGNED_ENUMERATOR } else { ENUMERATOR });
                 put_string(&mut self.out, &variant.name);
-                put_unsigned(&mut self.out, number);
+                match signed_size {
+                    Some(size) => put_signed(&mut self.out, extended(number, size)),
+                    None => put_unsigned(&mut self.out, number),
+                }
             }
             self.out.push(0);
             return Some(());
@@ -502,6 +514,17 @@ fn plain_numbers(it: &Enum) -> Option<Vec<u64>> {
         numbers.push(variant.number?);
     }
     Some(numbers)
+}
+
+/// A signed number of this many bytes, with its sign in all the bits above it.
+fn extended(number: u64, size: u64) -> u64 {
+    let sign: u64 = match size {
+        1 => 0x80,
+        2 => 0x8000,
+        4 => 0x8000_0000,
+        _ => return number,
+    };
+    if number & sign == 0 { number } else { number | !(sign.wrapping_sub(1)) }
 }
 
 /// As `DW_AT_encoding` has it.

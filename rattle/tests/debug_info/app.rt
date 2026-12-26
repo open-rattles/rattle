@@ -30,6 +30,31 @@ enum Level {
     High,
 }
 
+#[derive(Drop)]
+#[repr(i8)]
+enum Sign {
+    Minus = -1,
+    Plus = 1,
+}
+
+fn is_plus(sign: Sign) -> bool {
+    matches!(sign, Sign::Plus)
+}
+
+#[derive(Drop)]
+struct Late {
+    count: u32,
+}
+
+/// Its result is hidden, so only `count_of` shows what `Late` looks like.
+fn veiled(late: &Late) -> impl Clone + Drop {
+    late.count
+}
+
+fn count_of(late: &Late) -> u32 {
+    late.count
+}
+
 fn describe(counter: &Counter, figure: Figure, level: Level, pair: (u8, [u16; 3])) -> Option<u64> {
     let size = match figure {
         Figure::Dot => 0,
@@ -85,6 +110,11 @@ fn main() -> u8 {
         return 1;
     }
     if look(black_box(&(3, 1)), black_box(&Held { item: 'r', count: 4 })) != 7 {
+        return 1;
+    }
+    let late = Late { count: 5 };
+    let _veiled = veiled(black_box(&late));
+    if count_of(black_box(&late)) != 5 || is_plus(black_box(Sign::Minus)) || !is_plus(black_box(Sign::Plus)) {
         return 1;
     }
     let dot = describe(&counter, black_box(Figure::Dot), black_box(Level::Low), (1, [2; 3]));

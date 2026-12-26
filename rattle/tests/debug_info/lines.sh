@@ -94,6 +94,8 @@ for program in app--baseline.g app--fuel0.g; do
     says function "$program" app::inner::first "app::inner::first()"
     says type "$program" app::Counter "8 {total: u64 @0}"
     says type "$program" app::Level "1, u8: 0 Low, 1 High"
+    says type "$program" app::Sign "1, i8: -1 Minus, 1 Plus"
+    says type "$program" app::Late "4 {count: u32 @0}"
     says type "$program" "(u32, u8)" "8 {__0: u32 @0, __1: u8 @4}"
     says type "$program" "app::Held<app::Steps>" "8 {item: char @0, count: u32 @4}"
     says type "$program" app::Figure \

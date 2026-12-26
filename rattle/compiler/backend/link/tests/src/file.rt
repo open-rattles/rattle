@@ -201,7 +201,7 @@ fn field(name: &str, ty: u32, offset: u64) -> Field {
 }
 
 /// A number, one that nothing mentions, an enum of the number and a pointer to it, and a pointer to a
-/// struct that points to itself.
+/// struct that points to itself. The struct also has an enum with a negative number.
 fn types() -> Vec<Type> {
     let named = |name: &str, shape: Shape| Type {
         name: String::from(name),
@@ -233,11 +233,28 @@ fn types() -> Vec<Type> {
         named(
             "app::Node",
             Shape::Struct(Struct {
-                size: 16,
-                fields: vec![field("next", 3, 0), field("value", 2, 8)],
+                size: 24,
+                fields: vec![field("next", 3, 0), field("value", 2, 8), field("sign", 6, 16)],
+            }),
+        ),
+        named("i16", Shape::Scalar(Encoding::Signed, 2)),
+        named(
+            "app::Sign",
+            Shape::Enum(Enum {
+                size: 2,
+                tag: Some(Tag { ty: 5, offset: 0 }),
+                variants: vec![numbered("Least", 0x8000), numbered("Minus", 0xffff), numbered("Plus", 64)],
             }),
         ),
     ]
+}
+
+fn numbered(name: &str, number: u64) -> Variant {
+    Variant {
+        name: String::from(name),
+        number: Some(number),
+        fields: Vec::new(),
+    }
 }
 
 fn has(section: &[u8], part: &[u8]) -> bool {
@@ -251,14 +268,16 @@ fn a_debug_build_describes_types() {
     let entries = section(&with, 17);
     assert_eq!(number(&entries, 0, 4) + 4, entries.len());
 
-    // A namespace, and a struct of 16 bytes with a field.
-    assert!(has(&entries, b"\x02app\0\x0cNode\0\x10\x0dnext\0"));
+    // A namespace, and a struct of 24 bytes with a field.
+    assert!(has(&entries, b"\x02app\0\x0cNode\0\x18\x0dnext\0"));
     // The namespaces of another path follow the end of that one's.
     assert!(has(&entries, b"\x02std\0\x02option\0\x0cOption<u32>\0\x08"));
     // The variant 1 has a field of the number's type, 4 bytes in.
     assert!(has(&entries, b"\x0cPresent\0\x08\x0d__0\0"));
     assert!(has(&entries, b"\x14\x01\x0dPresent\0"));
     assert!(has(&entries, b"\x06u32\0\x07\x04"));
+    // -32768, -1 and 64, as signed numbers.
+    assert!(has(&entries, b"\x15Least\0\x80\x80\x7e\x15Minus\0\x7f\x15Plus\0\xc0\x00\0"));
     assert!(!has(&entries, b"unused"));
 }
 

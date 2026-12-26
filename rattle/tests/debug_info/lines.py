@@ -232,6 +232,8 @@ def attribute(data, at, form):
         return string(data, at)
     if form == 0x0F:
         return unsigned(data, at)
+    if form == 0x0D:
+        return signed(data, at)
     if form == 0x19:
         return True, at
     size = {0x01: 8, 0x05: 2, 0x07: 8, 0x0B: 1, 0x13: 4, 0x17: 4}.get(form)

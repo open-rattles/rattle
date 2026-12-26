@@ -380,7 +380,7 @@ fn put_sequence(out: &mut Vec<u8>, found: &Found, function: &Function, file: u64
     out.push(DW_LNS_SET_COLUMN);
     put_unsigned(out, u64::from(function.column));
     out.push(DW_LNS_ADVANCE_LINE);
-    put_positive(out, u64::from(function.line.saturating_sub(1)));
+    put_signed(out, u64::from(function.line.saturating_sub(1)));
     out.push(DW_LNS_COPY);
     out.push(DW_LNS_ADVANCE_PC);
     put_unsigned(out, found.1);
@@ -406,13 +406,16 @@ pub(super) fn put_unsigned(out: &mut Vec<u8>, value: u64) {
     }
 }
 
-/// As signed LEB128, whose last byte has the sign in its bit 6.
-fn put_positive(out: &mut Vec<u8>, value: u64) {
+/// As signed LEB128, whose last byte has the sign in its bit 6. The value is in two's complement.
+pub(super) fn put_signed(out: &mut Vec<u8>, value: u64) {
+    let is_negative = value >= 1 << 63;
+    // What the bits above the number are, and those that a step moves in.
+    let (end, above) = if is_negative { (u64::MAX, 0xfe00_0000_0000_0000) } else { (0u64, 0u64) };
     let mut rest = value;
     for _ in 0..10 {
         let low = (rest % 128) as u8;
-        rest /= 128;
-        if rest == 0 && low < 64 {
+        rest = (rest / 128) | above;
+        if rest == end && (low >= 64) == is_negative {
             out.push(low);
             return;
         }

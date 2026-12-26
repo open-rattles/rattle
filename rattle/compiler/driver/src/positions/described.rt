@@ -132,7 +132,10 @@ impl<'a> Describer<'a> {
         }
     }
 
-    pub fn finish(self) -> Vec<Type> {
+    /// The types get their shapes only here: a later function may have shown the layout of a type that an
+    /// earlier one, whose result is hidden, had to leave open.
+    pub fn finish(mut self) -> Vec<Type> {
+        self.describe_pending();
         let Describer { types, .. } = self;
         types
     }
@@ -170,7 +173,6 @@ impl<'a> Describer<'a> {
             self.note(node, environment.resolve(ty).ok());
             signature.parameters.push(self.type_at(node));
         }
-        self.describe_pending();
         Some(signature)
     }
 
@@ -487,7 +489,11 @@ impl<'a> Describer<'a> {
             }
         }
 
-        let tag = match int_of_size(own.size()) {
+        // An enum that is only its tag shows its discriminants, which may be negative.
+        let is_plain = definition.variants().iter().all(|variant| variant.fields().is_empty())
+            && numbers.iter().all(|(_, number)| number.is_some());
+        let is_signed = is_plain && has_signed_discriminants(source.item, definition);
+        let tag = match int_of_size(own.size(), is_signed) {
             Some(int) => {
                 let node = self.node(Head::Scalar(Scalar::Int(int)), Vec::new())?;
                 Some(Tag {
@@ -636,12 +642,33 @@ fn positional(index: usize) -> String {
     name
 }
 
-fn int_of_size(size: u64) -> Option<IntTy> {
-    match size {
-        1 => Some(IntTy::U8),
-        2 => Some(IntTy::U16),
-        4 => Some(IntTy::U32),
-        8 => Some(IntTy::U64),
+/// Without a `repr`, a discriminant is an `isize`, and the tag is signed only if one is negative.
+fn has_signed_discriminants(item: &Item, definition: &Definition) -> bool {
+    if let Some(int) = definition.tag() {
+        return int.is_signed();
+    }
+    let table = item.table();
+    for (_, value) in definition.discriminants() {
+        if table.has(*value)
+            && let Head::Number(bits) = table.head_at(*value)
+            && IntTy::Isize.value_of(bits) < 0
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn int_of_size(size: u64, is_signed: bool) -> Option<IntTy> {
+    match (size, is_signed) {
+        (1, false) => Some(IntTy::U8),
+        (2, false) => Some(IntTy::U16),
+        (4, false) => Some(IntTy::U32),
+        (8, false) => Some(IntTy::U64),
+        (1, true) => Some(IntTy::I8),
+        (2, true) => Some(IntTy::I16),
+        (4, true) => Some(IntTy::I32),
+        (8, true) => Some(IntTy::I64),
         _ => None,
     }
 }
