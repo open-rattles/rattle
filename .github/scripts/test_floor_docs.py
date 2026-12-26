@@ -55,6 +55,7 @@ class FloorDocs(unittest.TestCase):
         self.assertEqual(len(said(top=secret)), 1)
         self.assertEqual(len(said(job=secret)), 1)
         self.assertEqual(len(said(job=secret, name='"Publish: it"', ref="Publish: it")), 1)
+        self.assertEqual(len(said(job="${{ secrets['DEPLOY'] }}")), 1)
         self.assertEqual(said(job=secret, own=f"        env:\n          JOB: {plain}\n"), [])
 
     def test_the_nearest_env_decides_and_an_input_of_the_step_is_none(self):

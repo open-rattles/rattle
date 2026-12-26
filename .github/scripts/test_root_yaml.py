@@ -86,6 +86,8 @@ class Root(unittest.TestCase):
         found = self.ruling("status: implemented\n    enforced_by: [gate:AUDIT.yaml, gate:gone.py]")
         self.assertEqual(found, ["OPTIMIZE.yaml: OPT-1: gate:gone.py: no such file"])
         self.assertEqual(self.ruling("status: implemented\n    enforced_by: gate:AUDIT.yaml"), [])
+        # The id of another ruling checks nothing, and one that is not there would pass as well.
+        self.assertIn("RT-GONE-1: no check", str(self.ruling("status: implemented\n    enforced_by: RT-GONE-1")))
 
     def test_a_ruling_with_an_unknown_status_is_refused(self):
         self.assertEqual(len(self.ruling("status: soon")), 1)

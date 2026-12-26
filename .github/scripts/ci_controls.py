@@ -573,7 +573,7 @@ CONTROLS = [
     ("scripts/floor_docs.py", 'env_names(step.replace("      - ", "        ", 1), 8)', 'env_names(step.replace("with:", "env:"), 8)',
      "test_floor_docs", "test_the_nearest_env_decides_and_an_input_of_the_step_is_none"),
     # What a maintainer added after the refresh's own paragraph is dropped with it.
-    ("scripts/kept_soundness.py", "removeprefix(WRITTEN_BY_THE_REFRESH).strip()", "partition(WRITTEN_BY_THE_REFRESH)[0].strip()",
+    ("scripts/kept_soundness.py", "split(WRITTEN_BY_THE_REFRESH, 1)", "split(WRITTEN_BY_THE_REFRESH, 1)[:1]",
      "test_kept_soundness", "test_a_note_after_the_paragraph_of_the_refresh_is_kept"),
     # A command of several lines is joined to one, which is another command, and is run.
     ("scripts/plan.py", 'command:\\s*[|>]"', 'command:\\s*[>]"',
@@ -582,10 +582,19 @@ CONTROLS = [
     ("scripts/kept_soundness.py", 'return f"\\n{KEPT}\\n\\n{text}\\n" if text else ""', 'return ""',
      "test_kept_soundness", ("test_what_a_maintainer_wrote_is_kept_apart_from_soundness", "test_a_second_refresh_keeps_both",
                               "test_a_note_after_the_paragraph_of_the_refresh_is_kept")),
-    # A TODO.yaml command sees the token of the job.
-    ("scripts/plan.py", 'if k not in ("GH_TOKEN", "GITHUB_TOKEN")', 'if k not in ("GITHUB_TOKEN",)',
-     "test_plan.Plan.test_a_chore_whose_probe_passes_is_left_over",
-     "test_a_chore_whose_probe_passes_is_left_over"),
+    # The job with the token runs the commands of TODO.yaml itself.
+    ("workflows/plan-drift.yml", '--check --probed "$PROBED"', '--check --probed "$(python3 -B .github/scripts/plan.py --probes)"',
+     "test_plan.Plan.test_a_command_of_the_tree_runs_where_no_token_is", "test_a_command_of_the_tree_runs_where_no_token_is"),
+    # The probes did not run, and the day looks clean.
+    ("scripts/plan.py", 'return out if words[-1:] == ["ran"] else', "return out if True else",
+     "test_plan.Plan.test_the_words_of_the_probes_say_only_which_items_pass",
+     "test_the_words_of_the_probes_say_only_which_items_pass"),
+    # What a probe started goes on after its time.
+    ("scripts/plan.py", "os.killpg(ran.pid, signal.SIGKILL)", "ran.kill()",
+     "test_plan.Plan.test_a_probe_that_does_not_end_is_told_and_the_next_one_runs", "test_a_probe_that_does_not_end_is_told_and_the_next_one_runs"),
+    # Another ruling's id, or one that is nowhere, counts as the check of a ruling.
+    ("scripts/root_yaml.py", 'if re.match("(RT|OPT)-", ref) else', "if False else",
+     "test_root_yaml", "test_an_implemented_ruling_names_a_check_that_exists"),
     # A ruling waits with no issue, so nobody hears when the work is done or dropped.
     ("scripts/root_yaml.py", 'not re.fullmatch(r"[1-9]\\d*", str(finding.get("issue")))', "False",
      "test_root_yaml", "test_a_ruling_that_waits_names_its_issue"),

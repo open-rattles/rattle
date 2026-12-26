@@ -96,7 +96,7 @@ def ruling_problems(doc, root):
         elif status == "implemented":
             refs = finding.get("enforced_by")
             for ref in refs if isinstance(refs, list) and refs else [refs or ""]:
-                problem = resolve(ref, root)
+                problem = f"{ref}: no check (gate, lint, workflow or test)" if re.match("(RT|OPT)-", ref) else resolve(ref, root)
                 if problem:
                     out.append(f"{name}: {problem}")
     return out

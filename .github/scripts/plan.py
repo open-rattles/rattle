@@ -36,9 +36,9 @@ What it refuses:
     something is not done yet, and gives as its reason an issue that is closed
   - with --tags FILE (one tag a line): an entry of RELEASE_NOTES.yaml for a
     tag that does not exist, or a tag with no entry
-  - with --probes: a TODO.yaml item whose own done_when command passes, so the
-    work is done and the row is left over. It runs those commands: use it on
-    main only, never on a pull request's files where a token is near
+  - with --probed WORDS: a TODO.yaml item whose own done_when command passes, so
+    the work is done and the row is left over. WORDS is what plan.py --probes
+    prints. That one runs those commands: only on main, and in a job with no token
 
 Standard library only.
 """
@@ -49,6 +49,7 @@ import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -180,25 +181,43 @@ def tag_problems(root: Path, tags: set[str]) -> list[str]:
             + [f"RELEASE_NOTES.yaml: the tag {t} has no entry" for t in sorted(tags - noted)])
 
 
-def probe_problems(root: Path) -> list[str]:
-    """Each TODO.yaml item whose own probe says it is done."""
-    clean = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
-    out: list[str] = []
-    # The reader joins the lines of a block with spaces, which makes another command of it.
-    if re.search(r"(?m)^\s+command:\s*[|>]", (root / "TODO.yaml").read_text(encoding="utf-8")):
-        return ["TODO.yaml: a done_when command is a block of lines: write it on one line"]
+def probe(root: Path) -> str:
+    """Runs the done_when command of each TODO.yaml item: "done:ID" for one that passes, "slow:ID" for one that does
+    not end in time, and "ran" as the last word. The commands are text that a maintainer may write, so this runs where
+    no token is, and what it prints is only believed for the items that left_over() finds in TODO.yaml itself."""
+    said: list[str] = []
     for item in load(root, "TODO.yaml").get("items") or []:
         command = (item.get("done_when") or {}).get("command")
         if not command:
             continue
+        ran = subprocess.Popen(["bash", "-c", command], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
         try:
-            passed = subprocess.run(["bash", "-c", command], cwd=root, env=clean, capture_output=True, timeout=PROBE_SECONDS).returncode == 0
+            if ran.wait(timeout=PROBE_SECONDS) == 0:
+                said.append(f"done:{item.get('id')}")
         except subprocess.TimeoutExpired:
-            out.append(f"TODO.yaml: item {item.get('id')}: its done_when command did not end in {PROBE_SECONDS} seconds: make it shorter")
-            continue
-        if passed:
-            out.append(f"TODO.yaml: item {item.get('id')} is done, its done_when command passes: delete the row")
-    return out
+            said.append(f"slow:{item.get('id')}")
+        try:  # with what it started, which could still change the files that the next one reads
+            os.killpg(ran.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        ran.wait()
+    return " ".join(said + ["ran"])
+
+
+def left_over(root: Path, said: str) -> list[str]:
+    """What the words of probe() say of the items of TODO.yaml."""
+    # The reader joins the lines of a block with spaces, which makes another command of it.
+    if re.search(r"(?m)^\s+command:\s*[|>]", (root / "TODO.yaml").read_text(encoding="utf-8")):
+        return ["TODO.yaml: a done_when command is a block of lines: write it on one line"]
+    words, out = said.split(), []
+    for item in load(root, "TODO.yaml").get("items") or []:
+        name = item.get("id")
+        if f"done:{name}" in words:
+            out.append(f"TODO.yaml: item {name} is done, its done_when command passes: delete the row")
+        elif f"slow:{name}" in words:
+            out.append(f"TODO.yaml: item {name}: its done_when command did not end in {PROBE_SECONDS} seconds: make it shorter")
+    return out if words[-1:] == ["ran"] else out + ["TODO.yaml: the done_when commands did not all run: see the job probes"]
 
 
 def problems(root: Path, closed: set[int] = frozenset(), closing: set[int] = frozenset(),
@@ -232,12 +251,18 @@ def problems(root: Path, closed: set[int] = frozenset(), closing: set[int] = fro
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--check", action="store_true", required=True)
+    ap.add_argument("--check", action="store_true")
     ap.add_argument("--issues", help="JSON list of {number, state} for every issue")
     ap.add_argument("--commits", help="git rev range of the change, whose messages may close issues")
     ap.add_argument("--tags", help="file with the name of each tag, one a line")
-    ap.add_argument("--probes", action="store_true", help="run each done_when command of TODO.yaml (main only)")
+    ap.add_argument("--probes", action="store_true", help="run each done_when command of TODO.yaml and print which pass, and nothing else")
+    ap.add_argument("--probed", help="what --probes printed")
     args = ap.parse_args(argv)
+    if args.check == args.probes:
+        ap.error("give one of --check and --probes")
+    if args.probes:
+        print(probe(ROOT))
+        return 0
     closed: set[int] = set()
     known: set[int] | None = None
     if args.issues:
@@ -251,8 +276,8 @@ def main(argv: list[str]) -> int:
         found += prose_problems(ROOT, closed, [p for p in listed.split("\0") if p])
     if args.tags:
         found += tag_problems(ROOT, set(Path(args.tags).read_text().split()))
-    if args.probes:
-        found += probe_problems(ROOT)
+    if args.probed is not None:
+        found += left_over(ROOT, args.probed)
     for p in found:
         print(f"plan: {p}", file=sys.stderr)
     if found:

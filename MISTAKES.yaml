@@ -125,6 +125,9 @@ enforcement:
   - test:.github/scripts/test_workflow_limits.py::test_a_missing_codeql_workflow_is_refused
   - test:.github/scripts/test_workflow_limits.py::test_codeql_on_pull_requests_is_refused
   - workflow:.github/workflows/codeql.yml::analyze (${{ matrix.language }})
+  commands-of-a-document-ran-beside-a-token:
+  - test:.github/scripts/test_plan.py::test_a_command_of_the_tree_runs_where_no_token_is
+  - test:.github/scripts/test_plan.py::test_the_words_of_the_probes_say_only_which_items_pass
   common-feature-shown-as-only-one-has-it:
   - test:.github/scripts/test_support_matrix.py::test_sign_in_is_its_own_table_with_a_row_for_each_provider
   deadline-missed-by-a-rounding-error:
@@ -608,6 +611,10 @@ lessons:
     cause: GitHub's CodeQL default setup scanned eight languages, C, C++, Java and Kotlin among them, on every pull request ref; its dynamic runs cannot be cancelled through the API, so 335 of them, 204 for PRs already merged, sat in the queue ahead of every PR's checks on the free runners (21 Dec 2026)
     prevention: Code scanning is .github/workflows/codeql.yml, reviewed like any workflow; it scans the languages the repo is written in, on push to main and weekly, never on a pull request, one scan at a time with only the newest push waiting; default setup stays off, and a scan from codeql.yml fails if it is turned back on
     guards: [.github/scripts/workflow_limits.py --check in the repo checks job, .github/scripts/test_workflow_limits.py, codeql workflow]
+  commands-of-a-document-ran-beside-a-token:
+    cause: 'A new daily job ran the done_when commands of TODO.yaml with a token that may write issues. Taking the token out of their environment did not help: a command could still read it from the process or the files of the job. A reviewer saw it on the pull request (26 Dec 2026).'
+    prevention: 'Commands that come from a file of the tree run in a job of their own with contents: read and no token. The job that may write takes only words from it, and believes them only for the items that it finds itself.'
+    guards: [test_plan.py, its planted bug in ci_controls.py]
   common-feature-shown-as-only-one-has-it:
     cause: Signing in with GitHub and with Entra ID were listed under "only one provider has it", though nearly every provider offers sign-in (the owner, 22 Dec 2026)
     prevention: Sign-in has its own table with a row for each provider; a feature that several providers offer is compared across them and never goes in the table of things only one has

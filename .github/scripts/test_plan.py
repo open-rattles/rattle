@@ -6,6 +6,8 @@ import contextlib
 import io
 import subprocess
 import sys
+import time
+import re
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -175,27 +177,48 @@ class Plan(unittest.TestCase):
                              ["RELEASE_NOTES.yaml: v1 is no tag of this repository", "RELEASE_NOTES.yaml: the tag v3 has no entry"])
 
     def test_a_chore_whose_probe_passes_is_left_over(self):
-        with TemporaryDirectory() as d, mock.patch.dict("os.environ", GH_TOKEN="t"):
-            root = written(d, TODO_yaml=TODO.replace("test -f x", 'test -f x && test -z "$GH_TOKEN"'))
-            self.assertEqual(plan.probe_problems(root), [])
+        with TemporaryDirectory() as d:
+            root = written(d)
+            self.assertEqual(plan.left_over(root, plan.probe(root)), [])
             (root / "x").write_text("")
-            self.assertEqual(plan.probe_problems(root),
+            self.assertEqual(plan.left_over(root, plan.probe(root)),
                              ["TODO.yaml: item a-chore is done, its done_when command passes: delete the row"])
 
     def test_a_probe_of_several_lines_is_refused(self):
         with TemporaryDirectory() as d:
             root = written(d, TODO_yaml=TODO.replace("test -f x", "|\n        true\n        false"))
-            self.assertEqual(plan.probe_problems(root),
+            self.assertEqual(plan.left_over(root, "ran"),
                              ["TODO.yaml: a done_when command is a block of lines: write it on one line"])
 
     def test_a_probe_that_does_not_end_is_told_and_the_next_one_runs(self):
-        slow = TODO.replace("test -f x", "sleep 9")
+        slow = TODO.replace("test -f x", "(sleep 1; touch late) & sleep 9")
         second = TODO[TODO.index("- id: a-chore"):].replace("a-chore", "b-chore").replace("test -f x", "true")
         with TemporaryDirectory() as d, mock.patch.object(plan, "PROBE_SECONDS", 0.2):
-            found = plan.probe_problems(written(d, TODO_yaml=slow + second))
+            root = written(d, TODO_yaml=slow + second)
+            found = plan.left_over(root, plan.probe(root))
+            time.sleep(1.5)
+            self.assertFalse((root / "late").exists(), "what a probe started went on after it")
         self.assertEqual(len(found), 2, found)
         self.assertIn("item a-chore: its done_when command did not end", found[0])
         self.assertIn("item b-chore is done", found[1])
+
+    def test_the_words_of_the_probes_say_only_which_items_pass(self):
+        with TemporaryDirectory() as d:
+            root = written(d)
+            self.assertEqual(plan.left_over(root, "done:@someone done:other ran"), [])
+            self.assertIn("did not all run", " ".join(plan.left_over(root, "")))
+            self.assertEqual(len(plan.left_over(root, "done:a-chore")), 2)
+
+    def test_a_command_of_the_tree_runs_where_no_token_is(self):
+        text = (plan.ROOT / ".github/workflows/plan-drift.yml").read_text()
+        head, probes, drift = re.split(r"(?m)^  (?:probes|drift):\n", text)
+        self.assertNotIn(": write", head[head.index("\npermissions:"):])
+        self.assertIn("plan.py --probes)", probes)
+        for word in ("token", "secrets", "permissions"):
+            self.assertNotIn(word, probes)
+        # The job with the token runs none of them: it only takes the words.
+        self.assertIn("issues: write", drift)
+        self.assertEqual(re.findall(r"--probes\b.*", drift), re.findall(r"--probes\b.*", drift[drift.index("Check it yourself"):]))
 
     def test_a_pointer_to_a_number_that_is_no_issue_is_refused(self):
         with TemporaryDirectory() as d:
@@ -227,7 +250,7 @@ class Plan(unittest.TestCase):
         self.assertIn((tree_checks.script("plan.py", "--check"), ("--commits", "{base}..HEAD")),
                       [(c.cmd, c.with_base) for c in tree_checks.CHECKS])
         self.assertIn("PR_BODY: ${{ github.event.pull_request.body }}", (root / "antt.yml").read_text())
-        self.assertIn("plan.py --check --probes --tags \"$RUNNER_TEMP/tags.txt\" --issues", (root / "plan-drift.yml").read_text())
+        self.assertIn("plan.py --check --probed \"$PROBED\" --tags \"$RUNNER_TEMP/tags.txt\" --issues", (root / "plan-drift.yml").read_text())
         # The probes run commands of the tree: never where a pull request's tree is checked.
         self.assertNotIn("--probes", str([(c.cmd, c.with_base) for c in tree_checks.CHECKS]))
 

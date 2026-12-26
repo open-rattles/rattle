@@ -105,14 +105,14 @@ def parse(text):
     return enforcement, body
 
 
-SECRET = r"secrets\.(?!GITHUB_TOKEN\b)"
+SECRET = r"secrets(?:\.|\[['\"])(?!GITHUB_TOKEN\b)"
 
 
 def env_names(text, indent):
     """The names that the env block at this indent sets, each with whether its value is a secret."""
     pad = " " * indent
-    block = re.search(rf"(?m)^{pad}env:\n((?:{pad}  .*\n|[ ]*\n)+)", text + "\n")
-    names = re.findall(rf"(?m)^{pad}  ([\w-]+):(.*)$", block[1]) if block else []
+    block = re.search(rf"(?m)^{pad}env:[ ]*(?:#.*)?\n((?:{pad}  .*\n|[ ]*\n)+)", text + "\n")
+    names = re.findall(rf"(?m)^{pad}  ['\"]?([\w-]+)['\"]?:(.*)$", block[1]) if block else []
     return {name: bool(re.search(SECRET, value)) for name, value in names}
 
 
