@@ -569,6 +569,63 @@ with open("ran.txt", "a") as ran:
                     self.assertFalse((self.package / "target").exists())
                     self.assertFalse((self.package / "fuzz" / "corpus").exists())
 
+    def test_invalid_crates_container_is_refused_before_any_output_or_folder(self):
+        for label, value in (("null", "null"), ("list", "[]"),
+                             ("text", '"tiny"'), ("number", "5"), ("bool", "true"),
+                             ("empty", "{}")):
+            with self.subTest(container=label):
+                self.targets(quiet="print(1)\n")
+                text = '{"name": "tiny", "version": "0.1.0", "crates": %s}' % value
+                write(self.package, {"Rattle.json": text})
+                shutil.rmtree(self.package / "target", ignore_errors=True)
+                shutil.rmtree(self.package / "fuzz" / "corpus", ignore_errors=True)
+                self.log.write_text("")
+                code, out, err = self.fuzz("run", "quiet", "--runs", "1", "--seed", "1")
+                self.assertEqual((code, out), (1, ""), err)
+                self.assertIn("`crates` of", err)
+                self.assertIn("has to be an object with at least one crate", err)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(self.calls("build"), [])
+                self.assertFalse((self.package / "target").exists())
+                self.assertFalse((self.package / "fuzz" / "corpus").exists())
+
+    def test_invalid_crate_entries_are_refused_before_any_output_or_folder(self):
+        for label, crates, files, where, detail in (
+                ("number", '{"tiny": 5}', {"src/lib.rt": "pub fn f() {}\n"},
+                 "the crate `tiny` of", "has to be an object, named"),
+                ("null", '{"tiny": null}', {"src/lib.rt": "pub fn f() {}\n"},
+                 "the crate `tiny` of", "has to be an object, named"),
+                ("list", '{"tiny": []}', {"src/lib.rt": "pub fn f() {}\n"},
+                 "the crate `tiny` of", "has to be an object, named"),
+                ("text", '{"tiny": "tiny"}', {"src/lib.rt": "pub fn f() {}\n"},
+                 "the crate `tiny` of", "has to be an object, named"),
+                ("bad name", '{"Bad": {"path": ".", "deps": ["std"]}}',
+                 {"src/lib.rt": "pub fn f() {}\n"},
+                 "the crate `Bad` of", "has to be an object, named"),
+                ("no root", '{"tiny": {"path": ".", "deps": ["std"]}}',
+                 {"src/other.rt": "pub fn f() {}\n"},
+                 "the crate `tiny` of", "has no src/main.rt and no src/lib.rt in"),
+                ("both roots", '{"tiny": {"path": ".", "deps": ["std"]}}',
+                 {"src/lib.rt": "pub fn f() {}\n", "src/main.rt": "fn main() {}\n"},
+                 "the crate `tiny` of", "has both src/main and src/lib")):
+            with self.subTest(entry=label):
+                shutil.rmtree(self.package, ignore_errors=True)
+                write(self.package, {"Rattle.json": '{"name": "tiny", "version": "0.1.0", '
+                                                   '"crates": %s}' % crates,
+                                     "fuzz/fuzz_targets/quiet.rt": "print(1)\n", **files})
+                shutil.rmtree(self.package / "target", ignore_errors=True)
+                shutil.rmtree(self.package / "fuzz" / "corpus", ignore_errors=True)
+                self.log.write_text("")
+                code, out, err = self.fuzz("run", "quiet", "--runs", "1", "--seed", "1")
+                self.assertEqual((code, out), (1, ""), err)
+                self.assertIn(where, err)
+                self.assertIn(detail, err)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(self.calls("build"), [])
+                self.assertFalse((self.package / "target").exists())
+                self.assertFalse((self.package / "fuzz" / "corpus").exists())
+
+
     def test_an_unknown_target_a_build_error_and_bad_options(self):
         self.targets(bad="COMPILE_ERROR\n")
         code, _, err = self.fuzz("run", "nothing")
