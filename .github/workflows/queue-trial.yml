@@ -1,0 +1,24 @@
+name: queue-trial
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [queue-trial-bot]
+permissions: {contents: write, pull-requests: write}
+jobs:
+  queue-ok:
+    name: queue-ok
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "${{ github.event_name }} ${{ github.actor }} ${{ github.ref }}"
+  bot:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+    steps:
+      - run: |
+          id=$(gh pr list --head queue-trial-b --json id --jq '.[0].id')
+          gh api graphql -f query='mutation($i:ID!){enqueuePullRequest(input:{pullRequestId:$i}){mergeQueueEntry{state position}}}' -f i="$id"
