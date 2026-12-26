@@ -626,6 +626,9 @@ CONTROLS = [
     # The bot merges proved Rattle code that no proof run has read.
     (G, '        reasons.add("unproved")\n', "        pass\n",
      "test_automerge_gate", "test_proved_code_waits_for_its_proof_run_whoever_approved"),
+    # Only the compiler and the library count as proved code.
+    (G, '    return packages.get(folder, False) and "tests" not in path.split("/")\n', "    return False\n",
+     "test_automerge_gate", "test_a_proved_crate_is_proved_code_wherever_it_lies"),
     # A lesson loses the test that guards it, and nobody looks.
     (G, "    if path in SHARED_LISTS and removed_lines(f):\n", "    if False:\n",
      "test_automerge_gate", "test_a_lesson_that_loses_its_guard_is_held"),

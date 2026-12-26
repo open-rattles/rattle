@@ -32,6 +32,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
+import landing_proofs
 import review_hold
 import trusted_base
 from red_runs import ADVISORY, PASSING, had_a_machine
@@ -402,6 +403,27 @@ def tree_context(ref="HEAD", cwd=ROOT):
     return lower, hosts
 
 
+def proved_packages(ref="HEAD", cwd=ROOT):
+    """{the folder of each BUILD.bazel: whether it declares a crate that is proved}.
+
+    A build file that can't be read counts as one that does.
+    """
+    found = {}
+    for path in _git(["ls-tree", "-r", "-z", "--name-only", ref], cwd).decode("utf-8", "surrogateescape").split("\0"):
+        folder, _, name = path.rpartition("/")
+        if name != "BUILD.bazel" or path.startswith(("rattle/compiler/", "rattle/library/")) \
+                or "tests" in folder.split("/"):
+            continue
+        try:
+            rules = landing_proofs.declared(_git(["show", f"{ref}:{path}"], cwd).decode())
+        except (SyntaxError, ValueError):
+            found[folder] = True
+            continue
+        found[folder] = any(rule in landing_proofs.CRATE_RULES and landing_proofs.value(said, "proved") is not False
+                            for rule, said in rules)
+    return found
+
+
 # ---------- the rules ----------
 
 def _lines(data):
@@ -428,9 +450,20 @@ def changed_line_count(f):
     return len(added_lines(f)) + len(removed_lines(f))
 
 
-def _is_proved(path):
-    """Rattle code of the compiler and the library, or a proof about it: `cargo rattle prove` reads it."""
-    return path.startswith(("rattle/compiler/", "rattle/library/")) and path.endswith((".rt", ".antt"))
+def _is_proved(path, packages):
+    """Rattle code that has a proof, or a proof about it. packages: what proved_packages() says of main.
+
+    All of the compiler and the library is, whatever its build files say. Elsewhere the nearest
+    package tells. A crate of tests ships nothing, as in landing_proofs.ships.
+    """
+    if not path.endswith((".rt", ".antt")):
+        return False
+    if path.startswith(("rattle/compiler/", "rattle/library/")):
+        return True
+    folder = path.rpartition("/")[0]
+    while folder and folder not in packages:
+        folder = folder.rpartition("/")[0]
+    return packages.get(folder, False) and "tests" not in path.split("/")
 
 
 def _is_opaque(line):
@@ -700,7 +733,7 @@ def judge(pr, files, checks, ctx):
         reasons.add("size")
     if untested(files, checks):
         reasons.add("untested")
-    if any(_is_proved(f["path"]) for f in files):
+    if any(_is_proved(f["path"], ctx["packages"]) for f in files):
         reasons.add("unproved")
     if not files:
         reasons.add("state")
