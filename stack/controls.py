@@ -6612,7 +6612,7 @@ CONTROLS = [
      ".skip(skip).take(take).map(|(_, row)| row)", ".skip(skip).take(take.max(1)).map(|(_, row)| row)",
      ("count_counts_every_row_before_limit_and_offset", "select_orders_limits_offsets_and_counts")),
     ("db", "db/src/store.rs",
-     "fs::remove_file(&partial).map_err(shown)?;",
+     "            match fs::remove_file(&partial) {\n                Ok(()) => {}\n                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}\n                Err(e) => return Err(shown(e)),\n            }",
      "",
      "save_recovers_from_regular_partial_file"),
     ("migrate", "migrate/src/run.rs",

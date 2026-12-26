@@ -17,7 +17,10 @@ use json::Value;
 use std::fs;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
+
+static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
 
 /// How many people can be served at once; two that share a lock wait for each other.
 const LOCKS: usize = 64;
@@ -194,17 +197,23 @@ impl Own<'_> {
             if !meta.file_type().is_file() {
                 return Err(failed(&partial)(io::Error::new(io::ErrorKind::AlreadyExists, "partial path is not a regular file")));
             }
-            fs::remove_file(&partial).map_err(failed(&partial))?;
+            match fs::remove_file(&partial) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(failed(&partial)(error)),
+            }
         }
-        let written = fs::OpenOptions::new().write(true).create_new(true).open(&partial).and_then(|mut file| {
+        // Stage into a unique sibling file so separate `Folder` instances never unlink or rename each other's write.
+        let stage = self.folder.join(format!("{slot}.{}.{}.partial", std::process::id(), NEXT_STAGE.fetch_add(1, Ordering::Relaxed)));
+        let written = fs::OpenOptions::new().write(true).create_new(true).open(&stage).and_then(|mut file| {
             file.write_all(describe(slot, versions).as_bytes())?;
             for kept in versions {
                 file.write_all(&kept.version.bytes)?;
             }
             file.sync_all()
         });
-        if let Err(error) = written.and_then(|()| fs::rename(&partial, &path)) {
-            let _ = fs::remove_file(&partial);
+        if let Err(error) = written.and_then(|()| fs::rename(&stage, &path)) {
+            let _ = fs::remove_file(&stage);
             return Err(failed(&path)(error));
         }
         settle(&self.folder)

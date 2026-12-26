@@ -124,7 +124,10 @@ def file_url_path(url):
     parsed = urlsplit(url)
     if parsed.netloc or parsed.path.startswith("//"):
         die("refused file URL with host or UNC path: %s" % q(url))
-    return urllib.request.url2pathname(parsed.path)
+    local = urllib.request.url2pathname(parsed.path)
+    if local.replace("\\", "/").startswith("//"):
+        die("refused file URL with host or UNC path: %s" % q(url))
+    return local
 
 
 def die(msg):
@@ -5781,7 +5784,7 @@ def cmd_install(args):
         if dest.exists() or is_link(dest):
             die("%s exists and was not installed by `cargo rattle`; add --force to replace it"
                 % dest)
-    if dest.is_dir() and not is_link(dest):
+    if dest.is_dir() and (not is_link(dest) or os.name == "nt"):
         die("%s is a folder" % dest)
 
     print("cargo rattle: building %s in %s" % (label, folder))

@@ -16,6 +16,9 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
 
 use crate::engine::{self, Output, Tables};
 use crate::file;
@@ -109,19 +112,27 @@ impl Database {
             if !meta.file_type().is_file() {
                 return Err(shown(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "partial path is not a regular file")));
             }
-            fs::remove_file(&partial).map_err(shown)?;
+            match fs::remove_file(&partial) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(shown(e)),
+            }
         }
+        // Stage into a unique sibling file so concurrent handles never unlink or rename each other's in-flight write.
+        let mut stage = self.path.clone().into_os_string();
+        stage.push(format!(".{}.{}.partial", std::process::id(), NEXT_STAGE.fetch_add(1, Ordering::Relaxed)));
+        let stage = PathBuf::from(stage);
         // `create_new` refuses to follow or overwrite a pre-existing symlink or file raced into place.
-        let mut out = OpenOptions::new().write(true).create_new(true).open(&partial).map_err(shown)?;
+        let mut out = OpenOptions::new().write(true).create_new(true).open(&stage).map_err(shown)?;
         let encoded = file::encode(tables);
         let result = (|| -> std::io::Result<()> {
             out.write_all(&encoded)?;
             out.sync_all()?;
             drop(out);
-            fs::rename(&partial, &self.path)
+            fs::rename(&stage, &self.path)
         })();
         if let Err(e) = result {
-            let _ = fs::remove_file(&partial);
+            let _ = fs::remove_file(&stage);
             return Err(shown(e));
         }
         // Make the rename itself last; a folder can't be opened to flush on
