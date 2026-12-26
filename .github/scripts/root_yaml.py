@@ -93,7 +93,9 @@ def problems(root, tracked):
         if not isinstance(doc, dict):
             out.append(f"{name}: must be a mapping at the top level")
             continue
-        out += shape_problems(name, doc)
+        # CodeRabbit's settings file has CodeRabbit's shape, not ours.
+        if name != ".coderabbit.yaml":
+            out += shape_problems(name, doc)
         if name == "AUDIT.yaml":
             audit = doc
     if "AUDIT.yaml" not in names:

@@ -229,6 +229,15 @@ def _package_table(t, path):
     return pkg
 
 
+def _read_package_toml(path):
+    """The TOML object at PATH, or die with the file and what is wrong."""
+    try:
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    except (OSError, ValueError) as e:
+        die("%s cannot be read as TOML: %s" % (path, e))
+
+
 def package_manifest(folder):
     """The package's manifest. `Rattle.json` if the author wrote one; else a
     best-effort one synthesised from rattle.toml + BUILD.bazel, so an existing
@@ -241,8 +250,7 @@ def package_manifest(folder):
     if not rt.exists():
         die("no %s and no rattle.toml in %s — write a %s (a package: its name, version and "
             "crates)" % (MANIFEST, folder, MANIFEST))
-    with open(rt, "rb") as f:
-        t = tomllib.load(f)
+    t = _read_package_toml(rt)
     pkg = _package_table(t, rt)
     crates = {c: {"path": "."} for c in crate_names_from_build(folder)}
     # A package is named by its crate (a package name), not by its repo: the
@@ -690,8 +698,7 @@ def cmd_proof_status(args):
     rt = root / "rattle.toml"
     if not rt.exists():
         die("no rattle.toml in %s" % root)
-    with open(rt, "rb") as f:
-        t = tomllib.load(f)
+    t = _read_package_toml(rt)
     pkg = _package_table(t, rt)
     name = pkg.get("name", ".")
     if type(name) is not str:
@@ -4097,14 +4104,19 @@ def collect_doc_tests(package):
 
 def _crate_closure(name, crates):
     """`name` and the crates of the package below it, the ones that it needs first."""
-    order = []
+    order, active = [], []
 
     def visit(crate):
         if crate in order:
             return
+        if crate in active:
+            die("the crates need each other in a circle: %s"
+                % " -> ".join(active[active.index(crate):] + [crate]))
+        active.append(crate)
         for dep in crates[crate][1]:
             if dep in crates:
                 visit(dep)
+        active.pop()
         order.append(crate)
 
     visit(name)
@@ -4124,6 +4136,8 @@ def app_command(compiler, crates, direct, example, output):
     libraries = compiler.libraries()
     command = [str(compiler.exe), "build", "--unproved", "--crate-name", "app",
                "--output", str(output), "--library-crates", ",".join(libraries)]
+    if compiler.macos:
+        command += ["--target", compiler.target]
     command += ["%s=%s" % (lib, compiler.std / (lib + ".rti")) for lib in libraries]
     order = []
     for name in direct:
@@ -4291,6 +4305,8 @@ def run_doc_tests(package, args):
         if todo and unknown:
             die("`%s` depends on %s, which is not a crate of this package or of the compiler's "
                 "std, so its doc tests cannot be built here" % (name, ", ".join(unknown)))
+        if todo:
+            _crate_closure(name, crates)
     totals = [0, 0, 0]
     for name, found in tests.items():
         chosen = chosen_of[name]
@@ -4662,6 +4678,8 @@ def cmd_bench(args):
     if unknown:
         die("the package depends on %s, which is not a crate of this package or of the compiler's "
             "std, so its benchmarks cannot be built here" % ", ".join(unknown))
+    for name in sorted(crates):  # refuse a circle before making the output folder
+        _crate_closure(name, crates)
     folder = own_path(package.joinpath(*_BENCH_FOLDER), package)
     for name, _file in chosen:
         own_file(folder / (name + ".bin"), package)
@@ -4972,6 +4990,8 @@ def _fuzz_build(package, name, file, args, marked=False):
     if unknown:
         die("the package depends on %s, which is not a crate of this package or of the compiler's "
             "std, so its fuzz targets cannot be built here" % ", ".join(unknown))
+    for crate in sorted(crates):  # refuse a circle before building or making the work folder
+        _crate_closure(crate, crates)
     for place in (("fuzz", "corpus", name), ("fuzz", "artifacts", name)):
         own_path(package.joinpath(*place), package)  # said now, and not after a long run
     work = package.joinpath(*_FUZZ_WORK, name)
@@ -5885,15 +5905,16 @@ def cmd_uninstall(args):
     """`cargo rattle uninstall NAME...`: remove programs that `install` put in bin/."""
     root = install_root(args.root)
     record = read_install_record(root)
-    missing = [name for name in args.name if name not in record]
+    names = list(dict.fromkeys(args.name))
+    missing = [name for name in names if name not in record]
     if missing:
         die("not installed by `cargo rattle` in %s: %s (see `install --list`); nothing was "
             "removed" % (root, ", ".join(q(m) for m in missing)))
-    for name in args.name:
+    for name in names:
         dest = root / "bin" / name
         if dest.is_dir() and not dest.is_symlink():
             die("%s is a folder, not a program; it was left alone" % dest)
-    for name in args.name:
+    for name in names:
         dest = root / "bin" / name
         try:
             dest.unlink()
@@ -5948,6 +5969,17 @@ def compiler_names():
     return "rattle", "rattle-x86_64-linux", "x86_64-linux"
 
 
+_MAC_PACKAGE = "rattle-aarch64-macos"
+
+
+def mac_attributes(file):
+    try:
+        return subprocess.run(["/usr/bin/xattr", str(file)], capture_output=True, check=True,
+                              timeout=10, text=True).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError) as e:
+        die("cannot inspect %s: %s" % (file, e))
+
+
 class Compiler:
     """A compiler package: `exe` is the compiler, `std` the folder of the standard library."""
 
@@ -5955,6 +5987,46 @@ class Compiler:
         # whole paths, since a step may run in another folder than the one that a user named them from
         self.exe, self.std = Path(exe).absolute(), Path(std).absolute()
         self.target = compiler_names()[2]
+        # Keep Linux and Windows package layouts unchanged, including cross-host tooling.
+        self.facade = self.exe.with_name("libantt_facade.dylib")
+        # A partial extraction can be missing both the marker and the library.
+        if sys.platform == "darwin":
+            folder = self.exe.parent
+            try:
+                named = folder.name.casefold() == _MAC_PACKAGE or folder.resolve().name.casefold() == _MAC_PACKAGE
+            except (OSError, RuntimeError) as e:
+                die("cannot resolve %s: %s" % (folder, e))
+            if named or self.facade.is_file() or (folder / "TARGET").is_file():
+                self.target = "arm64-macos"
+
+    @property
+    def macos(self):
+        return self.target == "arm64-macos"
+
+    def mac_files(self):
+        # ARM64 consumes MIR bodies, not the x86 object files.
+        yield self.exe
+        yield self.facade
+        for lib in _DOC_LIBRARIES:
+            for ext in (".rti", ".rtc", ".rtb"):
+                yield self.std / (lib + ext)
+
+    def check_mac(self):
+        marker = self.exe.with_name("TARGET")
+        try:
+            if marker.exists() and (not marker.is_file() or marker.read_bytes() != b"arm64-macos\n"):
+                die("wrong target in Apple silicon package: %s" % marker)
+        except OSError as e:
+            die("cannot read %s: %s" % (marker, e))
+        for file in self.mac_files():
+            try:
+                if not file.is_file() or not file.stat().st_size:
+                    die("incomplete Apple silicon package: missing or empty %s" % file)
+            except OSError as e:
+                die("cannot inspect %s: %s" % (file, e))
+        for file in (self.exe, self.facade):
+            if "com.apple.quarantine" in mac_attributes(file):
+                die("macOS quarantine on %s: check the download and its source before running it" % file)
 
     @property
     def windows(self):
@@ -5967,6 +6039,14 @@ class Compiler:
     def identity(self):
         """What makes a build out of date when it changes: the compiler and its library."""
         parts = []
+        if self.macos:
+            parts.append(self.target)
+            for file in self.mac_files():
+                try:
+                    parts.append("%s %s" % (file, sha256_file(file)))
+                except OSError as e:
+                    die("cannot read %s: %s" % (file, e))
+            return "\n".join(parts)
         for file in (self.exe, self.std / "std.rti"):
             try:
                 info = file.stat()
@@ -5996,14 +6076,18 @@ def _named_compiler(text, where):
     return found
 
 
-def _with_unpacked(bases):
+def _with_unpacked(bases, *, nearby=False):
     """Each base, and the package folder in it, also when the zip was unpacked twice."""
-    name = compiler_names()[1]
+    names = [compiler_names()[1]]
+    # A Mac preview found by name can be suggested, never started on that basis.
+    if nearby and sys.platform == "darwin":
+        names.insert(0, _MAC_PACKAGE)
     seen = []
     for base in bases:
-        for candidate in (base, base / name, base / name / name):
-            if candidate not in seen:
-                seen.append(candidate)
+        for name in names:
+            for candidate in (base, base / name, base / name / name):
+                if candidate not in seen:
+                    seen.append(candidate)
     return seen
 
 
@@ -6020,7 +6104,7 @@ def compiler_nearby():
     """A compiler package in the current folder or three above it, which is named in a message
     and never started."""
     here = Path.cwd().resolve()
-    for folder in _with_unpacked([here] + list(here.parents)[:3]):
+    for folder in _with_unpacked([here] + list(here.parents)[:3], nearby=True):
         found = _compiler_in(folder)
         if found is not None:
             return found
@@ -6100,11 +6184,17 @@ def compiler_or_die(option, use=""):
             die("no Rattle compiler found%s, and a package in %s is not started on its own, since a "
                 "project must not supply its own compiler: if you trust it, run again with "
                 "--compiler %s" % (use, near.exe.parent, _quote_argument(str(near.exe.parent))))
+        if sys.platform == "darwin":
+            die("no Rattle compiler found%s: use --compiler or $RATTLE_COMPILER with a trusted "
+                "rattle-aarch64-macos preview on Apple silicon. The %s package at %s is for Linux."
+                % (use, compiler_names()[1], RELEASES))
         name = compiler_names()[1] + (".zip" if IS_WINDOWS else ".tar.gz")
         die("no Rattle compiler found%s: download %s from %s, unpack it, and name its folder "
             "with --compiler or $RATTLE_COMPILER (or leave it in ~/Downloads or ~/.rattle)%s"
             % (use, name, RELEASES, "" if sys.platform in ("linux", "win32") else
                "; there is none for this system yet, only for Linux and Windows on x86-64"))
+    if found.macos:
+        found.check_mac()
     return found
 
 
@@ -6300,10 +6390,14 @@ def _unpacked_package(name, entry, folder, args):
         return
     with tempfile.TemporaryDirectory(prefix="cargo-rattle-") as tmp:
         if fresh:
-            data, why = _vendor_fetch(name, entry, None, getattr(args, "offline", False))
+            given = getattr(args, "archives", None)
+            archives = Path(given) if given else None
+            data, why = _vendor_fetch(name, entry, archives, getattr(args, "offline", False))
             if data is None:
                 die("the package `%s`: %s" % (name, why))
-            say("Downloading", "%s v%s" % (name, entry["version"]), getattr(args, "quiet", False))
+            here = archives is not None and (archives / archive.name).is_file()
+            say("Unpacking" if here else "Downloading", "%s v%s" % (name, entry["version"]),
+                getattr(args, "quiet", False))
         stage = Path(tmp) / "stage"
         why = _vendor_unpack(data, name, entry["version"], stage)
         if why:
@@ -6448,16 +6542,13 @@ def source_files(folder, root):
     return found
 
 
-def source_digest(project, order):
-    """One hash of the sources of these crates: every file below each crate's `src/` (for a program
-    of `examples/` or `tests/`, below that folder)."""
-    h = hashlib.sha256()
-    for name in order:
-        crate = project.crates[name]
-        h.update(("crate %s %s\n" % (name, crate.kind)).encode("utf-8"))
-        for name, path in sorted(source_files(crate.sources, crate.package.folder).items()):
-            h.update(name.encode("utf-8") + b"\0")
-            h.update(sha256_file(path).encode("ascii"))
+def source_digest(crate):
+    """One hash of the sources of a crate: every file below its `src/` (for a program of `examples/`
+    or `tests/`, below that folder)."""
+    h = hashlib.sha256(("crate %s %s\n" % (crate.name, crate.kind)).encode("utf-8"))
+    for name, path in sorted(source_files(crate.sources, crate.package.folder).items()):
+        h.update(name.encode("utf-8") + b"\0")
+        h.update(sha256_file(path).encode("ascii"))
     return h.hexdigest()
 
 
@@ -6548,6 +6639,9 @@ class Build:
         self.started = time.monotonic()
         self.announced = []
         self.marked = set()  # the crates that have marks: see `Coverage`
+        self.digests = {}  # of the crates' sources: see `digest`
+        self.moved = set()  # the crates with a source that was saved since its digest: see `unchanged`
+        self.finished = {}  # the key and the outputs of each step that this command ran: see `remember`
         self.secret = _build_secret()
 
     # the options that every step of one build shares
@@ -6555,7 +6649,7 @@ class Build:
         return self.compiler.libraries()
 
     def target_flags(self):
-        return ["--target", self.compiler.target] if self.compiler.windows else []
+        return ["--target", self.compiler.target] if self.compiler.windows or self.compiler.macos else []
 
     def visible(self, crate):
         """The standard library crates that `crate` may name: its `deps` that are the library's
@@ -6621,24 +6715,54 @@ class Build:
             return None
         return hmac.new(self.secret, json.dumps(parts).encode("utf-8"), "sha256").hexdigest()
 
-    def record(self, name, key, outputs):
-        """The record of a finished step: its key and the bytes of all that it wrote."""
-        return self.seal("made", name, key, [[p.name, sha256_file(p)] for p in outputs])
+    def written(self, outputs):
+        """What a finished step wrote: the name of each file and the hash of its bytes."""
+        return [[p.name, sha256_file(p)] for p in outputs]
 
     def is_fresh(self, name, key, outputs):
-        """Whether an earlier build of this user made `outputs` from the same key, and they are
-        unchanged. A `target` that someone else filled passes for nothing."""
+        """Whether this command or an earlier build of this user made `outputs` from the same key, and
+        they are unchanged. A `target` that someone else filled passes for nothing."""
         try:
+            if name in self.finished:
+                return self.finished[name] == (key, self.written(outputs))
             kept = self.key_file(name).read_bytes()
-            made = self.record(name, key, outputs)
+            made = self.seal("made", name, key, self.written(outputs))
         except OSError:
             return False
         return made is not None and hmac.compare_digest(kept, made.encode("ascii"))
 
-    def remember(self, name, key, outputs):
-        made = self.record(name, key, outputs)
-        if made is not None:
+    def remember(self, name, key, outputs, order):
+        """Keep the record of a finished step, unless a source of the crates `order` was saved since
+        its digest was taken: the step may have read the new text, or what a step below made of it,
+        and the key stands for the old. Then the next command runs the step again, and this one doesn't."""
+        written = self.written(outputs)
+        self.finished[name] = key, written
+        made = self.seal("made", name, key, written)
+        if made is not None and self.unchanged(order):
             write_own(self.key_file(name), self.root, made)
+
+    def digest(self, name):
+        """The hash of a crate's sources as they were when this command first used them. A crate above
+        is built against what the compiler made of those. If its key took a file that was saved
+        meanwhile, the next command would find that key current and not build the crate again."""
+        crate = self.project.crates[name]
+        at = (name, crate.sources)  # `Coverage` gives a crate a marked copy
+        if at not in self.digests:
+            self.digests[at] = source_digest(crate)
+        return self.digests[at]
+
+    def unchanged(self, order):
+        """Whether the sources of these crates are the ones of their digests, and were each time that
+        this command looked: before a step and after it. A crate whose old text was put back does not
+        count, since a step may have read the other one, and the steps above use what it made."""
+        for name in order:
+            try:
+                if source_digest(self.project.crates[name]) == self.digest(name):
+                    continue
+            except OSError:  # a file that is being replaced
+                pass
+            self.moved.add(name)
+        return self.moved.isdisjoint(order)
 
     def key(self, order, commands, text=""):
         """What a step is made from: the compiler, the sources of the crates `order` and which of them
@@ -6646,7 +6770,7 @@ class Build:
         source that this command wrote. Not `--threads`, which changes no output of the compiler."""
         h = hashlib.sha256()
         crates = [self.listed(name, self.place(self.project.crates[name].root)) for name in order]
-        for part in (self.compiler.identity(), self.profile, source_digest(self.project, order),
+        for part in (self.compiler.identity(), self.profile, *map(self.digest, order),
                      json.dumps([crates, commands, text])):
             h.update(part.encode("utf-8") + b"\0")
         return h.hexdigest()
@@ -6670,6 +6794,7 @@ class Build:
                 die("the path %s has a comma, which the compiler reads as the end of a name" % root)
         command = self.program_command(crate, order, part, self.path) + self.threads()
         self.announce(order)
+        self.unchanged(order)  # notes a source that was saved before the compiler reads it
         foreign = self.known_foreign(crate, key)
         try:
             if foreign is None:
@@ -6684,7 +6809,8 @@ class Build:
                 else:
                     foreign = found.group(1).rpartition("::")[2]
             if foreign is not None:
-                self.mark_foreign(crate, key, foreign)
+                if self.unchanged(order):
+                    self.mark_foreign(crate, key, foreign)
                 if not self.build_with_image(crate, order, part, foreign):
                     return None
             try:
@@ -6695,7 +6821,7 @@ class Build:
         finally:
             if part.exists():
                 part.unlink()  # a stopped or failed build leaves no half of a program
-        self.remember(crate.name, key, [final])
+        self.remember(crate.name, key, [final], order)
         return final
 
     def program_command(self, crate, order, part, path):
@@ -6703,6 +6829,10 @@ class Build:
         command = [str(self.compiler.exe), "build", "--unproved"]
         if self.compiler.windows:
             command += ["--baseline"] + self.target_flags()
+        elif self.compiler.macos:
+            command += self.target_flags()
+            if self.release:
+                command += ["-O3", "--whole-program"]
         elif self.release:
             command += ["-O3"]
         libraries = self.libraries()
@@ -6736,6 +6866,9 @@ class Build:
         for --release), `imports` names the foreign functions, a C compiler links those with libc into
         an image, and `link --image` puts the program's code into it. Only libc is linked: no other C
         library, and no C source file of the project. True when `part` is written."""
+        if self.compiler.macos:
+            print("error: cargo rattle cannot link a foreign image for macOS", file=sys.stderr)
+            return False
         asked = "the program calls foreign code through `%s`" % function
         if self.compiler.windows:
             print("error: %s, so it needs an image, and `cargo rattle` makes none for Windows yet"
@@ -6786,6 +6919,9 @@ class Build:
     def steps(self, order, upto):
         """Run `interface`, `bodies` and (for `upto` == "object") `object` for each crate.
         True when all succeeded."""
+        if self.compiler.macos:
+            # The Mac linker reads .rti, .rtc and .rtb. Never ask for an x86 object.
+            upto = "bodies"
         for name in order:
             crate = self.project.crates[name]
             below = [n for n in crate_order(self.project, [name]) if n != name]
@@ -6818,10 +6954,11 @@ class Build:
             return True
         if own:
             self.announce(own)
+        self.unchanged(list(below) + own)
         for command in commands(self.path):
             if not self.compile(command):
                 return False
-        self.remember(stem, key, list(outs.values()))
+        self.remember(stem, key, list(outs.values()), list(below) + own)
         return True
 
     def library_commands(self, crate, root, below, direct, objects, tests, outs, path):
@@ -6910,7 +7047,7 @@ class Build:
         if not self.compile(self.tests_command(crate, stems, stem, program, self.path) + self.threads()):
             self.fail(crate)
             return None
-        self.remember(stem + ".program", key, [program])
+        self.remember(stem + ".program", key, [program], order)
         return program
 
     def tests_command(self, crate, stems, stem, program, path):
@@ -8158,6 +8295,8 @@ def cmd_coverage(args):
     if others:
         die("coverage --test takes one member at a time: name it with -p; the members are: %s"
             % ", ".join(j.project.package.name for j in [job] + [j for j, _ in others]))
+    if args.test and job.compiler.macos:
+        die("coverage --test needs x86 object files and is unavailable on macOS")
     if args.test and job.compiler.windows:
         die("coverage --test is not available for Windows yet")
     job.out = own_path(job.target / "coverage", job.root)
@@ -9102,7 +9241,11 @@ def main():
                        "(`rattle` and `std/`), or its `rattle` (default: $RATTLE_COMPILER, the "
                        "`rattle` on PATH, then a package in ~/Downloads, ~/.rattle or beside "
                        "this script)")
-        p.add_argument("--offline", action="store_true", help="download no package")
+        p.add_argument("--archives", metavar="DIR", help="a folder that may hold the archives "
+                       "of https:// and git packages, as NAME-VERSION.zip; one is used before "
+                       "any download, and only if its sha256 is the one in the entry")
+        p.add_argument("--offline", action="store_true", help="download no package: take "
+                       "every archive from a file:/// url, --archives, or target/packages")
         p.add_argument("-q", "--quiet", action="store_true", help="print only errors and the "
                        "note that nothing was proved")
         p.add_argument("-v", "--verbose", action="store_true", help="print each compiler command")

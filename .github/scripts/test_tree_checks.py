@@ -6,20 +6,27 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import tree_checks as T
+import trusted_base
 from test_ci_queue import jobs, workflow_texts
 
 STEP = "workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)"
 
 
 def programs():
-    return {w for c in T.CHECKS for w in c.cmd if "/" in w and w != T.PY[0]}
+    return {w for c in T.CHECKS for w in c.cmd if w.endswith((".py", ".sh"))}
 
 
 class OneList(unittest.TestCase):
     def test_every_program_of_the_list_is_there(self):
         self.assertEqual([p for p in programs() if not (T.ROOT / p).is_file()], [])
+
+    def test_every_file_a_check_runs_has_an_owner(self):
+        text = (T.ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
+        run = {p for p in programs() | set(T.CODE) if p.endswith((".py", ".sh"))}
+        self.assertEqual(sorted(p for p in run if not trusted_base.owners(p, text)), [])
 
     def test_the_callers_run_the_list_and_keep_none_of_their_own(self):
         own = programs()
@@ -76,6 +83,12 @@ class Run(unittest.TestCase):
         failed, said = self.go(*fork)
         self.assertEqual((failed, said[0][:27]), ([], "NOT RUN  FORK-CHANGES.yaml:"))
         self.assertEqual(self.go(*fork, everything=True)[0], ["FORK-CHANGES.yaml"])
+
+    def test_the_check_that_reads_toml_is_not_run_on_a_python_that_cannot(self):
+        check, = (c for c in T.CHECKS if c.cmd == T.script("unsafe_owners.py"))
+        for version, why in (((3, 9, 6), "unsafe_owners.py needs Python 3.11"), ((3, 11, 0), "None")):
+            with mock.patch.object(T.sys, "version_info", version):
+                self.assertTrue(str(T.missing(check, None)).startswith(why), version)
 
     def test_a_check_compares_only_when_there_is_a_base(self):
         c = T.Check("x", ("x", "{upstream}"), ("--commits", "{base}..HEAD"))
@@ -174,6 +187,16 @@ class Merged(unittest.TestCase):
             # The tree is a commit whose history the checks can read, and the checkout stays as it was.
             self.assertIn(f"FAILED   not both\nparents {main} {self.topic}", said)
         self.assertEqual((self.git("status", "--porcelain"), self.git("rev-parse", "HEAD")), (before, main))
+
+    def test_a_pull_request_is_compared_with_the_main_it_is_merged_with(self):
+        old = self.git("rev-parse", "main")
+        main = self.commit("c", "1\n")
+        self.git("merge", "-q", "--no-ff", "-m", "m", self.topic)
+        self.assertEqual(T.newest_base(old, self.root, "pull_request"), main)
+        # A push to main brings all that is new since the last one, and a head that is no merge stays.
+        self.assertEqual(T.newest_base(old, self.root, "push"), old)
+        self.git("switch", "-q", "topic")
+        self.assertEqual(T.newest_base(old, self.root, "pull_request"), old)
 
     def test_only_a_reviewed_head_runs_its_own_scripts(self):
         self.git("switch", "-q", "topic")
