@@ -656,10 +656,20 @@ CONTROLS = [
      "test_automerge_gate", "test_the_owners_own_paths_need_the_owner_too"),
     # The bot merges proved Rattle code that no proof run has read.
     (G, '        reasons.add("unproved")\n', "        pass\n",
-     "test_automerge_gate", "test_proved_code_waits_for_its_proof_run_whoever_approved"),
+     "test_automerge_gate", ("test_proved_code_waits_for_its_proof_run_whoever_approved",
+                             "test_a_proved_crate_is_proved_code_wherever_it_lies")),
+    # Only the compiler and the library count as proved code.
+    (G, '    return packages.get(folder, False) and "tests" not in path.split("/")\n', "    return False\n",
+     "test_automerge_gate", "test_a_proved_crate_is_proved_code_wherever_it_lies"),
     # A lesson loses the test that guards it, and nobody looks.
     (G, "    if path in SHARED_LISTS and removed_lines(f):\n", "    if False:\n",
      "test_automerge_gate", "test_a_lesson_that_loses_its_guard_is_held"),
+    # The gate holds only the dot names of git.
+    (G, 'low.startswith(".") and path.split("/")[0] != ".github"', 'low.startswith(".git") and low != ".github"',
+     "test_automerge_gate", ("test_bad_path_names_are_held", "test_each_build_file_name_is_held")),
+    # A file of instructions below the root is not held.
+    (G, '        out.add("guidance")\n', "        pass\n",
+     "test_automerge_gate", "test_a_file_of_instructions_is_held_below_the_root"),
     # A check that passed hides the failure of another run of the same name.
     (G, 'return [c for c in checks if c.get("conclusion") != "cancelled"', 'return [c for c in checks if c.get("conclusion") == "success"',
      "test_automerge_gate", "test_a_newer_run_of_that_name_does_not_hide_a_failure"),
@@ -922,13 +932,40 @@ CONTROLS = [
      "test_land_queue", "test_a_forks_commit_is_never_stored_as_a_branch_of_ours"),
     # One landing that waits for a check keeps every later pull request waiting.
     ("../tools/maintainer/land-queue.py", "limit=LANDING)", "limit=None)",
-     "test_land_queue", "test_a_landing_that_waits_too_long_is_left_for_the_next_pass"),
+     "test_land_queue", ("test_a_landing_that_waits_too_long_is_left_for_the_next_pass",
+                         "test_a_landing_stopped_after_its_merge_still_publishes_the_site")),
     # A report without --land starts proof runs, or calls an unproved change ready.
     ("../tools/maintainer/land-queue.py", "if wanted and not start:", "if False:",
      "test_land_queue", "test_a_missing_proof_is_named_without_land_and_not_started"),
     # A pull request that waits for its checks is landed all the same.
     ("../tools/maintainer/land-queue.py", 'waits_for_a_person(pull) or waits_for_ci(checks(pull["headRefOid"]))', "waits_for_a_person(pull)",
      "test_land_queue", "test_a_pull_request_that_waits_never_holds_a_ready_one"),
+    # An old red run beside a newer green one is left, and GitHub refuses the merge.
+    ("../tools/maintainer/ci_ok.py", 'if now == "passed" and old:', "if False:",
+     "test_land_pr", "test_an_old_red_run_beside_a_green_one_judges_again"),
+    # A status that anybody set counts as the owner's approval.
+    ("../tools/maintainer/land-queue.py", 'return (status.get("creator") or {}).get("login") == OWNER', "return True",
+     "test_land_queue", "test_the_approval_of_a_commit_that_the_landing_pushed_counts"),
+    # What a killed landing left stops every pass after it.
+    ("../tools/maintainer/land-queue.py", "        self.recover()\n", "",
+     "test_land_queue", "test_a_killed_landing_leaves_nothing_in_the_way_of_the_next"),
+    # A landing that merged and was then stopped never publishes the page.
+    ("../tools/maintainer/land-queue.py", "return self.publish()", "return None",
+     "test_land_queue", "test_a_landing_stopped_after_its_merge_still_publishes_the_site"),
+    # A stopped command leaves what it started running, in a clone that the next landing uses.
+    ("../tools/maintainer/land-queue.py", "os.killpg(going.pid, signal.SIGKILL)", "going.kill()",
+     "test_land_queue", ("test_a_stopped_command_ends_with_all_it_started", "test_no_command_can_hold_the_pass")),
+    # A command without a limit holds the pass.
+    ("../tools/maintainer/land-queue.py", "limit=QUICK", "limit=None", "test_land_queue", "test_no_command_can_hold_the_pass"),
+    # A list of runs that was cut passes for all of them, and a proof starts twice.
+    ("../tools/maintainer/land-queue.py", "if wanted and len(known) >= HISTORY:", "if False:",
+     "test_land_queue", "test_a_cut_history_never_starts_a_second_run"),
+    # A report judges proofs against an old main.
+    ("../tools/maintainer/land-queue.py", "if args.land else clone.base()", "if args.land else None",
+     "test_land_queue", "test_a_report_knows_main_as_it_is_now"),
+    # A check that ended in some other way than failure passes for a green one.
+    ("../tools/maintainer/land-queue.py", 'run["conclusion"] not in red_runs.PASSING', 'run["conclusion"] == "failure"',
+     "test_land_queue", "test_a_check_that_neither_passed_nor_failed_by_name_is_red"),
     # The required check leaves the proof runs out.
     ("scripts/trusted_base.py", "max(code, holds(head), proofs(argv[0], head), runs(head))", "max(code, holds(head), runs(head))",
      "test_trusted_base", "test_a_missing_proof_run_fails_the_required_check"),
@@ -1073,6 +1110,9 @@ CONTROLS = [
     ("workflows/crypto-proofs.yml", "key: ${{ steps.sources.outputs.key }}",
      "key: compiler-Linux-${{ hashFiles('rattle/**', 'x86-model/**') }}",
      "test_compiler_key.Workflows", "test_every_compiler_in_the_cache_has_this_key"),
+    # Every run saves the cache of the proofs.
+    ("workflows/crypto-proofs.yml", "github.ref == 'refs/heads/main' && steps.disk", "steps.disk",
+     "test_compiler_key.Workflows", "test_the_cache_of_the_proofs_is_saved_on_main_right_after_them"),
     # A push that changes antt leaves main without a compiler of its own.
     ("workflows/bootstrap.yml", '      - "antt/**"\n', "",
      "test_compiler_key.Workflows", "test_a_push_starts_the_build_for_exactly_the_sources"),

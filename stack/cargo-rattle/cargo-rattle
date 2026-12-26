@@ -777,13 +777,24 @@ def _read_root_manifest(folder):
     die("no %s and no rattle.toml in %s" % (MANIFEST, folder))
 
 
+def _requires_problem(requires):
+    """What is wrong with `requires`, or None: it names packages, and a version of three
+    numbers for each."""
+    if type(requires) is not dict or any(type(v) is not str for v in requires.values()):
+        return "has to be an object of version texts"
+    for name, version in sorted(requires.items()):
+        if not _NAME_OK.fullmatch(name) or not _VERS.fullmatch(version):
+            return ("asks for %s %s, and has to name packages (lowercase letters and digits) "
+                    "and versions like 1.2.3" % (q(name), q(version)))
+    return None
+
+
 def _manifest_requires(manifest, where):
-    """`requires` of a manifest, as an object of version texts, or die."""
+    """`requires` of a manifest, or die."""
     requires = manifest.get("requires")
-    if requires is not None and (
-            type(requires) is not dict
-            or any(type(v) is not str for v in requires.values())):
-        die("`requires` of %s has to be an object of version texts" % where)
+    problem = None if requires is None else _requires_problem(requires)
+    if problem:
+        die("`requires` of %s %s" % (where, problem))
     return requires
 
 
@@ -1228,9 +1239,9 @@ def _nodes(loaded, problems):
         if manifest is not None:
             crates = sorted(manifest["crates"]) if type(manifest.get("crates")) is dict else []
             requires = manifest.get("requires") or {}
-            if type(requires) is not dict or any(type(v) is not str for v in requires.values()):
-                problems.append({"package": name, "message": "`requires` is not an object "
-                                 "of version texts"})
+            problem = _requires_problem(requires)
+            if problem:
+                problems.append({"package": name, "message": "`requires` " + problem})
                 requires = {}
             deps = _edges(requires, loaded)
         info.update(crates=crates, dependencies=deps)
@@ -1246,9 +1257,10 @@ def _direct_edges(data, package, names, loaded, where):
     if requires is None:
         return [{"name": n, "req": None, "found": True, "compatible": None}
                 for n in sorted(names)]
-    if type(requires) is dict and all(type(v) is str for v in requires.values()):
-        return _edges(requires, loaded)
-    die("`requires` of %s has to be an object of version texts" % where)
+    problem = _requires_problem(requires)
+    if problem:
+        die("`requires` of %s %s" % (where, problem))
+    return _edges(requires, loaded)
 
 
 def read_graph(folder, *archives):
@@ -2175,6 +2187,8 @@ _WINDOWS_DEVICES = frozenset(
     + ["lpt%d" % n for n in range(10)])
 _WINDOWS_FILE_DEVICES = _WINDOWS_DEVICES | frozenset(["conin$", "conout$"])
 _WINDOWS_CHARACTERS = re.compile(r'[<>:"|?*]')
+# LIBRAR~1.RT: the second, short name that a Windows disk gives a file with a longer name.
+_WINDOWS_SHORT = re.compile(r"~[0-9]")
 _BAZEL_FILES = frozenset(["build", "build.bazel", "module.bazel", "repo.bazel",
                           "workspace", "workspace.bazel"])
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -2628,6 +2642,12 @@ def check_archive_names(infos, name, vers):
                     or part.split(".")[0].rstrip(" ").lower() in _WINDOWS_FILE_DEVICES):
                 raise Refusal("zip-name-windows", "the entry %s has the part %s, which "
                               "Windows cannot have in a name" % (q(text), q(part)))
+            if _WINDOWS_SHORT.search(part):
+                raise Refusal("zip-name-windows", "the entry %s has the part %s, which Windows "
+                              "may take for the short name of another file" % (q(text), q(part)))
+            if part.lower() == ".git":
+                raise Refusal("zip-name-git", "the entry %s has the part %s, and git reads the "
+                              "folder that holds one as a repository" % (q(text), q(part)))
             if part.lower() in _BAZEL_FILES or part.lower().endswith(".bzl"):
                 raise Refusal("zip-name-bazel", "the entry %s has the part %s, a name that "
                               "Bazel reads as a build file" % (q(text), q(part)))
@@ -2645,6 +2665,18 @@ def check_archive_names(infos, name, vers):
         if not text.endswith("/") and any(other.startswith(key + "/") for other in seen):
             raise Refusal("zip-name-conflict", "the entry %s is a file, and also the folder "
                           "of another entry" % q(text))
+    # Two folders of one name if case is ignored (`src/lib.rt` beside `SRC/more.rt`).
+    # Entries that share a folder are neighbors when sorted by their folded parts.
+    ordered = sorted((text.rstrip("/").split("/") for text in seen.values()),
+                     key=lambda parts: [part.casefold() for part in parts])
+    for one, two in zip(ordered, ordered[1:]):
+        for a, b in zip(one, two):
+            if a.casefold() != b.casefold():
+                break
+            if a != b:
+                raise Refusal("zip-name-duplicate", "the entries %s and %s are in the folders "
+                              "%s and %s, which are one folder if case is ignored"
+                              % (q("/".join(one)), q("/".join(two)), q(a), q(b)))
 
 
 def central_names(data):
@@ -3688,6 +3720,10 @@ def cmd_test(args):
     if args.doc:
         return run_doc_command(args)
     jobs = [] if args.target else integration_jobs(args)  # refuse before anything runs
+    if not (args.target or args.test or args.no_doc or args.no_run):
+        package = package_root(Path.cwd().resolve())
+        if package is not None:
+            doc_crates(package)  # the doc tests come last, and refuse a broken manifest: do it now
     root = None if args.test else bazel_module_root(Path.cwd().resolve())
     if root is None and jobs:
         run_integration_tests(jobs, args)
@@ -4073,14 +4109,14 @@ def doc_crates(package):
         return []
     found = []
     for name in sorted(crates):
+        where = "the crate `%s` of %s" % (name, package / MANIFEST)
         entry = crates[name] if type(crates[name]) is dict else {}
-        folder = _crate_path(package, entry.get("path", "."), "the crate `%s` of %s"
-                             % (name, package / MANIFEST))
+        deps, _ = _crate_deps(entry, where)
+        folder = _crate_path(package, entry.get("path", "."), where)
         source_files(folder / "src", package)  # dies on a link or a pipe
         root = next((folder / "src" / ("lib" + ext) for ext in (".rt", ".rs")
                      if (folder / "src" / ("lib" + ext)).is_file()), None)
         if root is not None:
-            deps = [d for d in entry.get("deps", []) if type(d) is str]
             found.append((name, root, deps))
     return found
 
@@ -5112,10 +5148,10 @@ def _release(file, vers):
 
 def _record_requires(record, name):
     requires = record.get("requires", {})
-    if type(requires) is not dict or any(
-            type(k) is not str or type(v) is not str for k, v in requires.items()):
-        raise Refusal("index-invalid", "the index has `requires` of %s %s that is not an "
-                      "object of version texts" % (name, q(record.get("vers"))))
+    problem = _requires_problem(requires)
+    if problem:
+        raise Refusal("index-invalid", "`requires` of %s %s in the index %s"
+                      % (name, q(record.get("vers")), problem))
     return requires
 
 
@@ -6178,6 +6214,15 @@ def _crate_path(folder, text, where):
     return folder if text == "." else folder.joinpath(*[p for p in text.split("/") if p != "."])
 
 
+def _crate_deps(entry, where):
+    """The `deps` and `test_deps` of a crate entry, both lists of crate names."""
+    deps, test_deps = entry.get("deps", []), entry.get("test_deps", [])
+    for key, names in (("deps", deps), ("test_deps", test_deps)):
+        if type(names) is not list or any(type(d) is not str for d in names):
+            die("`%s` of %s has to be a list of crate names" % (key, where))
+    return deps, test_deps
+
+
 def _read_crates(project, package, manifest, manifest_file):
     crates = manifest.get("crates")
     if type(crates) is not dict or not crates:
@@ -6188,10 +6233,7 @@ def _read_crates(project, package, manifest, manifest_file):
         if type(entry) is not dict or not _CRATE_NAME.match(name):
             die("%s has to be an object, named with lowercase letters, digits and `_`" % where)
         folder = _crate_path(package.folder, entry.get("path", "."), where)
-        deps, test_deps = entry.get("deps", []), entry.get("test_deps", [])
-        for key, names in (("deps", deps), ("test_deps", test_deps)):
-            if type(names) is not list or any(type(d) is not str for d in names):
-                die("`%s` of %s has to be a list of crate names" % (key, where))
+        deps, test_deps = _crate_deps(entry, where)
         source_files(folder / "src", package.folder)  # dies on a link or a pipe, before anything runs
         found = [(kind, folder / "src" / (kind_file + ext))
                  for kind, kind_file in (("bin", "main"), ("lib", "lib")) for ext in (".rt", ".rs")
