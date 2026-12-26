@@ -143,6 +143,45 @@ What the theorems do not say:
 - The addresses of a thread's own memory are taken to be apart from every global address.
 - `ptxas`, the driver, the firmware and the GPU are trusted, as above.
 
+### Run a saved entry on the CPU
+
+```sh
+lake exe ptx-cosim --emitted emitted/vector_add.ptx vector_add 2 2 500 \
+  u64:256,u64:512,u64:768,u32:3 \
+  256:3f800000,40000000,40400000 512:41200000,41a00000,41f00000 768:0,0,0,bf800000
+```
+
+After the file and entry name, give the 1D block count, threads per block,
+total instruction budget and ordered comma-separated ABI arguments. Unsigned
+arguments and buffer bases use decimal byte addresses or scalar values.
+`f32` arguments and buffer cells use hexadecimal binary32 words. Use `-` for
+an empty argument list or an empty buffer's cells. Each buffer is a view of
+one global memory. Overlapping views must supply identical initial bits for
+their shared cells and both show any writes to those cells.
+
+The reader accepts a single `emit_ptx`-formatted PTX 8.0 entry for
+`sm_70` with 64-bit addresses and the instruction subset in
+`PTXModel/Emitted.lean`. Global accesses are ordinary aligned four-byte
+loads and stores. The limits are 1024 threads per block, 4096 threads
+total and 100000 instructions per launch. Each refusal exits nonzero.
+A race refusal names the byte address, both `(block,thread)` pairs and their
+operations. Success prints “this launch of this kernel showed no race in the
+model”, the number of recorded global accesses and the final buffer words
+in argument order. The example's final output buffer contains 11, 22, 33
+and the untouched sentinel −1.
+
+The model runs the threads one after another, each to its `ret`, and records
+every global access. One such run is enough: in this subset a loaded float
+reaches neither an address nor a branch condition, so another order of the
+threads makes the same accesses. A race is two threads at one cell with at
+least one write. The reader refuses every other instruction, barriers and
+atomics among them.
+
+The verdict is about this launch, with these arguments, in this model. It says
+nothing about other sizes or addresses. The model starts every register at
+zero, which a GPU does not promise: a kernel that reads a register before
+writing it can behave differently there.
+
 ## Limits
 
 The companion AnTT abstraction is in `antt/` (#915). It uses natural numbers,
