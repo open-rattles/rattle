@@ -144,8 +144,8 @@ The compiler accepts these with no warning, except where a line says that it ref
 
 Equality can say less than it does in code:
 
-- A clause sees nothing inside a `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`, `OnceLock`, `LazyCell`, `LazyLock`, `TakeOnce`, atomic or `Weak`, even as a field, except for a lock's level. So `result ≡ a` holds of a function that takes two cells and returns `b`. The `.field-0` of an `Rc` or `Arc` of a cell of a `dyn` reads as that `dyn`, but isn't what the cell holds.
-- Any two C function pointers are equal too, as are any two `Waker`s, and any two `Weak`s of a `dyn`.
+- A clause sees nothing inside a `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`, `OnceLock`, `LazyCell`, `LazyLock`, `TakeOnce`, atomic or `rc::Weak`, even as a field, except for a lock's level. So `result ≡ a` holds of a function that takes two cells and returns `b`. The `.field-0` of an `Rc` or `Arc` of a cell of a `dyn` reads as that `dyn`, but isn't what the cell holds.
+- Any two C function pointers are equal too, as are any two `Waker`s, and any two `Weak`s of a `dyn`. A `sync::Weak` of a sized type is seen as an `Option` of the value that its `Arc` had when it was made, `None` if it is from `Weak::new`.
 - Any two `MaybeUninit`s that a clause sees as `None` are equal, whatever bytes they hold. That holds in an import's clause too.
 - Equal `dyn`s behind a reference, a `Box`, an `Rc` or an `Arc` have the same impls. But a proof by hand picks how their hidden values are read, so those may differ, even if they are functions. Any two guards of a `dyn`, such as `Ref`s or `MutexGuard`s, are equal.
 - Equal function pointers are the same function, but a proof by hand can show that two pointers to one function differ. Likewise two values of [some recursive types](../compiler/proving/statements/README.md#recursive-types) may differ though their fields are equal.
@@ -338,7 +338,7 @@ Such a program can get a verdict, which is about the code that runs.
 - A borrowed `const` block may compute the size of an `async` block without the function's type parameters, if only a variable that is never assigned names them.
 - A derive macro can miss its type's own doc, so another of its rules can match.
 - An ambiguous call of a macro, after a `#[macro_use] mod` that redefines it in one expansion, can run the older macro.
-- In a `.rs` file, `r#gen` matches a macro rule's `gen`, and a `$t:ty` takes `gen`, so another rule can run.
+- In a `.rs` file, `r#gen` matches a macro rule's `gen`, and a `$t:ty` takes `gen`, so another rule can run. The same holds for `ensures`, `ghost` and `requires`. `r#a` matches a rule's `a`, and `'r#a` its `'a`.
 - A `where` clause can decide a number differently: one about a type with no parameter, as `P: Into<u64>`, is taken as a hint, and one about `<W<T> as A>::Out` isn't, if an impl gave a callee's result that type. Write the number's type.
 
 The library has a few more. Some collections drop in an unusual order, forgetting a `drain` also loses the items before its range, and `zip` may take an extra item. An impossible atomic ordering from a variable doesn't panic. An exit can lose an unfinished line that another thread is slow to write out.
