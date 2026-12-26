@@ -41,12 +41,12 @@ class Verdict(unittest.TestCase):
                 subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=/dev/null",
                                 *args], cwd=folder, check=True, capture_output=True)
             git("init", "-q")
-            (pathlib.Path(folder) / "old.py").write_text("x = 1\n" * 20, encoding="utf-8")
-            git("add", "old.py")
+            (pathlib.Path(folder) / "before").write_text("x = 1\n" * 20, encoding="utf-8")
+            git("add", "before")
             git("commit", "-qm", "one")
-            git("mv", "old.py", "new.py")
+            git("mv", "before", "after")
             git("commit", "-qm", "two")
-            self.assertEqual(C.changed("HEAD~1", folder), {"old.py", "new.py"})
+            self.assertEqual(C.changed("HEAD~1", folder), {"before", "after"})
 
 
 if __name__ == "__main__":
