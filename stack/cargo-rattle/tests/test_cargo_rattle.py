@@ -393,8 +393,9 @@ class AddTests(unittest.TestCase):
                 "C:\\Users\\a b\\p.zip")
 
     def test_file_url_path_refuses_encoded_unc_paths(self):
-        with unittest.mock.patch.object(
-                cargo_rattle.urllib.request, "url2pathname", nturl2path.url2pathname):
+        with unittest.mock.patch.object(cargo_rattle.os, "name", "nt"), \
+             unittest.mock.patch.object(
+                 cargo_rattle.urllib.request, "url2pathname", nturl2path.url2pathname):
             for url in (
                 "file:///%5Cserver/share/p.zip",
                 "file:///%5C%5Cserver/share/p.zip",
@@ -403,6 +404,14 @@ class AddTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as caught:
                     cargo_rattle.file_url_path(url)
                 self.assertIn("UNC", str(caught.exception))
+
+    def test_file_url_path_preserves_backslash_on_posix(self):
+        with unittest.mock.patch.object(cargo_rattle.os, "name", "posix"), \
+             unittest.mock.patch.object(
+                 cargo_rattle.urllib.request, "url2pathname", cargo_rattle.urllib.parse.unquote):
+            self.assertEqual(
+                cargo_rattle.file_url_path("file:///%5Cexample/pkg.zip"),
+                "/\\example/pkg.zip")
 
     def test_add_writes_the_program_manifest_with_unix_line_ends(self):
         with tempfile.TemporaryDirectory() as directory:

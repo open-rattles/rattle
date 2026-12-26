@@ -125,7 +125,8 @@ def file_url_path(url):
     if parsed.netloc or parsed.path.startswith("//"):
         die("refused file URL with host or UNC path: %s" % q(url))
     local = urllib.request.url2pathname(parsed.path)
-    if local.replace("\\", "/").startswith("//"):
+    check = local.replace("\\", "/") if os.name == "nt" else local
+    if check.startswith("//"):
         die("refused file URL with host or UNC path: %s" % q(url))
     return local
 
