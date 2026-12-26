@@ -37,6 +37,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LIST = "FORK-CHANGES.yaml"
 PARTS = "fork-changes"
+MARKERS = ("<<<<<<<", "|||||||", "=======", ">>>>>>>")
 
 
 def changed_files(upstream, cwd=ROOT):
@@ -59,6 +60,17 @@ def changed_files(upstream, cwd=ROOT):
         cwd=cwd, check=True, capture_output=True).stdout.decode()
     fields = [f for f in out.split("\0") if f]
     return {fields[i + 1]: fields[i] for i in range(0, len(fields), 2)}
+
+
+def conflict_markers(text):
+    """[(line number from 1, marker)]: conflict markers git left at the start of a line."""
+    out = []
+    for number, line in enumerate(text.splitlines(), 1):
+        for marker in MARKERS:
+            if line.startswith(marker):
+                out.append((number, marker))
+                break
+    return out
 
 
 def entries(text):
@@ -214,6 +226,13 @@ def main(argv):
 
 def run(arg, root):
     found = sources(root)
+    conflicts = [(name, number, marker)
+                 for name, text in found for number, marker in conflict_markers(text)]
+    if conflicts:
+        for name, number, marker in conflicts:
+            print(f"::error file={name}::{name} line {number} has a conflict marker {marker!r}: "
+                  "resolve the conflict before running the check")
+        return 1
     text = "".join(t for _, t in found)
     if arg == "--tidy":
         again, first, removed = said_before(text), 0, 0

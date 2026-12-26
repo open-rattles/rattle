@@ -74,7 +74,9 @@ case "$(git rev-parse "$before")" in
 esac
 
 clean=1
-if ! git merge -q --no-edit origin/main; then
+# Ask for two-sided conflict hunks: the FORK-CHANGES.yaml resolver below reads
+# only the two sides, not git's diff3 common section.
+if ! git -c merge.conflictStyle=merge merge -q --no-edit origin/main; then
   clean=
   # Three files resolve themselves: FORK-CHANGES.yaml keeps both sides' rows,
   # MISTAKES.yaml keeps both sides' lessons (mistakes.py --resolve stops when
