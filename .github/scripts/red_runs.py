@@ -124,7 +124,8 @@ def at_commit(repo, head, ask=review_hold.pages, require_landing=None):
                 found[said].append(f"{said}: {name}, {job['name']}: {job['html_url']}")
     if require_landing:
         last = list(newest_jobs(landing_runs, jobs_of))
-        if not last:
+        gate = [job for job in last if job["name"] == LANDING]
+        if not gate:
             found[GOING].append(f"going: {LANDING_FILE}, {LANDING}: the gate has not passed yet")
         for job in last:
             said = says(job)

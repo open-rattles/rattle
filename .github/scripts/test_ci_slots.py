@@ -392,7 +392,7 @@ class Pump(unittest.TestCase):
             return (NOW - dt.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
         gate = dict(done(1, said, sha="a"), run_started_at=at(60), **more)
         other = dict(done(2, "success", sha="a"), path=f".github/workflows/{file}", updated_at=at(ended))
-        return bool(S.ask_again([pr(1, "a")], [gate], [other], lambda sha: now, L))
+        return bool(S.ask_again([pr(1, "a")], [gate], [other], lambda pr: now, L))
 
     def test_trusted_base_is_asked_again_when_the_other_runs_have_ended(self):
         self.assertTrue(self.again("failure", 0))
@@ -409,9 +409,9 @@ class Pump(unittest.TestCase):
     def test_a_skipped_landing_run_does_not_ask_trusted_base_again(self):
         gate = dict(done(1, "failure", sha="a"), run_started_at=ago(60))
         skipped = dict(done(2, "skipped", sha="a"), path=".github/workflows/landing.yml", updated_at=ago(30))
-        self.assertFalse(S.ask_again([pr(1, "a")], [gate], [skipped], lambda sha: 3, L))
+        self.assertFalse(S.ask_again([pr(1, "a")], [gate], [skipped], lambda pr: 3, L))
         passed = dict(done(2, "success", sha="a"), path=".github/workflows/landing.yml", updated_at=ago(30))
-        self.assertTrue(S.ask_again([pr(1, "a")], [gate], [passed], lambda sha: 0, L))
+        self.assertTrue(S.ask_again([pr(1, "a")], [gate], [passed], lambda pr: 0, L))
 
     def test_one_pass_of_the_pump_starts_trusted_base_again(self):
         gate = dict(done(1, "failure", sha="a"), run_started_at="2026-12-20T00:00:00Z")
@@ -423,6 +423,8 @@ class Pump(unittest.TestCase):
             if "-X" in args:
                 asked.append(path)
                 return {}
+            if "/pulls/1/files" in path:
+                return [{"filename": "docs/a.md"}]
             if "/pulls?" in path:
                 return [pr(1, "a")]
             if "/pulls/" in path:
@@ -435,6 +437,48 @@ class Pump(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(S, "load_budget", lambda text: (L, KINDS)):
             S.pump("o/r", False, now=NOW, api=api)
         self.assertEqual(asked, ["repos/o/r/actions/runs/1/rerun"])
+
+    def test_the_pump_rechecks_when_the_paths_no_longer_need_landing(self):
+        gate = dict(done(1, "failure", sha="a"), run_started_at="2026-12-20T00:00:00Z")
+        other = dict(done(2, "success", sha="a"), path=".github/workflows/x86-run.yml",
+                     updated_at="2026-12-20T01:00:00Z", event="pull_request")
+        skipped = dict(done(3, "skipped", sha="a"), path=".github/workflows/landing.yml",
+                       updated_at="2026-12-20T02:00:00Z")
+        asked = []
+
+        def api(path, *args, check=True):
+            if "-X" in args:
+                asked.append(path)
+                return {}
+            if "/pulls/1/files" in path:
+                return [{"filename": "antt/docs/a.rs"}]
+            if "/pulls?" in path:
+                return [pr(1, "a")]
+            if "/pulls/" in path:
+                return {"mergeable": True}
+            if "trusted-base.yml" in path:
+                return {"workflow_runs": [gate] if path.endswith("&page=1") else []}
+            if "head_sha=a&" in path:
+                return {"workflow_runs": [other, skipped]}
+            if "workflows/landing.yml/runs" in path:
+                return {"workflow_runs": []}
+            return {"workflow_runs": [other] if "runs?event=pull_request" in path and path.endswith("&page=1") else []}
+
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(S, "load_budget", lambda text: (L, KINDS)):
+            S.pump("o/r", False, now=NOW, api=api)
+        self.assertEqual(asked, ["repos/o/r/actions/runs/1/rerun"])
+
+    def test_landing_needed_reads_all_pr_files(self):
+        def api(path, *args, check=True):
+            if "page=1" in path:
+                return [{"filename": "docs/a.md"} for _ in range(100)]
+            if "page=2" in path:
+                return [{"filename": "antt/src/a.rs"}]
+            return []
+
+        self.assertTrue(S.landing_needed("o/r", 1, api))
+        self.assertFalse(S.landing_needed("o/r", 1, lambda path, *a, **k: [{"filename": "docs/a.md"}]))
+        self.assertTrue(S.landing_needed("o/r", 1, lambda path, *a, **k: None))
 
     def lanes(self, prs, tests, long_runs, tests_wait=False):
         return [c["pr"] for c in S.lanes(prs, tests, long_runs, tests_wait, L)]

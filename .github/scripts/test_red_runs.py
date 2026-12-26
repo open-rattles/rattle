@@ -86,6 +86,21 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.ask([run(2, "failure", file="landing.yml")],
                                   {2: [job(R.LANDING, "failure")]})[0], 1)
 
+    def test_the_landing_gate_requires_its_named_job(self):
+        # A successful auxiliary job does not stand in for the Linux landing job.
+        code, said = self.ask([run(2, "success", file="landing.yml")],
+                              {2: [job(R.LANDING, "skipped"), job("helper")]},
+                              require_landing=True)
+        self.assertEqual(code, 3)
+        self.assertIn(R.LANDING, said)
+        self.assertEqual(self.ask([run(2, "success", file="landing.yml")],
+                                  {2: [job(R.LANDING), job("helper")]},
+                                  require_landing=True), (0, ""))
+        # Other jobs in the landing workflow still report their own failures.
+        self.assertEqual(self.ask([run(2, "success", file="landing.yml")],
+                                  {2: [job(R.LANDING), job("helper", "failure")]},
+                                  require_landing=True)[0], 1)
+
     def test_the_landing_gate_is_ignored_when_the_change_does_not_need_it(self):
         # Markdown and antt/docs changes do not need the landing gate, even if a run exists.
         for conclusion in ("failure", "skipped"):

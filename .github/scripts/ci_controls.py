@@ -380,6 +380,9 @@ CONTROLS = [
     # The timer starts a run of main like any other, and the scope step never hears that it should be whole.
     ("workflows/main-whole.yml", "gh workflow run antt.yml --ref main -f whole=true", "gh workflow run antt.yml --ref main",
      "test_stack_scope", "test_the_timed_run_is_whole"),
+    # The upstream sync drops the required landing gate when its tree needs it.
+    ("workflows/upstream-sync.yml", "gh workflow run landing.yml --ref upstream-sync\n", "",
+     "test_upstream_sync", "test_it_dispatches_landing_for_antt_code"),
     (ANTT, "          WHOLE: ${{ inputs.whole }}\n", "",
      "test_stack_scope", "test_the_timed_run_is_whole"),
     # The whole run waits in the group of the runs started by hand, and the next of them takes its place.
@@ -1046,7 +1049,11 @@ CONTROLS = [
     # The landing gate is never required because its missing run is not a going gate.
     ("scripts/red_runs.py", "    if require_landing:\n        last = list(newest_jobs(landing_runs, jobs_of))\n",
      "    if False:\n        last = list(newest_jobs(landing_runs, jobs_of))\n",
-     "test_red_runs", "test_the_landing_gate_is_required_for_antt_code"),
+     "test_red_runs", ("test_the_landing_gate_is_required_for_antt_code",
+                       "test_the_landing_gate_requires_its_named_job")),
+    # A passing job beside the named landing job stands in for the gate.
+    ("scripts/red_runs.py", '        gate = [job for job in last if job["name"] == LANDING]\n', "        gate = last\n",
+     "test_red_runs", "test_the_landing_gate_requires_its_named_job"),
     # A run that is still going passes for one that passed.
     ("scripts/red_runs.py", "return NO_MACHINE if waits_for_a_mac(job) else GOING", "return None",
      "test_red_runs", ("test_a_run_that_is_still_going_is_waited_for", "test_it_waits_until_the_last_one_has_ended",
@@ -1058,12 +1065,17 @@ CONTROLS = [
     # A run started by hand that skipped the red job, or found no machine for it, hides it.
     ("scripts/red_runs.py", 'if job["conclusion"] != "skipped" and not (says(job) == NO_MACHINE and job["name"] in last):', "if True:",
      "test_red_runs", ("test_a_job_that_passed_in_a_run_started_by_hand_counts",
-                       "test_the_landing_gate_is_required_for_antt_code")),
+                       "test_the_landing_gate_is_required_for_antt_code",
+                       "test_the_landing_gate_requires_its_named_job")),
     # Nobody starts the required check again, and a finished pull request stays red.
     ("scripts/ci_slots.py", "(1 if run[\"conclusion\"] == \"success\" else 0)", "None",
      "test_ci_slots", ("test_trusted_base_is_asked_again_when_the_other_runs_have_ended",
                        "test_one_pass_of_the_pump_starts_trusted_base_again",
-                       "test_a_skipped_landing_run_does_not_ask_trusted_base_again")),
+                       "test_a_skipped_landing_run_does_not_ask_trusted_base_again",
+                       "test_the_pump_rechecks_when_the_paths_no_longer_need_landing")),
+    # A missing landing run at a head that no longer needs the gate keeps trusted-base red.
+    ("scripts/ci_slots.py", 'require_landing=needed[pr["number"]]', "require_landing=None",
+     "test_ci_slots", "test_the_pump_rechecks_when_the_paths_no_longer_need_landing"),
     # The landing by hand does not look at the other workflows.
     ("../tools/maintainer/land-pr.sh", ' || ! python3 -B "$red_runs" "$repo" "$head" --wait >&2 ||\n', " ||\n",
      "test_land_pr.Landing", ("test_a_red_run_of_another_workflow_stops_the_landing",
