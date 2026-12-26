@@ -1,6 +1,6 @@
 # cloud
 
-Ships a stack app as a container. [`Containerfile`](Containerfile) tests and builds the [`notes`](../notes/README.md) example in a pinned Rust image, then puts the one static binary in an empty (`scratch`) image: about 300 KB, with no shell, libc or package manager, run as `nobody`. Tracking: [#70](https://github.com/openrattleorg/rattle/issues/70).
+Ships a stack app as a container. [`Containerfile`](Containerfile) tests and builds the [`notes`](../notes/README.md) example in a pinned Rust image, then puts the one static binary in an empty (`scratch`) image: about 300 KB, with no shell, libc or package manager, run as `nobody`. Issue: [#70](https://github.com/openrattleorg/rattle/issues/70).
 
 ```sh
 docker build -f stack/cloud/Containerfile -t notes .

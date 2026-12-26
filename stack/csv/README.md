@@ -1,6 +1,6 @@
 # csv
 
-CSV (RFC 4180) reading and writing in plain Rust, standard library only and pure: no I/O, the bytes are arguments. Tracking: no issue yet.
+CSV (RFC 4180) reading and writing in plain Rust, standard library only and pure: no I/O, the bytes are arguments.
 
 | Module | What | Notes |
 |---|---|---|

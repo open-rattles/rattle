@@ -535,6 +535,42 @@ CONTROLS = [
     # A commit's message may close the issue of an open row.
     ("scripts/plan.py", ' | closes(messages(args.commits) if args.commits else "")', "",
      "test_plan.Plan.test_the_command_reads_the_commits_it_is_given", "test_the_command_reads_the_commits_it_is_given"),
+    # A sentence that says "not yet" because of a closed issue is not read.
+    ("scripts/plan.py", "& closed) if NOT_YET.search(sentence) else []", "& closed) if False else []",
+     "test_plan.Plan.test_a_sentence_that_waits_on_a_closed_issue_is_found", "test_a_sentence_that_waits_on_a_closed_issue_is_found"),
+    # Every sentence that names a closed issue is called stale.
+    ("scripts/plan.py", "if NOT_YET.search(sentence) else []", "if sentence else []",
+     "test_plan.Plan.test_a_sentence_that_only_names_a_closed_issue_is_fine",
+     "test_a_sentence_that_only_names_a_closed_issue_is_fine"),
+    # A ruling that waits keeps its closed issue.
+    ("scripts/plan.py", 'finding.get("status") == "pending-implementation"', 'finding.get("status") == "pending"',
+     "test_plan.Plan.test_a_ruling_that_waits_points_at_its_issue",
+     "test_a_ruling_that_waits_points_at_its_issue"),
+    # The release notes may name a tag that is not there.
+    ("scripts/plan.py", "sorted(noted - tags)", "sorted(noted - noted)", "test_plan.Plan.test_the_release_notes_are_the_tags",
+     "test_the_release_notes_are_the_tags"),
+    # A TODO.yaml command sees the token of the job.
+    ("scripts/plan.py", 'if k not in ("GH_TOKEN", "GITHUB_TOKEN")', 'if k not in ("GITHUB_TOKEN",)',
+     "test_plan.Plan.test_a_chore_whose_probe_passes_is_left_over",
+     "test_a_chore_whose_probe_passes_is_left_over"),
+    # A ruling waits with no issue, so nobody hears when the work is done or dropped.
+    ("scripts/root_yaml.py", 'not str(finding.get("issue")).isdigit()', "False",
+     "test_root_yaml", "test_a_ruling_that_waits_names_its_issue"),
+    # An implemented ruling names a check that does not exist.
+    ("scripts/root_yaml.py", "for ref in refs if isinstance(refs, list)", "for ref in refs[:1] if isinstance(refs, list)",
+     "test_root_yaml", "test_an_implemented_ruling_names_a_check_that_exists"),
+    # A ruling may have any status at all.
+    ("scripts/root_yaml.py", "if status not in STATUSES:", "if status is None:",
+     "test_root_yaml", "test_a_ruling_with_an_unknown_status_is_refused"),
+    # Opinions may stand in any order.
+    ("scripts/root_yaml.py", "elif one[:10] < last:", 'elif one[:10] < "":',
+     "test_root_yaml", "test_an_opinion_out_of_order_or_without_a_date_is_refused"),
+    # A report that was never written may be named.
+    ("scripts/root_yaml.py", "sorted(reports - there)", "sorted(reports - reports)",
+     "test_root_yaml", "test_a_report_that_is_not_there_is_refused"),
+    # A rule may rest on a step that is skipped where its secret is not set.
+    ("scripts/floor_docs.py", "if refs and all(needs_a_secret(r, root) for r in refs):", "if not refs:",
+     "test_floor_docs", "test_a_rule_held_only_by_a_step_that_needs_a_secret_is_refused"),
     # A not-planned cell shows a count, as if the work were coming.
     ("scripts/support_matrix.py", "cells.append([status, note, issue, NOT_PLANNED])", 'cells.append([status, note, issue, "0/0 features"])',
      "test_support_matrix", "test_a_not_planned_cell_says_so_and_counts_nothing"),

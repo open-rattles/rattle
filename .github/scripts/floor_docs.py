@@ -4,7 +4,9 @@ SECURITY.yaml, PRIVACY.yaml, ARCHITECTURE.yaml, CICD.yaml, LINT-RULES.yaml
 and OPERATIONS.yaml each hold `enforcement:` (rule key -> refs) and `body:`
 (rule key -> the rule in words). A rule with no ref, a ref with no rule, or a
 ref that does not resolve (same forms as MISTAKES.yaml: test:PATH::NAME,
-gate:PATH, lint:PATH, workflow:PATH::STEP, RT-/OPT- id) fails. So do UPSTREAM.yaml,
+gate:PATH, lint:PATH, workflow:PATH::STEP, RT-/OPT- id) fails. So does a rule
+whose only refs are workflow steps that need a secret: GitHub skips such a step,
+and shows it green, where the secret is not set. So do UPSTREAM.yaml,
 OWNERSHIP.yaml and UI-DESIGN.yaml. Each document in REQUIRED must exist and
 name itself in a `document:` line, none in RETIRED may come back,
 DEVELOPMENT-CHECKS.yaml must list every check script in .github/scripts, and
@@ -31,7 +33,7 @@ REQUIRED = ("FOLDER", "ARCHITECTURE", "README", "DOCUMENTATION", "TODO", "AUDIT"
             "PROVIDER-SETUP", "DECISIONS", "PERFORMANCE", "REDTEST-RESUME")
 
 # Documents that are gone, and the one that holds their subject now.
-RETIRED = {"AUDIT-LOCK": "AUDIT"}
+RETIRED = {"AUDIT-LOCK": "AUDIT", "MYTHOS-QUESTIONS": "HIGHER-MODEL-OPINION"}
 
 
 def listed_scripts(text):
@@ -103,6 +105,15 @@ def parse(text):
     return enforcement, body
 
 
+def needs_a_secret(ref, root):
+    """Whether a ref is a workflow step that uses a secret, which is skipped where the secret is not set."""
+    path, _, name = ref.removeprefix("workflow:").partition("::")
+    if not ref.startswith("workflow:") or not name or not (root / path).is_file():
+        return False
+    steps = re.split(r"(?m)^(?=      - )", (root / path).read_text(encoding="utf-8"))
+    return any(s.startswith(f"      - name: {name}\n") and re.search(r"secrets\.(?!GITHUB_TOKEN)", s) for s in steps)
+
+
 def check(root, required=REQUIRED):
     problems = []
     for name in required:
@@ -132,6 +143,8 @@ def check(root, required=REQUIRED):
                 p = resolve(r, root)
                 if p:
                     problems.append(f"{name}: {k}: {p}")
+            if refs and all(needs_a_secret(r, root) for r in refs):
+                problems.append(f"{name}: {k}: its only check is a workflow step that needs a secret, and is skipped without it")
     return problems
 
 

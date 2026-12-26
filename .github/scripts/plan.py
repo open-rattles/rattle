@@ -26,10 +26,17 @@ What it refuses:
     "now"): on 22 Dec 2026 it named two closed issues and disagreed with
     PLAN.yaml and with the "Start here" issue
   - a TODO.yaml item that names no issue (#N) in its task
-  - an open ("No") checklist row, a PLAN.yaml goal or a TODO.yaml item that
-    points at an issue which is closed, or which this pull request closes.
+  - an open ("No") checklist row, a PLAN.yaml goal, a TODO.yaml item or a
+    waiting ruling in OPTIMIZE.yaml that points at an issue which is closed, or which this pull request closes.
     Thirteen open rows pointed at closed issues on 22 Dec 2026: the work was
     done or dropped, the issue was closed, and the row still said "No"
+  - with --issues: a sentence in a document or a workflow's comment that says
+    something is not done yet, and gives as its reason an issue that is closed
+  - with --tags FILE (one tag a line): an entry of RELEASE_NOTES.yaml for a
+    tag that does not exist, or a tag with no entry
+  - with --probes: a TODO.yaml item whose own done_when command passes, so the
+    work is done and the row is left over. It runs those commands: use it on
+    main only, never on a pull request's files where a token is near
 
 Standard library only.
 """
@@ -46,10 +53,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import functionality_checklist  # noqa: E402
+import project_yaml  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 CLOSING = re.compile(r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+((?:openrattleorg/rattle)?#\d+(?:\s*(?:,|and)\s*(?:openrattleorg/rattle)?#\d+)*)")
 NUMBER = re.compile(r"#(\d+)")
+# Words that say something is still to come. "Issue: #12" stays true when the issue closes; "Tracking: #12" does not.
+NOT_YET = re.compile(r"(?i)\bnot? (?:[^.;]* )?yet\b|\buntil\b|\btracking:|\btracked (?:in|by|as|#)|\bpending\b|\bwhen it lands\b|(?<!nobody )\bwaits for\b")
+OUR_ISSUE = re.compile(r"(?<![\w/])#(\d+)")  # upstream-owner/repo#12 is another repository's
+# Folders with their own history or somebody else's words, and lists whose rows are read by their fields.
+NO_PROSE = ("rattle/", "antt/", "x86-model/", "reviews/", "third_party/", "fork-changes/", "rfcs/", "docs/templates/",
+            "MISTAKES.yaml", "FORK-CHANGES.yaml", "HIGHER-MODEL-OPINION.yaml", "OPTIMIZE.yaml", "PLAN.yaml", "TODO.yaml",
+            functionality_checklist.NAME)
 
 
 def plan_goals(text: str) -> list[tuple[int | None, str]]:
@@ -117,6 +132,56 @@ def pointers(root: Path) -> list[tuple[str, int]]:
     for row in rows:
         if row.get("openrattle") == "No" and isinstance(row.get("issue"), int):
             out.append((f"{functionality_checklist.NAME} open row {row.get('id')}", row["issue"]))
+    if (root / "OPTIMIZE.yaml").is_file():
+        for ruling in load(root, "OPTIMIZE.yaml").get("rulings") or []:
+            for finding in ruling.get("findings") or []:
+                if finding.get("status") == "pending-implementation" and str(finding.get("issue")).isdigit():
+                    out.append((f"OPTIMIZE.yaml waiting ruling {finding.get('id')}", int(finding["issue"])))
+    return out
+
+
+def load(root: Path, name: str) -> dict:
+    return project_yaml.checker().load((root / name).read_text(encoding="utf-8"), name)
+
+
+def sentences(name: str, text: str) -> list[str]:
+    """The sentences and table cells of a document, or of a workflow's comments, each on one line."""
+    if name.startswith(".github/workflows/"):
+        text = "\n".join(line.strip().lstrip("#") if line.strip().startswith("#") else "" for line in text.splitlines())
+    text = re.sub(r"(?ms)^```.*?^```", "", text)
+    blocks = re.split(r"\n\s*\n|\n(?=\s*[-*|] )", text)
+    return [" ".join(s.split()) for b in blocks for s in re.split(r"(?<=[.!?;])\s+| \| ", b) if s.strip()]
+
+
+def prose_problems(root: Path, closed: set[int], tracked: list[str]) -> list[str]:
+    """Each sentence that says "not yet" because of an issue that is closed."""
+    out: list[str] = []
+    for name in tracked:
+        document = name.endswith(".md") or name.startswith(".github/workflows/") or ("/" not in name and name.endswith(".yaml"))
+        if not document or name.startswith(NO_PROSE):
+            continue
+        for sentence in sentences(name, (root / name).read_text(encoding="utf-8")):
+            gone = sorted({int(n) for n in OUR_ISSUE.findall(sentence)} & closed) if NOT_YET.search(sentence) else []
+            if gone:
+                out.append(f"{name}: {sentence[:160]!r} waits on {', '.join(f'#{n}' for n in gone)}, which is closed: say what is true now")
+    return out
+
+
+def tag_problems(root: Path, tags: set[str]) -> list[str]:
+    """RELEASE_NOTES.yaml has one entry for each tag, and no other."""
+    noted = set(load(root, "RELEASE_NOTES.yaml").get("body") or {})
+    return ([f"RELEASE_NOTES.yaml: {t} is no tag of this repository" for t in sorted(noted - tags)]
+            + [f"RELEASE_NOTES.yaml: the tag {t} has no entry" for t in sorted(tags - noted)])
+
+
+def probe_problems(root: Path) -> list[str]:
+    """Each TODO.yaml item whose own probe says it is done."""
+    clean = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    out: list[str] = []
+    for item in load(root, "TODO.yaml").get("items") or []:
+        command = (item.get("done_when") or {}).get("command")
+        if command and subprocess.run(["bash", "-c", command], cwd=root, env=clean, capture_output=True, timeout=60).returncode == 0:
+            out.append(f"TODO.yaml: item {item.get('id')} is done, its done_when command passes: delete the row")
     return out
 
 
@@ -151,12 +216,21 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--check", action="store_true", required=True)
     ap.add_argument("--issues", help="JSON list of {number, state} for every issue")
     ap.add_argument("--commits", help="git rev range of the change, whose messages may close issues")
+    ap.add_argument("--tags", help="file with the name of each tag, one a line")
+    ap.add_argument("--probes", action="store_true", help="run each done_when command of TODO.yaml (main only)")
     args = ap.parse_args(argv)
     closed: set[int] = set()
     if args.issues:
         closed = {i["number"] for i in json.loads(Path(args.issues).read_text()) if i["state"].upper() == "CLOSED"}
     closing = closes(os.environ.get("PR_BODY", "")) | closes(messages(args.commits) if args.commits else "")
     found = problems(ROOT, closed, closing)
+    if closed:
+        listed = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+        found += prose_problems(ROOT, closed, [p for p in listed.split("\0") if p])
+    if args.tags:
+        found += tag_problems(ROOT, set(Path(args.tags).read_text().split()))
+    if args.probes:
+        found += probe_problems(ROOT)
     for p in found:
         print(f"plan: {p}", file=sys.stderr)
     if found:

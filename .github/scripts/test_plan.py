@@ -131,6 +131,55 @@ class Plan(unittest.TestCase):
             self.assertEqual(plan.main(["--check", "--commits", "a..b"]), 1)
         self.assertIn("open-row points at #40, which this pull request closes", said.getvalue())
 
+    def prose(self, name, text, closed=(40,)):
+        with TemporaryDirectory() as d:
+            path = Path(d) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            return plan.prose_problems(Path(d), set(closed), [name])
+
+    def test_a_sentence_that_waits_on_a_closed_issue_is_found(self):
+        # stack/log said it had no random source "yet" (#242) for days after stack/crypto had one.
+        for text in ("There is no random source yet ([#40](https://example.org/40)).", "Tracking: #40.",
+                     "This is\ntracked in\n#40.", "| a | not a check yet: #40 |", "It fails until #40."):
+            with self.subTest(text=text):
+                found = self.prose("stack/log/README.md", text)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("waits on #40, which is closed", found[0])
+        self.assertEqual(self.prose("a.md", "There is no random source yet (#41)."), [])
+
+    def test_a_sentence_that_only_names_a_closed_issue_is_fine(self):
+        for text in ("Issue: #40.", "Added in #40. It is not proved yet.", "Not yet: see other/repo#40.",
+                     "```\nnot yet #40\n```\n", "Runs nobody waits for are cancelled (#40)."):
+            with self.subTest(text=text):
+                self.assertEqual(self.prose("a.md", text), [])
+        self.assertEqual(self.prose("reviews/a.md", "Not yet (#40)."), [])
+
+    def test_only_the_comments_of_a_workflow_are_read(self):
+        text = "# Not a required\n# check yet (#40).\non: push\nrun: echo 'not yet #40'\n"
+        self.assertEqual(len(self.prose(".github/workflows/a.yml", text)), 1)
+
+    def test_a_ruling_that_waits_points_at_its_issue(self):
+        text = ("rulings:\n- id: one\n  findings:\n  - id: OPT-1\n    status: pending-implementation\n    issue: 60\n"
+                "  - id: OPT-2\n    status: implemented\n    issue: 61\n")
+        found = self.found(closed={60, 61}, OPTIMIZE_yaml=text)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("waiting ruling OPT-1 points at #60, which is closed", found[0])
+
+    def test_the_release_notes_are_the_tags(self):
+        with TemporaryDirectory() as d:
+            (Path(d) / "RELEASE_NOTES.yaml").write_text("body:\n  v1:\n    notes: a\n  v2:\n    notes: b\n")
+            self.assertEqual(plan.tag_problems(Path(d), {"v2", "v3"}),
+                             ["RELEASE_NOTES.yaml: v1 is no tag of this repository", "RELEASE_NOTES.yaml: the tag v3 has no entry"])
+
+    def test_a_chore_whose_probe_passes_is_left_over(self):
+        with TemporaryDirectory() as d, mock.patch.dict("os.environ", GH_TOKEN="t"):
+            root = written(d, TODO_yaml=TODO.replace("test -f x", 'test -f x && test -z "$GH_TOKEN"'))
+            self.assertEqual(plan.probe_problems(root), [])
+            (root / "x").write_text("")
+            self.assertEqual(plan.probe_problems(root),
+                             ["TODO.yaml: item a-chore is done, its done_when command passes: delete the row"])
+
     def test_closing_keywords(self):
         self.assertEqual(plan.closes("Fixes #1, #2 and #3. resolved: #4\nCLOSED openrattleorg/rattle#5"), {1, 2, 3, 4, 5})
         self.assertEqual(plan.closes("See #6. Part of #7. Discloses #8? prefixes #9"), set())
@@ -144,7 +193,9 @@ class Plan(unittest.TestCase):
         self.assertIn((tree_checks.script("plan.py", "--check"), ("--commits", "{base}..HEAD")),
                       [(c.cmd, c.with_base) for c in tree_checks.CHECKS])
         self.assertIn("PR_BODY: ${{ github.event.pull_request.body }}", (root / "antt.yml").read_text())
-        self.assertIn("plan.py --check --issues", (root / "plan-drift.yml").read_text())
+        self.assertIn("plan.py --check --probes --tags \"$RUNNER_TEMP/tags.txt\" --issues", (root / "plan-drift.yml").read_text())
+        # The probes run commands of the tree: never where a pull request's tree is checked.
+        self.assertNotIn("--probes", str([(c.cmd, c.with_base) for c in tree_checks.CHECKS]))
 
 
 if __name__ == "__main__":

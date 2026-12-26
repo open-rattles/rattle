@@ -1,6 +1,6 @@
 # datetime
 
-Calendar dates, UTC offsets, time zones, RFC 3339 and HTTP dates in plain Rust, for cookies, logs and anything that shows a time to a person. Tracking: [#241](https://github.com/openrattleorg/rattle/issues/241).
+Calendar dates, UTC offsets, time zones, RFC 3339 and HTTP dates in plain Rust, for cookies, logs and anything that shows a time to a person. Issue: [#241](https://github.com/openrattleorg/rattle/issues/241).
 
 | Module | What | Notes |
 |---|---|---|

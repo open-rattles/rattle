@@ -31,6 +31,18 @@ class FloorDocs(unittest.TestCase):
     def test_a_bound_rule_passes(self):
         self.assertEqual(floor_docs.check(required=(), root=tree(GOOD)), [])
 
+    def test_a_rule_held_only_by_a_step_that_needs_a_secret_is_refused(self):
+        workflow = "jobs:\n  a:\n    steps:\n      - name: Publish\n        env:\n          T: ${{ secrets.%s }}\n      - name: Build\n        run: b\n"
+        def said(refs, secret="DEPLOY"):
+            root = tree("enforcement:\n  a-rule:\n" + "".join(f"  - {r}\n" for r in refs) + "body:\n  a-rule: Words.\n")
+            (root / "w.yml").write_text(workflow % secret)
+            return floor_docs.check(required=(), root=root)
+        self.assertEqual(said(["workflow:w.yml::Publish"]),
+                         ["CICD.yaml: a-rule: its only check is a workflow step that needs a secret, and is skipped without it"])
+        self.assertEqual(said(["workflow:w.yml::Publish", "gate:check.sh"]), [])
+        self.assertEqual(said(["workflow:w.yml::Build"]), [])
+        self.assertEqual(said(["workflow:w.yml::Publish"], "GITHUB_TOKEN"), [])
+
     def test_a_rule_with_no_check_is_refused(self):
         p = floor_docs.check(required=(), root=tree(GOOD + "  other: More words.\n"))
         self.assertEqual(len(p), 1)

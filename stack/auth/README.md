@@ -1,6 +1,6 @@
 # auth
 
-Password hashes, bearer tokens, passkeys, one-time codes, recovery codes and the client side of OAuth 2.0 with PKCE for the Rattle back end, with no I/O but two: `otp::generate_secret` and `recovery::generate` read the OS random source. The time, the salts and the keys are arguments, so nothing else here reads a clock or a random source. Tracking: [#278](https://github.com/openrattleorg/rattle/issues/278). It uses [`crypto`](../crypto/README.md) for PBKDF2, SHA-256, HMAC (SHA-1, SHA-256 and SHA-512), the random source and the constant-time compare, [`session`](../session/README.md) for strict base64url, [`json`](../json/README.md) for the claims and [`http`](../http/README.md) for `Request` and `Response`.
+Password hashes, bearer tokens, passkeys, one-time codes, recovery codes and the client side of OAuth 2.0 with PKCE for the Rattle back end, with no I/O but two: `otp::generate_secret` and `recovery::generate` read the OS random source. The time, the salts and the keys are arguments, so nothing else here reads a clock or a random source. Issue: [#278](https://github.com/openrattleorg/rattle/issues/278). It uses [`crypto`](../crypto/README.md) for PBKDF2, SHA-256, HMAC (SHA-1, SHA-256 and SHA-512), the random source and the constant-time compare, [`session`](../session/README.md) for strict base64url, [`json`](../json/README.md) for the claims and [`http`](../http/README.md) for `Request` and `Response`.
 
 | Module | What it does |
 |---|---|

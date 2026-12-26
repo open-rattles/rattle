@@ -19,7 +19,7 @@ Fields:
        Maintained   Someone looks after it.
        Odd fixes    Someone will merge fixes, but nobody is working on it.
        Orphan       No maintainer. Volunteers welcome.
-       Planned      Doesn't exist yet: see ROADMAP.yaml and the issue.
+       Planned      Not finished: see ROADMAP.yaml and the issue.
   L: Where to discuss (issue label or tracking issue).
   F: Files and folders (a trailing / means everything below). A leading /
      or **/ marks an exact owned CODEOWNERS rule for the drift check. Plain
