@@ -15,6 +15,7 @@ with it over standard input and output. AnTT files have
 | Completion: variables, items, fields, methods, variants, keywords | The same |
 | Find references | The same, over the workspace if the name is public |
 | Document symbols: fields in their type, methods in their `impl` | The text of the file |
+| Workspace symbols: search for a declaration by name | The outlines of the files in the workspace |
 | Rename | The same as references, and only where no place is in doubt |
 
 ## Errors
@@ -88,6 +89,28 @@ it, which can be too many. Better answers need three things that no step of
 `rattle` prints today: where each name was declared, the type of each
 expression, and which name of AnTT each name in a contract or proof stands for.
 
+## Find a symbol in the workspace
+
+`workspace/symbol` searches the first folder the editor opened, including
+unsaved text. Without a folder it returns an empty list. Type the letters
+of a name in order, in either case. For example, `fb` finds `find_book`.
+Exact names come first. The answer has at most 500 entries, even for an
+empty query. Each entry leads to the name and includes its enclosing
+symbol, if any, so you can tell two methods apart.
+
+Search runs in the background on the open documents as they were when
+you asked. The server still handles edits and other requests while it reads
+the folder. Send `$/cancelRequest` to stop a search between files.
+The server accepts up to 16 outstanding searches. Further requests get
+`RequestFailed` (−32803). Cancellation and shutdown answer outstanding
+searches with `RequestCancelled` (−32800).
+
+Before reading a closed file or using its cached symbols, the server asks
+the OS for the path of the open file. It skips the file if the path is
+unavailable or differs from the one expected in the folder. On Linux this
+needs `/proc/self/fd`. On Unix the server opens the file in nonblocking
+mode so a named pipe cannot leave it waiting for a writer.
+
 ## Use it in an editor
 
 Build it: `STACK_OUT=DIR stack/test.sh lsp` leaves the program at `DIR/lsp`. Open
@@ -98,7 +121,9 @@ program, so they belong in your own settings and not in a project's.
 
 [editor/](editor) is an extension without dependencies. It gives `.rt` files
 highlighting, and starts the program for errors, hover, go to definition,
-find references and completion. To try the unpublished extension, run:
+find references, completion and workspace symbol search (Go to Symbol in
+Workspace). Open a folder containing a `.rt` file to search before opening
+the file itself. To try the unpublished extension, run:
 
 ```
 code --extensionDevelopmentPath=/path/to/rattle/stack/lsp/editor /path/to/project

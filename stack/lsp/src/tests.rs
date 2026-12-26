@@ -1,6 +1,7 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#[cfg(unix)]
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -14,6 +15,7 @@ use crate::lexer::{lex, Kind};
 use crate::lookup::{completions, definitions, Found};
 use crate::place::{path_of, uri_of, Lines};
 use crate::report::{problems, Place};
+#[cfg(unix)]
 use crate::shadow::Shadow;
 use crate::source::Source;
 use crate::symbols::{symbols, Symbol};
@@ -357,6 +359,16 @@ fn a_rename_that_is_not_sure_is_refused() {
 }
 
 #[test]
+fn symbol_positions_count_utf16_across_a_long_line_and_an_impl() {
+    let prefix = "fn f() {} /*𝄞*/ ".repeat(512);
+    let text = format!("{prefix}impl\r\n    P {{ /*𝄞*/ fn test() {{}} }}");
+    let all = symbols(&Source::new(text));
+    let last = all.last().unwrap();
+    assert_eq!(last.at, [0, prefix.encode_utf16().count()]..[1, 5]);
+    assert_eq!(last.inside[0].at, [1, 18]..[1, 22]);
+}
+
+#[test]
 fn symbols_are_inside_what_declares_them() {
     fn shown(symbols: &[Symbol]) -> String {
         let each = symbols.iter().map(|s| if s.inside.is_empty() { s.name.clone() } else { format!("{}({})", s.name, shown(&s.inside)) });
@@ -559,7 +571,10 @@ impl Editor {
     /// The answer to a request, as text.
     fn ask(&mut self, method: &str, params: &str) -> String {
         let message = format!(r#"{{"jsonrpc":"2.0","id":"a","method":"{method}","params":{params}}}"#);
-        let answers = self.server.read(message.as_bytes());
+        let mut answers = self.server.read(message.as_bytes());
+        if method == "workspace/symbol" && answers.is_empty() {
+            answers = self.wait();
+        }
         assert_eq!(answers.len(), 1);
         assert_eq!(answers[0].get("id"), Some(&Value::String("a".to_owned())));
         json::encode(&answers[0])
@@ -583,6 +598,7 @@ impl Editor {
     }
 
     /// Starts the check that is due.
+    #[cfg(unix)]
     fn start(&mut self) {
         assert_eq!(self.server.tick(self.now), [], "nothing starts before the pause");
         self.now += PAUSE + Duration::from_secs(1);
@@ -590,17 +606,22 @@ impl Editor {
     }
 
     /// What the check that is due led to, as text.
+    #[cfg(unix)]
     fn check(&mut self) -> Vec<String> {
         self.now += PAUSE + Duration::from_secs(1);
+        self.wait().iter().map(json::encode).collect()
+    }
+
+    fn wait(&mut self) -> Vec<Value> {
         let end = Instant::now() + Duration::from_secs(30);
         while Instant::now() < end {
             let messages = self.server.tick(self.now);
             if !messages.is_empty() {
-                return messages.iter().map(json::encode).collect();
+                return messages;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        panic!("the check did not end");
+        panic!("the server did not answer");
     }
 }
 
@@ -688,6 +709,172 @@ fn hover_uses_the_first_supported_format() {
         assert_eq!(contents.get("kind").and_then(Value::as_str), Some(kind), "{formats}");
         assert_eq!(contents.get("value").and_then(Value::as_str), Some(value), "{formats}");
     }
+}
+
+#[test]
+fn workspace_search_can_be_cancelled_while_the_editor_keeps_working() {
+    let mut editor = Editor::new(&[], &[]);
+    editor.open("a.rt", "fn first() {}");
+    let search = br#"{"id":"find","method":"workspace/symbol","params":{"query":""}}"#;
+    assert!(editor.server.read(search).is_empty());
+    let keep = br#"{"id":2,"method":"workspace/symbol","params":{"query":""}}"#;
+    assert!(editor.server.read(keep).is_empty());
+    editor.change("a.rt", "fn second() {}");
+    let place = format!(r#"{{"textDocument":{{"uri":"{}"}}}}"#, editor.folder.uri("a.rt"));
+    assert!(editor.ask("textDocument/documentSymbol", &place).contains("second"));
+    let cancel = br#"{"method":"$/cancelRequest","params":{"id":"find"}}"#;
+    let replies = editor.server.read(cancel);
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].get("id").unwrap().as_str(), Some("find"));
+    assert!(json::encode(&replies[0]).contains("-32800"));
+    assert!(editor.server.read(cancel).is_empty());
+    let kept = editor.wait();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].get("id"), Some(&Value::Number(2.0)));
+    assert!(json::encode(&kept[0]).contains("first"));
+    let next = editor.ask("workspace/symbol", r#"{"query":""}"#);
+    assert!(next.contains("second") && !next.contains("first"), "{next}");
+}
+
+#[test]
+fn a_search_checks_the_open_file_even_when_its_name_is_reused() {
+    let folder = Folder::new(&[("a.rt", "fn old() {}")]);
+    let name = folder.0.join("a.rt");
+    let moved = folder.0.join("moved.rt");
+    let file = crate::workspace::open_for_search(&name).unwrap();
+    fs::rename(&name, &moved).unwrap();
+    fs::write(&name, "fn new() {}").unwrap();
+    assert_eq!(crate::workspace::opened_path(&file), Some(moved));
+}
+
+#[test]
+fn shutdown_answers_each_pending_search_once() {
+    let mut editor = Editor::new(&[], &[]);
+    let server = &mut editor.server;
+    for id in ["1", "2"] {
+        let query = format!(r#"{{"id":{id},"method":"workspace/symbol","params":{{"query":"x"}}}}"#);
+        assert!(server.read(query.as_bytes()).is_empty());
+    }
+    let answers = server.read(br#"{"id":"end","method":"shutdown"}"#);
+    assert_eq!(answers.len(), 3);
+    for (answer, id) in answers.iter().zip([1.0, 2.0]) {
+        assert_eq!(answer.get("id"), Some(&Value::Number(id)));
+        assert!(json::encode(answer).contains("-32800"));
+    }
+    assert_eq!(answers[2].get("id").unwrap().as_str(), Some("end"));
+    assert_eq!(answers[2].get("result"), Some(&Value::Null));
+    assert!(server.read(br#"{"method":"$/cancelRequest","params":{"id":1}}"#).is_empty());
+    assert!(server.tick(Instant::now()).is_empty());
+}
+
+#[test]
+fn workspace_search_limits_waiting_snapshots_and_reuses_cancelled_slots() {
+    let mut editor = Editor::new(&[], &[]);
+    editor.open("a.rt", "fn first() {}");
+    let search = |id| format!(r#"{{"id":{id},"method":"workspace/symbol","params":{{"query":""}}}}"#);
+    // No tick between these messages, even if the worker has finished.
+    for id in 0..16 {
+        assert!(editor.server.read(search(id).as_bytes()).is_empty());
+    }
+    let full = editor.server.read(search(16).as_bytes());
+    assert_eq!(full.len(), 1);
+    assert_eq!(full[0].get("id"), Some(&Value::Number(16.0)));
+    assert!(json::encode(&full[0]).contains("-32803"));
+    let cancel = br#"{"method":"$/cancelRequest","params":{"id":0}}"#;
+    let cancelled = editor.server.read(cancel);
+    assert_eq!(cancelled.len(), 1);
+    assert_eq!(cancelled[0].get("id"), Some(&Value::Number(0.0)));
+    assert!(editor.server.read(search(17).as_bytes()).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn opening_a_search_result_does_not_wait_for_a_pipe_writer() {
+    let folder = Folder::new(&[]);
+    let path = folder.0.join("pipe.rt");
+    assert!(process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+    // A pipe can take the place of a regular file after its metadata was checked.
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let file = crate::workspace::open_for_search(&path).unwrap();
+        send.send(file.metadata().unwrap().is_file()).unwrap();
+    });
+    assert_eq!(receive.recv_timeout(Duration::from_secs(10)), Ok(false));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_closed_file_must_still_belong_to_the_folder_when_read() {
+    use std::os::unix::fs::symlink;
+    let folder = Folder::new(&[("src/a.rt", "fn here() {}")]);
+    let other = Folder::new(&[("a.rt", "fn there() {}")]);
+    let mut workspace = Workspace::default();
+    workspace.root = folder.0.clone();
+    let files = workspace.symbol_files(&|| false);
+    assert_eq!(files, [folder.0.join("src/a.rt")]);
+    assert_eq!(workspace.outline(&files[0]).unwrap()[0].name, "here");
+    fs::rename(folder.0.join("src"), folder.0.join("old")).unwrap();
+    symlink(&other.0, folder.0.join("src")).unwrap();
+    assert!(workspace.outline(&files[0]).is_none());
+}
+
+#[test]
+fn workspace_symbols_find_names_in_other_files_and_unsaved_text() {
+    let mut editor = Editor::new(&[], &[
+        ("a.rt", "fn on_disk() {}"),
+        ("src/b.rs", "struct P;\nimpl P { /*𝄞*/ fn find_book(&self) {} }"),
+        ("target/c.rt", "fn find_book() {}"),
+        (".hidden/d.rt", "fn find_book() {}"),
+        ("notes.txt", "fn find_book() {}"),
+    ]);
+    editor.open("a.rt", "fn find_book() {}");
+    let query = r#"{"query":"fB"}"#;
+    let answer = editor.ask("workspace/symbol", query);
+    assert_eq!(answer.matches(r#""name":"find_book""#).count(), 2, "{answer}");
+    for (file, kind) in [("a.rt", 12), ("src/b.rs", 6)] {
+        let uri = editor.folder.uri(file);
+        assert!(answer.contains(&format!(r#""kind":{kind},"location":{{"uri":"{uri}""#)), "{answer}");
+    }
+    assert!(answer.contains(r#""containerName":"impl P""#), "{answer}");
+    assert!(answer.contains(r#""start":{"line":1,"character":19},"end":{"line":1,"character":28}"#), "{answer}");
+    assert!(editor.ask("workspace/symbol", r#"{"query":"bf"}"#).contains(r#""result":[]"#));
+    editor.change("a.rt", "fn search() {}");
+    assert_eq!(editor.ask("workspace/symbol", query).matches("find_book").count(), 1);
+    assert!(editor.ask("workspace/symbol", r#"{"query":"search"}"#).contains(r#""name":"search""#));
+    let disk = r#"{"query":"on_disk"}"#;
+    assert!(editor.ask("workspace/symbol", disk).contains(r#""result":[]"#));
+    editor.change("a.rt", "fn новое() {}");
+    assert!(editor.ask("workspace/symbol", r#"{"query":"НВО"}"#).contains(r#""name":"новое""#));
+    editor.tell("textDocument/didClose", "a.rt", "}");
+    assert!(editor.ask("workspace/symbol", disk).contains(r#""name":"on_disk""#));
+    fs::write(editor.folder.0.join("a.rt"), "fn changed_on_disk() {}").unwrap();
+    assert!(editor.ask("workspace/symbol", disk).contains(r#""name":"changed_on_disk""#));
+    fs::remove_file(editor.folder.0.join("a.rt")).unwrap();
+    assert!(editor.ask("workspace/symbol", disk).contains(r#""result":[]"#));
+    editor.open("target/ignored.rt", "fn find_book() {}");
+    assert_eq!(editor.ask("workspace/symbol", query).matches(r#""location":"#).count(), 1);
+}
+
+#[test]
+fn workspace_symbols_need_a_folder_and_limit_the_answer() {
+    let mut editor = Editor { server: Server::new(Vec::new()), folder: Folder::new(&[]), now: Instant::now() };
+    let answer = editor.ask("initialize", r#"{"rootUri":null}"#);
+    assert!(answer.contains(r#""workspaceSymbolProvider":true"#), "{answer}");
+    let all = r#"{"query":""}"#;
+    assert!(editor.ask("workspace/symbol", all).contains(r#""result":[]"#));
+    let mut editor = Editor::new(&[], &[("z.rt", "fn last() {}\nfn go() {}")]);
+    let mut text = String::new();
+    for i in 0..=crate::lookup::MAX_OFFERED {
+        text.push_str(&format!("fn get_one_{i}() {{}}\n"));
+    }
+    editor.open("new.rt", &text);
+    let answer = editor.ask("workspace/symbol", all);
+    assert_eq!(answer.matches(r#""location":"#).count(), crate::lookup::MAX_OFFERED);
+    assert!(editor.ask("workspace/symbol", r#"{"query":"last"}"#).contains(r#""name":"last""#));
+    // An exact hit in a later file must survive a page of loose matches.
+    let answer = editor.ask("workspace/symbol", r#"{"query":"GO"}"#);
+    assert!(answer.contains(r#""result":[{"name":"go""#));
+    assert_eq!(answer.matches(r#""location":"#).count(), crate::lookup::MAX_OFFERED);
 }
 
 #[test]
@@ -786,6 +973,10 @@ fn nothing_outside_the_workspace_is_read_for_a_request() {
     let open = format!(r#"{{"method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{}","text":"{text}"}}}}}}"#, out[0]);
     editor.server.read(open.as_bytes());
     assert!(ask(&mut editor, "hover", &out[0]).contains("fn go()"));
+    editor.open("linked/a.rt", "fn hidden() {}");
+    let answer = editor.ask("workspace/symbol", r#"{"query":""}"#);
+    assert_eq!(answer.matches(r#""location":"#).count(), 1, "{answer}");
+    assert!(answer.contains(&inside), "{answer}");
     let of_stay = format!(r#"{{"textDocument":{{"uri":"{}"}},"position":{{"line":0,"character":12}}}}"#, out[0]);
     assert!(editor.ask("textDocument/definition", &of_stay).contains(r#""result":null"#));
 }
