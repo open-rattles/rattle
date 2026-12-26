@@ -42,6 +42,11 @@
 /antt/kernels/                 @noler-projects @openrattleorg/core-maintainers
 /antt/crates/antt-core/        @noler-projects @openrattleorg/core-maintainers
 /antt/crates/antt-elab/        @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt/             @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-matches/     @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-refiner/     @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-tactics/     @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-tree/        @noler-projects @openrattleorg/core-maintainers
 /antt/crates/antt-terms/       @noler-projects @openrattleorg/core-maintainers
 /antt/crates/antt-formats/     @noler-projects @openrattleorg/core-maintainers
 /antt/crates/antt-native/      @noler-projects @openrattleorg/core-maintainers
