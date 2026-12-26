@@ -764,6 +764,24 @@ fn an_answer_sent_before_the_body_was_read_still_counts() {
 }
 
 #[test]
+// On macOS and Windows the reset that the close sends drops the answer the client had not read yet.
+#[cfg_attr(target_os = "macos", ignore = "macOS drops unread data when the peer resets")]
+#[cfg_attr(windows, ignore = "Windows drops unread data when the peer resets")]
+fn an_opened_answer_is_read_when_the_write_fails() {
+    let (listener, address) = bind();
+    let peer = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.read_exact(&mut [0u8; 1]).unwrap();
+        stream.write_all(b"HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\n\r\n").unwrap();
+        // Closes here, with most of the request unread: more than any socket buffers.
+    });
+    let request = Request::new("POST", &format!("http://{address}/")).unwrap().body(&vec![b'x'; 64 << 20]);
+    let opened = open(&request, &options()).unwrap();
+    assert_eq!(opened.head.status, 413);
+    peer.join().unwrap();
+}
+
+#[test]
 fn refusals_timeouts_and_a_trickling_peer_are_told_apart() {
     // Nobody listens at port 1, and the system hands it to no other test. (A URL cannot have port 0.)
     let nobody = "http://127.0.0.1:1/";
