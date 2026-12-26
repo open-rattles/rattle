@@ -6,7 +6,11 @@
 //! strings, and reads the replies with an incremental parser for RESP2 and
 //! RESP3 (after `HELLO 3`). Typed helpers cover `GET`, `SET` with expiry,
 //! `DEL`, `INCR` and `EXPIRE`; `pipe` sends several commands in one write and
-//! reads all the replies.
+//! reads all the replies. On Unix a local socket can carry the same session.
+//!
+//! And `Subscriber`, which a connection becomes with `into_subscriber`: it
+//! subscribes to channels, waits for their messages and does nothing else
+//! (`SUBSCRIBE`, `UNSUBSCRIBE`, `PING`). What it decides is in `subscribe`.
 //!
 //! With `Config::tls` the certificate is always checked, against the roots
 //! and the host name, before a password or a command is sent, and a server
@@ -34,17 +38,26 @@
 
 pub mod error;
 pub mod resp;
+pub mod subscribe;
 
 pub use error::Error;
 pub use resp::{Limits, Parser, Value};
+pub use subscribe::{Message, QueueLimits};
 pub use x509::trust::Roots;
 
 use resp::command;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+#[cfg(unix)]
+use std::os::unix::net::{SocketAddr as UnixAddr, UnixStream};
+#[cfg(unix)]
+use std::path::Path;
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use subscribe::{Call, Queue, Step, Subscriptions};
 use tls::client::{ClientConfig, ServerName};
 use tls::stream::{ConnectError, TlsStream};
 use x509::trust::RootVerifier;
@@ -197,17 +210,94 @@ fn refused_sign_in(error: Error) -> Error {
     Error::Server(format!("{} the server refused AUTH", code.unwrap_or("ERR")))
 }
 
-/// Runs `look`, a lookup of a host's addresses, and waits for it only until
-/// `deadline`. The system's lookup cannot be given a time limit, so it runs
-/// in a thread of its own; one that is too slow is left to finish alone.
-fn resolve(deadline: Instant, look: impl FnOnce() -> io::Result<Vec<SocketAddr>> + Send + 'static) -> Result<Vec<SocketAddr>, Error> {
+/// Waits for a blocking system call, such as address lookup, until the
+/// deadline. If it takes longer, the thread finishes on its own.
+fn connect_before<T: Send + 'static>(
+    deadline: Instant,
+    call: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> Result<T, Error> {
     let (done, answer) = channel();
-    std::thread::Builder::new().spawn(move || drop(done.send(look()))).map_err(|e| Error::Connect(e.kind()))?;
+    std::thread::Builder::new().spawn(move || drop(done.send(call()))).map_err(|e| Error::Connect(e.kind()))?;
     match answer.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         Ok(found) => found.map_err(|e| Error::Connect(e.kind())),
         Err(RecvTimeoutError::Timeout) => Err(Error::Timeout),
         Err(RecvTimeoutError::Disconnected) => Err(Error::Connect(io::ErrorKind::Other)),
     }
+}
+
+#[cfg(unix)]
+struct Slots {
+    free: Mutex<usize>,
+    returned: Condvar,
+}
+
+#[cfg(unix)]
+impl Slots {
+    const fn new(capacity: usize) -> Self {
+        Self { free: Mutex::new(capacity), returned: Condvar::new() }
+    }
+
+    fn take(&self, deadline: Instant) -> Result<Slot<'_>, Error> {
+        let free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+        let wait = deadline.saturating_duration_since(Instant::now());
+        let (mut free, _) = self.returned.wait_timeout_while(free, wait, |free| *free == 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        if *free == 0 {
+            return Err(Error::Timeout);
+        }
+        if Instant::now() >= deadline {
+            // The slot we woke for is still free. Let another waiter take it.
+            self.returned.notify_one();
+            return Err(Error::Timeout);
+        }
+        *free -= 1;
+        Ok(Slot(self))
+    }
+}
+
+#[cfg(unix)]
+struct Slot<'a>(&'a Slots);
+
+#[cfg(unix)]
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *self.0.free.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.0.returned.notify_one();
+    }
+}
+
+#[cfg(unix)]
+fn open_unix(path: &Path, deadline: Instant) -> Result<UnixStream, Error> {
+    static PENDING: Slots = Slots::new(16);
+
+    Wire::left(deadline)?;
+    let address = UnixAddr::from_pathname(path).map_err(|e| Error::Connect(e.kind()))?;
+    let stream = open_in(&PENDING, deadline, move || UnixStream::connect_addr(&address))?;
+    Wire::left(deadline)?;
+    Ok(stream)
+}
+
+/// Opens in one of the `slots`. The system can keep `open` blocked past the
+/// caller's deadline, and the slot is held until it returns.
+#[cfg(unix)]
+fn open_in<T: Send + 'static>(
+    slots: &'static Slots,
+    deadline: Instant,
+    open: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> Result<T, Error> {
+    let pending = slots.take(deadline)?;
+    connect_before(deadline, move || {
+        let _pending = pending;
+        open()
+    })
+}
+
+/// What setting a timeout on a Unix socket gave. On macOS that fails once the
+/// server has closed. No read or write waits then, so go on: a read still gets
+/// what the server said before, such as why it closed.
+#[cfg(unix)]
+fn unless_closed(set: io::Result<()>) -> io::Result<()> {
+    set.or_else(|e| if e.kind() == io::ErrorKind::InvalidInput { Ok(()) } else { Err(e) })
 }
 
 /// The most that ending a connection waits for the socket to take the
@@ -217,6 +307,8 @@ const END_WAIT: Duration = Duration::from_millis(100);
 /// The socket, bare or inside TLS.
 enum Transport {
     Plain(TcpStream),
+    #[cfg(unix)]
+    Unix(UnixStream),
     Tls(Box<TlsStream<TcpStream>>),
 }
 
@@ -265,6 +357,8 @@ impl Wire {
             let slice = &bytes[..bytes.len().min(WRITE_SLICE)];
             let result = match &mut self.transport {
                 Transport::Plain(stream) => stream.set_write_timeout(Some(left)).and_then(|()| stream.write(slice)),
+                #[cfg(unix)]
+                Transport::Unix(stream) => unless_closed(stream.set_write_timeout(Some(left))).and_then(|()| stream.write(slice)),
                 Transport::Tls(stream) => stream.write(slice),
             };
             match result {
@@ -278,6 +372,8 @@ impl Wire {
         // out now, or the call fails.
         let flushed = match &mut self.transport {
             Transport::Plain(_) => Ok(()),
+            #[cfg(unix)]
+            Transport::Unix(_) => Ok(()),
             Transport::Tls(stream) => stream.flush(),
         };
         flushed.map_err(|e| self.failed(e))
@@ -293,6 +389,8 @@ impl Wire {
             let left = Self::left(deadline)?;
             let result = match &mut self.transport {
                 Transport::Plain(stream) => stream.set_read_timeout(Some(left)).and_then(|()| stream.read(&mut chunk)),
+                #[cfg(unix)]
+                Transport::Unix(stream) => unless_closed(stream.set_read_timeout(Some(left))).and_then(|()| stream.read(&mut chunk)),
                 Transport::Tls(stream) => {
                     stream.set_deadline(Some(deadline));
                     stream.read(&mut chunk)
@@ -317,11 +415,12 @@ impl Wire {
     }
 
     fn shut_down(&self) {
-        let socket = match &self.transport {
-            Transport::Plain(stream) => stream,
-            Transport::Tls(stream) => stream.get_ref(),
+        let _ = match &self.transport {
+            Transport::Plain(stream) => stream.shutdown(Shutdown::Both),
+            #[cfg(unix)]
+            Transport::Unix(stream) => stream.shutdown(Shutdown::Both),
+            Transport::Tls(stream) => stream.get_ref().shutdown(Shutdown::Both),
         };
-        let _ = socket.shutdown(Shutdown::Both);
     }
 
     /// Reads the reply to one command, stopping at the deadline. A push
@@ -359,7 +458,8 @@ impl Connection {
         let secure = config.tls.as_ref().map(|tls| secure_config(config, tls)).transpose()?;
         let deadline = Instant::now().checked_add(options.connect_timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
         let (host, port) = (config.host.clone(), config.port);
-        let mut addresses = resolve(deadline, move || (host.as_str(), port).to_socket_addrs().map(Iterator::collect))?.into_iter();
+        let addresses: Vec<SocketAddr> = connect_before(deadline, move || (host.as_str(), port).to_socket_addrs().map(Iterator::collect))?;
+        let mut addresses = addresses.into_iter();
         let mut failed = io::ErrorKind::NotFound;
         let stream = loop {
             let Some(address) = addresses.next() else { return Err(Error::Connect(failed)) };
@@ -384,6 +484,23 @@ impl Connection {
                 Err(ConnectError::Io(e)) => return Err(failure(e)),
             },
         };
+        Self::start(transport, config, options, deadline)
+    }
+
+    /// Connects to a Unix socket. Uses the password, protocol and database
+    /// from `config`. The path takes the place of the host and port.
+    /// One deadline covers connecting and the start-up commands.
+    #[cfg(unix)]
+    pub fn connect_unix(path: impl AsRef<Path>, config: &Config, options: &Options) -> Result<Connection, Error> {
+        if config.tls.is_some() {
+            return Err(Error::BadRequest("TLS requires a TCP connection"));
+        }
+        let deadline = Instant::now().checked_add(options.connect_timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
+        let stream = open_unix(path.as_ref(), deadline)?;
+        Self::start(Transport::Unix(stream), config, options, deadline)
+    }
+
+    fn start(transport: Transport, config: &Config, options: &Options, deadline: Instant) -> Result<Connection, Error> {
         let mut conn = Connection {
             wire: Wire { transport, parser: Parser::new(options.limits) },
             options: *options,
@@ -574,6 +691,14 @@ impl Connection {
         drop(self);
         Ok(())
     }
+
+    /// Makes this connection one that subscribes. Nothing is sent. The
+    /// subscriber uses the deadlines and the parser limits the connection was
+    /// made with, and holds at most `queue` of messages that come while one of
+    /// its calls waits for its confirmation.
+    pub fn into_subscriber(self, queue: QueueLimits) -> Subscriber {
+        Subscriber { conn: self, state: Subscriptions::new(), queue: Queue::new(queue) }
+    }
 }
 
 impl Drop for Connection {
@@ -582,6 +707,235 @@ impl Drop for Connection {
             self.wire.say_end();
         }
         self.make_unusable();
+    }
+}
+
+/// A connection that subscribes to channels (`Connection::into_subscriber`).
+/// It only changes its channels, waits for messages and sends `PING`: a RESP2
+/// server takes nothing else from a connection with subscriptions.
+///
+/// One call at a time, as on a `Connection`. `subscribe` and `unsubscribe`
+/// return when the server has confirmed every channel; a message that comes
+/// before that is kept in a bounded queue and `next_message` gives it first.
+/// Redis delivers a message at most once and keeps none for a subscriber that
+/// is away, so a connection that is lost is an error for the caller and never
+/// made again here: whoever connects again knows that messages may be missing.
+pub struct Subscriber {
+    conn: Connection,
+    state: Subscriptions,
+    queue: Queue,
+}
+
+impl Subscriber {
+    /// `SUBSCRIBE channel ...`, and waits for the confirmation of each
+    /// channel. One deadline, `options.timeout`, covers all of it.
+    ///
+    /// An error reply of the server (no permission for a channel, say) is
+    /// `Error::Server`: nothing was subscribed and the subscriber stays
+    /// usable. A timeout, a lost connection, a full queue or an answer that
+    /// does not fit the command makes it unusable.
+    pub fn subscribe(&mut self, channels: &[&[u8]]) -> Result<(), Error> {
+        self.call(Call::Subscribe, b"SUBSCRIBE", channels)
+    }
+
+    /// `UNSUBSCRIBE channel ...`, and waits for the confirmation of each
+    /// channel. A channel that is not subscribed is confirmed too. Messages
+    /// of the channel that were on their way before the server confirmed are
+    /// still delivered.
+    pub fn unsubscribe(&mut self, channels: &[&[u8]]) -> Result<(), Error> {
+        self.call(Call::Unsubscribe, b"UNSUBSCRIBE", channels)
+    }
+
+    /// Unsubscribes from every channel, by name. With no channel subscribed
+    /// nothing is sent.
+    pub fn unsubscribe_all(&mut self) -> Result<(), Error> {
+        let channels = self.channels();
+        if channels.is_empty() {
+            return if self.conn.unusable { Err(Error::Unusable) } else { Ok(()) };
+        }
+        let names: Vec<&[u8]> = channels.iter().map(|channel| channel.as_slice()).collect();
+        self.unsubscribe(&names)
+    }
+
+    /// `PING`, and waits for its answer under `options.timeout`. A wait for
+    /// messages cannot tell a quiet channel from a server that is gone
+    /// without a word: this can. Messages that come first are queued.
+    pub fn ping(&mut self) -> Result<(), Error> {
+        self.call(Call::Ping, b"PING", &[])
+    }
+
+    /// The next message, oldest first: one from the queue if there is one,
+    /// also after a failure; else it waits at most `timeout` for one to come.
+    ///
+    /// `Ok(None)` when the time is up: that is not an error and the
+    /// subscriber stays usable. The bytes of a message that has partly come
+    /// are kept, and the next call reads on. A connection that is lost, a
+    /// message over a parser limit or anything that is not a message is an
+    /// error, after which every call says `Error::Unusable`. A `timeout` too
+    /// long to be a time (`Duration::MAX`) is `BadRequest`.
+    pub fn next_message(&mut self, timeout: Duration) -> Result<Option<Message>, Error> {
+        if let Some(message) = self.queue.pop() {
+            return Ok(Some(message));
+        }
+        if self.conn.unusable {
+            return Err(Error::Unusable);
+        }
+        let deadline = Instant::now().checked_add(timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
+        let result = self.wait(deadline);
+        if let Err(e) = &result {
+            if !e.leaves_connection_usable() {
+                self.conn.make_unusable();
+            }
+        }
+        result
+    }
+
+    /// The channels that the server has confirmed, in the order of their bytes.
+    pub fn channels(&self) -> Vec<Vec<u8>> {
+        self.state.channels().iter().cloned().collect()
+    }
+
+    /// How many messages wait in the queue.
+    pub fn pending_messages(&self) -> usize {
+        self.queue.len()
+    }
+
+    /// Whether the subscriber can still read from its connection. Messages
+    /// in the queue can be taken either way.
+    pub fn is_usable(&self) -> bool {
+        !self.conn.unusable
+    }
+
+    /// The ordinary connection again. Only when nothing can be on its way:
+    /// the server has confirmed that no channel is left and no message waits
+    /// in the queue. Then a `PING` is sent, and its answer has to be the next
+    /// thing that comes and the last byte that came: whatever the server
+    /// sent before it has then been read, and it was nothing. Else the
+    /// subscriber comes back with the reason. After `BadRequest` nothing was
+    /// sent and it can go on; after any other error it is unusable and can
+    /// only be dropped, also when the server refused the `PING`: a second
+    /// try could take what is left of the first for its answer.
+    pub fn into_connection(mut self) -> Result<Connection, (Subscriber, Error)> {
+        let refused = if self.conn.unusable {
+            Some(Error::Unusable)
+        } else if !self.state.channels().is_empty() {
+            Some(Error::BadRequest("channels are still subscribed"))
+        } else if !self.queue.is_empty() {
+            Some(Error::BadRequest("messages are still in the queue"))
+        } else {
+            match self.ping() {
+                Ok(()) if !self.conn.wire.parser.has_pending() => None,
+                Ok(()) => {
+                    self.conn.make_unusable();
+                    Some(Error::Protocol("bytes after the answer to PING"))
+                }
+                Err(error @ Error::Server(_)) => {
+                    self.conn.make_unusable();
+                    Some(error)
+                }
+                Err(error) => Some(error),
+            }
+        };
+        match refused {
+            Some(error) => Err((self, error)),
+            None => Ok(self.conn),
+        }
+    }
+
+    /// Ends the connection. Messages in the queue are dropped.
+    pub fn close(self) -> Result<(), Error> {
+        drop(self);
+        Ok(())
+    }
+
+    fn call(&mut self, call: Call, word: &[u8], channels: &[&[u8]]) -> Result<(), Error> {
+        if self.conn.unusable {
+            return Err(Error::Unusable);
+        }
+        if channels.is_empty() && call != Call::Ping {
+            return Err(Error::BadRequest("no channel is named"));
+        }
+        let deadline = Instant::now().checked_add(self.conn.options.timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
+        let result = self.exchange(call, word, channels, deadline);
+        if let Err(e) = &result {
+            if !e.leaves_connection_usable() {
+                self.conn.make_unusable();
+            }
+        }
+        result
+    }
+
+    /// Sends one command and reads until it has all its answers.
+    fn exchange(&mut self, call: Call, word: &[u8], channels: &[&[u8]], deadline: Instant) -> Result<(), Error> {
+        let mut args: Vec<&[u8]> = vec![word];
+        args.extend_from_slice(channels);
+        self.state.begin(call, channels);
+        self.conn.wire.write(&command(&args), deadline)?;
+        let Some(refusal) = self.settle(deadline)? else { return Ok(()) };
+        if call != Call::Ping {
+            // The error came before any confirmation. That the server did no
+            // part of the command is what Redis does, but its documentation
+            // does not promise it. A `PING` has exactly one reply: when that
+            // is the next thing to come, nothing of the refused command is on
+            // its way, and no later call can be given a confirmation of it.
+            self.state.begin(Call::Marker, &[]);
+            self.conn.wire.write(&command(&[b"PING"]), deadline)?;
+            self.settle(deadline)?;
+        }
+        Err(Error::Server(refusal))
+    }
+
+    /// Reads until the call that waits is done (`None`) or refused (the
+    /// server's text). Messages that come first go to the queue; one that
+    /// does not fit ends the call with `Error::TooLarge`.
+    fn settle(&mut self, deadline: Instant) -> Result<Option<String>, Error> {
+        loop {
+            let event = self.read(deadline)?;
+            match self.state.take(event)? {
+                Step::Deliver(message) => self.queue.push(message)?,
+                Step::More => {}
+                Step::Done => return Ok(None),
+                Step::Refused(text) => return Ok(Some(text)),
+            }
+        }
+    }
+
+    /// Reads until a message comes or the deadline passes (`None`).
+    fn wait(&mut self, deadline: Instant) -> Result<Option<Message>, Error> {
+        loop {
+            let event = match self.read(deadline) {
+                Ok(event) => event,
+                // No call waits for an answer, and the parser (and under it
+                // the TLS stream) keeps the bytes that have come, so nothing
+                // is lost and the next wait reads on.
+                Err(Error::Timeout) => return Ok(None),
+                Err(e) => return Err(e),
+            };
+            // No call waits: anything but a message is refused in `take`.
+            if let Step::Deliver(message) = self.state.take(event)? {
+                return Ok(Some(message));
+            }
+        }
+    }
+
+    /// One value from the server, without its RESP3 attributes, as an event.
+    fn read(&mut self, deadline: Instant) -> Result<subscribe::Event, Error> {
+        let mut value = self.conn.wire.read_value(deadline)?;
+        while let Value::Attribute { reply, .. } = value {
+            value = *reply;
+        }
+        subscribe::classify(value)
+    }
+}
+
+/// The channels and the state, never a payload.
+impl std::fmt::Debug for Subscriber {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Subscriber")
+            .field("channels", &self.state.channels().len())
+            .field("pending_messages", &self.queue.len())
+            .field("usable", &!self.conn.unusable)
+            .finish()
     }
 }
 

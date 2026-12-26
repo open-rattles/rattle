@@ -121,7 +121,7 @@ class AdmitStep(Quiet):
     def full(self, path, *a, **k):
         if "/jobs" in path:
             return {"jobs": [{"name": "stack", "status": "in_progress", "labels": ["ubuntu-latest"]}]}
-        return {"workflow_runs": [run(n, "bob") for n in range(1, 1 + LIMITS["pr_runs"])]}
+        return {"workflow_runs": [run(n, "bob") for n in range(-100, -100 + LIMITS["pr_runs"])]}
 
     def test_a_full_line_fails_the_step(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -711,7 +711,7 @@ class Budget(unittest.TestCase):
         self.assertLess(LIMITS["author_runs"], LIMITS["pr_runs"])
         with tempfile.TemporaryDirectory() as tmp:
             budget = Path(tmp) / "ci-budget.yaml"
-            budget.write_text(S.BUDGET.read_text().replace(f"pr_runs: {LIMITS['pr_runs']}\n", "pr_runs: 9\n"))
+            budget.write_text(S.BUDGET.read_text().replace(f"pr_runs: {LIMITS['pr_runs']}\n", "pr_runs: 30\n"))
             self.assertTrue(any("more than slots" in p for p in S.check(WF, budget)))
 
     def test_a_workflow_that_is_not_in_the_budget_is_refused(self):
@@ -901,6 +901,17 @@ class TheSlotStepRunsFromItsOwnFiles(unittest.TestCase):
             done = subprocess.run([sys.executable, "-E", "-B", "-c", "import ci_slots"], cwd=Path(tmp) / "scripts",
                                   capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
+
+class TheLineTurns(unittest.TestCase):
+    def test_a_run_behind_a_dozen_failed_ones_is_read_within_two_sweeps(self):
+        cands = [{"run": {"id": i, "conclusion": "failure"}, "who": f"u{i}", "core": False, "since": f"{i:02}"}
+                 for i in range(13)]
+        started = []
+        for sweep in range(2):
+            line = S.turned(cands, NOW + dt.timedelta(minutes=10 * sweep), 12)
+            started += S.fair(line, [], set(), L, lambda run: run["id"] == 12, 12)
+        self.assertEqual([c["run"]["id"] for c in started][:1], [12])
+
 
 if __name__ == "__main__":
     unittest.main()
