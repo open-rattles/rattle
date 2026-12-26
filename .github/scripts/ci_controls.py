@@ -574,15 +574,89 @@ CONTROLS = [
     # The merge bot's dispatched run on main is treated as a push.
     (Q, 'return None if event == "workflow_dispatch" else "main"', 'return "main"',
      "test_ci_queue", "test_other_runs_on_main_are_left_alone"),
+    # The merge queue: a review of the pull request cancels the queue's own run of its gate.
+    ("workflows/trusted-base.yml", "startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && github.ref || ", "",
+     "test_merge_queue", "test_each_entry_has_a_group_of_its_own"),
+    # The queue merges a head that nobody judged.
+    ("workflows/trusted-base.yml", "EVENT=workflow_dispatch; QUEUED=1 ;;\n", "QUEUED=1 ;;\n",
+     "test_merge_queue", "test_an_entry_for_an_older_head_is_refused"),
+    # A red gate tells the queue that it passed.
+    ("workflows/antt.yml", "needs.ci-ok.result == 'success' && 'success' || 'failure'", "'success'",
+     "test_merge_queue", "test_a_run_the_bot_started_tells_the_queue_its_verdict"),
+    # The queue tests everything for a change of one crate, on machines that all pull requests share.
+    ("workflows/antt.yml", "gh-readonly-queue/*) BASE=${REF: -40}; HEAD", "no-such-queue/*) BASE=${REF: -40}; HEAD",
+     "test_ci_queue", "test_the_merge_queue_runs_what_its_pull_request_ran"),
+    # The runs for a commit the queue dropped go on.
+    (Q, 'run.get("head_sha") not in queued:', 'False:',
+     "test_ci_queue", "test_a_run_for_a_commit_the_merge_queue_dropped_is_cancelled"),
+    # A commit that fails in the queue is queued again on every pass of the bot.
+    ("scripts/automerge_bot.py", '    if merge_queue.tried(bodies).get(facts["head_sha"], 0) >= merge_queue.TRIES:\n', "    if False:\n",
+     "test_merge_queue", "test_a_commit_that_failed_in_the_queue_is_not_queued_for_ever"),
+    # Going back to an older commit gives it new tries: the comment holds only the newest.
+    ("scripts/merge_queue.py", "    counts = tried(bodies)\n", "    counts = {s: n for s, n in tried(bodies).items() if s == sha}\n",
+     "test_merge_queue", "test_the_tries_of_one_commit_are_counted"),
+    # A gate that could not be started is never tried again: the thanks said that nothing is owed.
+    ("scripts/automerge_bot.py", "    if owed:\n        dispatch_main_gates(", "    if owed and [thank(i[\"number\"], \"x\", \"x\") for i in owed]:\n        dispatch_main_gates(",
+     "test_merge_queue", ("test_the_thanks_wait_until_mains_gates_have_started",
+                          "test_what_the_queue_merged_is_thanked_and_starts_mains_gates")),
+    # What waits in the queue is not in the day's allowance.
+    ("scripts/automerge_bot.py", "    for author in [p[\"user\"][\"id\"] for p in prs if p[\"number\"] in by_bot]:", "    for author in []:",
+     "test_merge_queue", "test_what_waits_in_the_queue_is_in_the_days_allowance"),
+    # A hold does not stop what the bot has queued.
+    ("scripts/automerge_bot.py", "if not (number in held and acting()):", "if True:",
+     "test_merge_queue", ("test_a_hold_takes_what_the_bot_queued_out_again",
+                          "test_a_hold_takes_out_what_anyone_queued_as_soon_as_it_is_put_on")),
+    # A hold stops only what the bot has queued.
+    ("scripts/automerge_bot.py", "if not (number in held and acting()):", "if not (entry[\"by_bot\"] and number in held and acting()):",
+     "test_merge_queue", "test_a_hold_takes_out_what_anyone_queued_as_soon_as_it_is_put_on"),
+    # A hold put on after the pass of the bot does not stop the merge.
+    ("workflows/trusted-base.yml", "if [ -n \"${QUEUED:-}\" ] && jq", "if false && jq",
+     "test_merge_queue", "test_a_hold_put_on_in_the_queue_fails_the_required_check"),
+    # A hold waits for the next pass of the bot.
+    ("workflows/automerge.yml", "    workflows: [antt, trusted-base, queue-hold]\n", "    workflows: [antt, trusted-base]\n",
+     "test_merge_queue", "test_the_label_hold_starts_the_job_that_takes_it_out"),
+    # One that merges while the bot counts is in no count.
+    ("scripts/automerge_bot.py", "    total += len(by_bot)\n", "    total += len({p[\"number\"] for p in prs} & by_bot)\n",
+     "test_merge_queue", "test_what_merges_while_the_bot_counts_is_in_the_days_allowance"),
+    # A change that undoes the owner's change ahead of it looks as if it touched nothing.
+    ("scripts/trusted_base.py", "filter(None, (base, os.environ.get(\"AHEAD\")))", "(base,)",
+     "test_trusted_base", ("test_a_change_that_undoes_the_one_ahead_in_the_queue_is_seen",
+                           "test_the_owners_paths_are_judged_on_what_is_ahead")),
+    ("scripts/trusted_base.py", "files = files_to_judge(argv[0], argv[1])", "files = changed_files(argv[0], argv[1])",
+     "test_trusted_base", "test_the_owners_paths_are_judged_on_what_is_ahead"),
+    ("workflows/trusted-base.yml", """          AHEAD: ${{ steps.pr.outputs.ahead }}
+          GH_TOKEN: ${{ github.token }}
+""", "          GH_TOKEN: ${{ github.token }}\n",
+     "test_merge_queue", "test_what_the_change_ahead_changed_is_judged_too"),
+    # A proof that ran before the pull request was opened runs again.
+    ("../tools/maintainer/land-queue.py", "if made.isdigit():", "if False:",
+     "test_land_queue", "test_a_proof_that_ran_before_the_pull_request_was_opened_is_read"),
+    # A check that someone started by hand on a queue branch is cancelled.
+    (Q, ' and (event != "workflow_dispatch" or path in BRANCH_GATES):', ":",
+     "test_ci_queue", "test_a_run_for_a_commit_the_merge_queue_dropped_is_cancelled"),
+    # The checks of the tree have no base in a run that the bot started.
+    ("workflows/antt.yml", 'case "$REF" in gh-readonly-queue/*) BASE=${REF: -40} ;; esac', "true",
+     "test_merge_queue", "test_the_checks_of_the_tree_know_what_the_queue_built_on"),
+    # A path that a change ahead gives an owner is judged as if it had none.
+    ("workflows/trusted-base.yml", "for f in .github/CODEOWNERS MAINTAINERS; do", "for f in MAINTAINERS; do",
+     "test_merge_queue", "test_the_owners_are_those_of_the_change_ahead"),
+    # What the queue merged starts no gate of main and thanks nobody.
+    ("scripts/automerge_bot.py", "                owed.append(item)\n", "                pass\n",
+     "test_merge_queue", "test_a_merge_of_the_queue_is_owed_until_it_is_thanked"),
+    # A person's merge counts as the queue's, because the note of an earlier try still stands.
+    ("scripts/automerge_bot.py", "    return by_bot and any(", "    return any(",
+     "test_merge_queue", "test_a_merge_of_the_queue_is_owed_until_it_is_thanked"),
+    ("scripts/automerge_bot.py", "    return by_bot and any(merge_queue.tried([b]).get(pr[\"head\"][\"sha\"]) for b in notes)", "    return by_bot",
+     "test_merge_queue", "test_a_merge_of_the_queue_is_owed_until_it_is_thanked"),
     # A branch run is cancelled with no grace period.
     (Q, "if run[\"head_branch\"] not in branches and now - made > BRANCH_GRACE:",
         "if run[\"head_branch\"] not in branches:",
      "test_ci_queue", "test_a_branch_without_an_open_pull_request_runs_nothing"),
     # A run started by hand is cancelled because its branch has no pull request, before it can finish.
-    (Q, '.split("@")[0] not in BRANCH_GATES:', '.split("@")[0] is None:',
+    (Q, 'and path not in BRANCH_GATES:', 'and path is None:',
      "test_ci_queue", "test_a_run_started_by_hand_on_a_branch_is_never_cancelled"),
     # A gate whose branch lost its pull request runs on.
-    (Q, '.split("@")[0] not in BRANCH_GATES:', '.split("@")[0]:',
+    (Q, 'and path not in BRANCH_GATES:', 'and path:',
      "test_ci_queue", "test_a_branch_without_an_open_pull_request_runs_nothing"),
     # A push to main is judged from a commit whose run was red, so what broke there is not run again.
     (Q, 'return sha if said == "green" else None', 'return sha',
@@ -861,7 +935,8 @@ CONTROLS = [
     ("scripts/trusted_base.py", "if not approved(statuses(head)):", "if False:",
      "test_trusted_base", ("test_the_owners_paths_fail_whoever_wrote_the_pr",
                            "test_an_approval_by_anyone_but_the_owner_counts_for_nothing",
-                           "test_the_owner_takes_an_approval_back_with_a_newer_status")),
+                           "test_the_owner_takes_an_approval_back_with_a_newer_status",
+                           "test_the_owners_paths_are_judged_on_what_is_ahead")),
     # The owner's approval stands in for the reason the rest of the trusted base needs.
     ("scripts/trusted_base.py", "trusted(f, pats) and f not in alone]", "trusted(f, pats) and not alone]",
      "test_trusted_base", "test_an_approval_does_not_excuse_the_rest_of_the_trusted_base"),

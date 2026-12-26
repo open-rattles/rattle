@@ -61,6 +61,7 @@ CI_AUTOMATION = {
     ".github/scripts/automerge_bot.py",
     ".github/workflows/antt.yml",
     ".github/workflows/pr-closed.yml",
+    ".github/workflows/queue-hold.yml",
     ".github/workflows/ci-sweep.yml",
     ".github/workflows/automerge.yml",
 }

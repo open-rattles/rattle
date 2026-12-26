@@ -20,6 +20,7 @@ still waits to start.
                   the pull request gates (BRANCH_GATES);
                4. runs of code scanning's default setup, which is off
                   (force-cancelled at once);
+               5. runs in the merge queue for a commit it has dropped;
                and deletes the Actions caches of pull requests that are no
                longer open. GC.yaml lists these rules and sets the limits.
   passed-base WORKFLOW
@@ -76,6 +77,11 @@ LOST_KNOWN_BEFORE = dt.datetime(2026, 12, 21, tzinfo=dt.timezone.utc)
 # The checks that our workflows start on a branch for its pull request. Without
 # one nobody waits for them. Any other dispatched run was started by someone who
 # waits for it, such as check-branch.yml or bootstrap.yml.
+# A branch the merge queue makes for a commit it tests, and what is in the queue now (merge_queue.py).
+QUEUE_BRANCH = "gh-readonly-queue/"
+QUEUE_ENTRIES = """query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { mergeQueue(branch: "main") { entries(first: 100) { nodes {
+    enqueuer { login } headCommit { oid } pullRequest { number } } } } } }"""
 BRANCH_GATES = (".github/workflows/antt.yml", ".github/workflows/trusted-base.yml")
 
 
@@ -84,7 +90,7 @@ def when(stamp: str) -> dt.datetime:
 
 
 def kind(run: dict, repo: str) -> str | None:
-    """`pull`, `main`, `branch`, or None for a run the sweep leaves alone.
+    """`pull`, `main`, `queue`, `branch`, or None for a run the sweep leaves alone.
 
     Scheduled runs, runs started by another run, and runs for issues and
     comments are never swept: each has a group of its own or is one small job.
@@ -94,17 +100,20 @@ def kind(run: dict, repo: str) -> str | None:
     """
     event = run.get("event")
     branch = run.get("head_branch") or ""
-    if event == "dynamic" and (run.get("path") or "").startswith(DEFAULT_SCAN):
+    path = (run.get("path") or "").split("@")[0]
+    if event == "dynamic" and path.startswith(DEFAULT_SCAN):
         return "scan"
     if event in ("pull_request", "pull_request_target"):
         return "pull"
+    if branch.startswith(QUEUE_BRANCH) and (event != "workflow_dispatch" or path in BRANCH_GATES):
+        return "queue"
     # A workflow from outside the repository's files (code scanning) runs for
     # a pull request on refs/pull/N/head and for main on `main`.
     if event == "dynamic" and PULL_REF.match(branch):
         return "pull"
     if event not in ("push", "dynamic", "workflow_dispatch"):
         return None
-    if event == "workflow_dispatch" and (run.get("path") or "").split("@")[0] not in BRANCH_GATES:
+    if event == "workflow_dispatch" and path not in BRANCH_GATES:
         return None
     if (run.get("head_repository") or {}).get("full_name") != repo or not branch:
         return None
@@ -124,13 +133,14 @@ def started(jobs: list[dict]) -> bool:
     return False
 
 
-def plan(runs, open_prs, closed_prs, repo, now, has_started, own=None):
+def plan(runs, open_prs, closed_prs, repo, now, has_started, own=None, queued=None):
     """The runs to cancel, oldest first: a list of (run id, reason, force).
 
     runs: active workflow runs; open_prs: every open pull request;
     closed_prs: the pull requests closed most recently; has_started(run) says
     whether any job of a run has started; own: the id of the run doing the
-    sweep. `force` marks a run that may be force-cancelled if it still waits
+    sweep; queued: the commits in the merge queue, or None if not known.
+    `force` marks a run that may be force-cancelled if it still waits
     after a plain cancel (only runs no open pull request needs); `now`
     marks one a plain cancel does nothing to.
     """
@@ -167,6 +177,10 @@ def plan(runs, open_prs, closed_prs, repo, now, has_started, own=None):
                 out.append((run["id"], "its pull request is closed", True))
             elif now - made > PULL_GRACE:
                 out.append((run["id"], "no open pull request has this commit as its head", True))
+        elif what == "queue":
+            # The queue builds a new commit when a change ahead leaves it, and nobody reads the old one's checks.
+            if queued is not None and run.get("head_sha") not in queued:
+                out.append((run["id"], "the merge queue dropped this commit", True))
         elif what == "branch":
             if run["head_branch"] not in branches and now - made > BRANCH_GRACE:
                 out.append((run["id"], "its branch has no open pull request", False))
@@ -241,6 +255,14 @@ def sweep(repo, dry_run, own=None, now=None, api=gh, pages=gh_pages, sleep=time.
     runs = active_runs(repo, pages)
     open_prs = pages(f"repos/{repo}/pulls?state=open&per_page=100")
     closed_prs = api(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100") or []
+    # Read after the runs, too: the commit of each run in the list was in the queue before this answer.
+    owner, _, name = repo.partition("/")
+    answer = api("graphql", "-f", f"query={QUEUE_ENTRIES}", "-f", f"owner={owner}", "-f", f"name={name}", check=False)
+    try:
+        queue = answer["data"]["repository"]["mergeQueue"] or {"entries": {"nodes": []}}
+        queued = {(n["headCommit"] or {}).get("oid") for n in queue["entries"]["nodes"]}
+    except (KeyError, TypeError):
+        queued = None   # not known, so not cancelled
     reads = 0
 
     def has_started(run):
@@ -254,7 +276,7 @@ def sweep(repo, dry_run, own=None, now=None, api=gh, pages=gh_pages, sleep=time.
         return True if jobs is None else started(jobs.get("jobs", []))
 
     now = now or dt.datetime.now(dt.timezone.utc)
-    todo = plan(runs, open_prs, closed_prs, repo, now, has_started, own)
+    todo = plan(runs, open_prs, closed_prs, repo, now, has_started, own, queued)
     # Said every time: a run that nothing can end must not be left to be found by someone counting the queue.
     # Any workflow's run can be lost that way: one still queued after GHOST_AFTER fails the sweep that same day.
     old = [r for r in runs if r.get("status") == "queued" and r["id"] != own and now - when(r["created_at"]) > GHOST_AFTER]

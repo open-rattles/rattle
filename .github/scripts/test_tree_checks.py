@@ -33,7 +33,7 @@ class OneList(unittest.TestCase):
         # What a caller runs for another reason: the bot and the landing regenerate this file.
         own.remove(".github/scripts/redtest_checklist.py")
         repo = jobs(workflow_texts()["antt.yml"])["repo"]
-        self.assertIn("run: python3 -B .github/scripts/tree_checks.py --all --base \"$BASE\" --upstream refs/upstream/main\n", repo)
+        self.assertIn(" python3 -B .github/scripts/tree_checks.py --all --base \"$BASE\" --upstream refs/upstream/main\n", repo)
         self.assertIn("PR_BODY: ${{ github.event.pull_request.body }}", repo)
         land = (T.ROOT / "tools/maintainer/land-pr.sh").read_text(encoding="utf-8")
         # Keeping both sides of a conflict in two of the lists is no check.

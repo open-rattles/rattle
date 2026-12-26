@@ -1,7 +1,10 @@
 """Tests for trusted_base.py: which paths are trusted, and what counts as a reason."""
+import contextlib
+import io
 import os
 import shutil
 import unittest
+from unittest import mock
 
 import trusted_base as T
 from test_automerge_gate import Repo, criss_cross, git
@@ -51,6 +54,32 @@ class MergeResult(unittest.TestCase):
         self.addCleanup(repo.tmp.cleanup)
         core = criss_cross(repo.dir)
         self.assertIn(core, T.changed_files("main", "evil", cwd=repo.dir))
+
+    def test_a_change_that_undoes_the_one_ahead_in_the_queue_is_seen(self):
+        repo = Repo()
+        self.addCleanup(repo.tmp.cleanup)
+        git(repo.dir, "checkout", "-q", "-b", "ahead", "main")
+        before = (repo.dir / "docs/guide.md").read_text()
+        repo.write("docs/guide.md", "the owner's change\n")
+        git(repo.dir, "commit", "-qam", "ahead")
+        git(repo.dir, "checkout", "-q", "-b", "undo")
+        repo.write("docs/guide.md", before)
+        repo.write("docs/other.md", "x\n")
+        git(repo.dir, "add", "-A")
+        git(repo.dir, "commit", "-qm", "undo")
+        with mock.patch.dict(os.environ, AHEAD=""):
+            self.assertEqual(T.files_to_judge("main", "undo", cwd=repo.dir), ["docs/other.md"])
+        with mock.patch.dict(os.environ, AHEAD="ahead"):
+            self.assertEqual(sorted(T.files_to_judge("main", "undo", cwd=repo.dir)), ["docs/guide.md", "docs/other.md"])
+
+    def test_the_owners_paths_are_judged_on_what_is_ahead(self):
+        """main() itself asks for them: a file that only the change ahead has made different still needs the owner."""
+        def changed(onto, head, cwd=None):
+            return ["tools/check.py"] if onto == "AHEAD" else ["docs/guide.md"]
+        with mock.patch.multiple(T, changed_files=changed, commit=lambda rev: "a" * 40):
+            for ahead, code in (("", 0), ("AHEAD", 1)):
+                with mock.patch.dict(os.environ, AHEAD=ahead, PR_BODY=""), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(T.judge(["main", "HEAD"], lambda sha: []), code)
 
     def test_a_conflict_is_refused(self):
         repo = Repo()
@@ -125,7 +154,7 @@ class CoreSelfMerge(unittest.TestCase):
         """trusted_base.main() for a PR that changes `files` and whose head has `statuses`."""
         import io, contextlib
         saved = (T.changed_files, T.commit), os.environ.get("PR_AUTHOR"), os.environ.get("PR_BODY")
-        T.changed_files, T.commit = lambda base, head: files, lambda rev: "a" * 40
+        T.changed_files, T.commit = lambda base, head, cwd=None: files, lambda rev: "a" * 40
         os.environ["PR_BODY"], os.environ["PR_AUTHOR"] = body, author
         try:
             with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -217,7 +246,7 @@ class CoreSelfMerge(unittest.TestCase):
         """GitHub's .base.sha is main at the last push, so a proof that ran from a newer main never counted."""
         import pathlib, subprocess, tempfile, textwrap
         text = (T.ROOT / ".github/workflows/trusted-base.yml").read_text()
-        step = text[text.index("- name: Read the PR"):text.index("- uses: actions/checkout")]
+        step = text[text.index("name: Read the PR"):text.index("- uses: actions/checkout")]
         script = textwrap.dedent(step[step.index("run: |\n") + len("run: |\n"):])
         old, new, head = "1" * 40, "2" * 40, "3" * 40
         with tempfile.TemporaryDirectory() as folder:
@@ -233,9 +262,9 @@ esac
             gh.chmod(0o755)
             said = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={
                 **os.environ, "PATH": f"{top}:{os.environ['PATH']}", "RUNNER_TEMP": folder, "GITHUB_OUTPUT": f"{top}/out",
-                "GH_REPO": "o/r", "PR": "7", "SHA": head, "EVENT": "pull_request"})
+                "GH_REPO": "o/r", "PR": "7", "SHA": head, "EVENT": "pull_request", "REF": "7/merge"})
             self.assertEqual(said.returncode, 0, said.stderr)
-            self.assertEqual((top / "out").read_text(), f"base={new}\n")
+            self.assertEqual((top / "out").read_text(), f"number=7\nbase={new}\n")
 
     def test_the_reviews_of_the_pull_request_in_the_environment_are_read(self):
         import contextlib, io
@@ -249,9 +278,10 @@ esac
     def test_the_workflow_names_the_pull_request_and_runs_on_a_review(self):
         text = (T.ROOT / ".github/workflows/trusted-base.yml").read_text()
         self.assertRegex(text, r"pull_request_review:\n    types: \[submitted, dismissed\]")
+        self.assertIn("PR: ${{ github.event.pull_request.number || inputs.pr }}", text[text.index("- id: pr"):text.index("- uses:")])
         step = text[text.index("- name: A change to the trusted base says why"):]
         step = step[:step.index("- name:", 9)]
-        for line in ("PR: ${{ github.event.pull_request.number || inputs.pr }}", "GH_REPO: ${{ github.repository }}"):
+        for line in ("PR: ${{ steps.pr.outputs.number }}", "GH_REPO: ${{ github.repository }}"):
             self.assertIn(line, step)
         job = text[text.index("\njobs:"):text.index("    steps:")]
         self.assertNotIn("if:", job)  # a skipped required check counts as passed

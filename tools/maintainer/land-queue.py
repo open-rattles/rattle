@@ -30,6 +30,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / ".github/scripts"))
 import red_runs  # noqa: E402
@@ -216,9 +217,14 @@ class Clone:
         starts = [line for line in lines if START.fullmatch(line)]
         if not starts:
             return f"proofs: {(lines or ['no answer'])[0][:200]}"
-        # Every run since the pull request was opened, for a commit of it can have no earlier one.
+        # Every run since the pull request was opened, or since its commit was made when that is earlier:
+        # a proof can run at a commit before anyone opens a pull request with it.
+        made = self.run("git", "show", "-s", "--format=%ct", head).stdout.strip()
+        opened = pull["createdAt"]
+        if made.isdigit():
+            opened = min(opened, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(made))))
         known = json.loads(self.ask("run", "list", "-R", REPO, "--workflow", "prove-crates.yml", "-L", str(HISTORY),
-                                    "--created", f">={pull['createdAt']}", "--json", "displayTitle,conclusion"))
+                                    "--created", f">={opened}", "--json", "displayTitle,conclusion"))
         newest = {}  # crate: how its newest proof run at this commit ended; "" while it goes on
         for run in known:
             title = run["displayTitle"]

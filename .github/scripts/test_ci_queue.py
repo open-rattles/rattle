@@ -146,6 +146,8 @@ class Expression:
                 if self.peek() == ("op", ","):
                     self.take()
             self.take(")")
+            if token == "startsWith":
+                return shown(args[0]).lower().startswith(shown(args[1]).lower())
             if token != "format":
                 raise ValueError(f"unknown function {token}")
             return re.sub(r"\{(\d+)\}", lambda m: shown(args[1 + int(m[1])]), args[0])
@@ -285,6 +287,17 @@ class Sweep(unittest.TestCase):
                 a_run(6, "workflow_dispatch", "land-7", minutes=31, path=".github/workflows/trusted-base.yml@refs/heads/land-7")]
         got = planned(runs, open_prs=[a_pr(3, ref="upstream-sync"), a_pr(4, ref="land-7", repo="fork/r")])
         self.assertEqual(sorted(got), [1, 2, 6])
+
+    def test_a_run_for_a_commit_the_merge_queue_dropped_is_cancelled(self):
+        branch = "gh-readonly-queue/main/pr-7-" + "c" * 40
+        runs = [a_run(1, "merge_group", branch, "kept", minutes=300), a_run(2, "workflow_dispatch", branch, "kept", minutes=300),
+                a_run(3, "merge_group", branch, "gone", minutes=1), a_run(4, "workflow_dispatch", branch, "gone", minutes=1)]
+        cancelled = Q.plan(runs, [], [], REPO, NOW, lambda r: False, queued={"kept", None})
+        self.assertEqual([i for i, _, _ in cancelled], [3, 4])
+        self.assertEqual(planned(runs), {})  # not known what the queue holds
+        # Someone started this one by hand and waits for it.
+        other = dict(a_run(5, "workflow_dispatch", branch, "gone", minutes=1), path=".github/workflows/check-branch.yml@main")
+        self.assertEqual(Q.plan([other], [], [], REPO, NOW, lambda r: False, queued={"kept"}), [])
 
     def test_a_run_started_by_hand_on_a_branch_is_never_cancelled(self):
         # They take longer than the grace period: the check of a branch hours, the compiler's build most of a day.
@@ -448,7 +461,7 @@ class GcYaml(unittest.TestCase):
         # A collector rule this file lacks is policy no one reviewed.
         source = Path(Q.__file__).read_text(encoding="utf-8")
         kinds = set(re.findall(r'what == "(\w+)"', source))
-        self.assertEqual(kinds, {"scan", "pull", "branch", "main"})
+        self.assertEqual(kinds, {"scan", "pull", "branch", "main", "queue"})
         self.assertIn("stale_caches", source)
         self.assertIn("closed-pr-caches", self.TEXT)
 
@@ -521,7 +534,7 @@ class PassedBase(unittest.TestCase):
 def step_script(workflow, step_id):
     """The `run:` text of one step, as the runner would get it."""
     text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
-    block = re.search(rf"^      - id: {step_id}\n(?:        .*\n)*?        run: \|\n((?:(?:          .*)?\n)+)", text, re.M)[1]
+    block = re.search(rf"^      - (?:name: .*\n        )?id: {step_id}\n(?:        .*\n)*?        run: \|\n((?:(?:          .*)?\n)+)", text, re.M)[1]
     return "".join(line[10:] if line.strip() else "\n" for line in block.splitlines(keepends=True))
 
 
@@ -592,6 +605,17 @@ class WhatAPushToMainStarts(unittest.TestCase):
         self.assertEqual(self.scope(), ("a", "true", "[1]"))
         runner = self.commit({"stack/controls.py": STACK_CONTROLS + "PER_RUN = 1\n"})
         self.outputs("pull_request", "7/merge", base=control, head=runner)
+        self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
+
+    def test_the_merge_queue_runs_what_its_pull_request_ran(self):
+        base = self.commit({"stack/c/x.rs": "2"})   # what is ahead in the queue
+        self.git("checkout", "-q", "-b", "topic")
+        self.commit({"stack/a/x.rs": "2"})
+        for event in ("merge_group", "workflow_dispatch"):
+            self.outputs(event, f"gh-readonly-queue/main/pr-7-{base}")
+            self.assertEqual(self.scope(), ("a b", "true", "[1]"), event)
+        # A name that ends with no commit hides nothing.
+        self.outputs("workflow_dispatch", "gh-readonly-queue/x")
         self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
 
     def test_a_pull_request_opens_a_browser_only_for_the_crates_it_reaches(self):
@@ -750,7 +774,9 @@ class Workflows(unittest.TestCase):
     def test_every_workflow_that_can_pile_up_has_a_group(self):
         for name, on in self.on.items():
             if set(on) & {"push", "pull_request", "schedule", "workflow_run"}:
-                self.assertIsNotNone(concurrency(self.texts[name]), f"{name} has no concurrency group")
+                text = self.texts[name]  # one for the whole workflow, or each job its own
+                self.assertTrue(concurrency(text) or all("    concurrency:\n" in body for body in jobs(text).values()),
+                                f"{name} has no concurrency group")
 
     def test_the_required_checks_always_report(self):
         # Never a path filter on the workflow of a required check: the check
