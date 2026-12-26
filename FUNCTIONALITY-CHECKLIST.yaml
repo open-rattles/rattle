@@ -281,7 +281,7 @@ rows:
     rust: "DWARF from rustc -g"
     openrattle: "No"
     issue: 234
-    reason: "REFERENCE.md: `rattle build --unproved -g` maps each function to the line of its `fn`, but not the statements inside; no unwind tables, and proved builds have no line tables."
+    reason: "REFERENCE.md: `rattle build --unproved -g` maps each function to the line of its `fn` and gives the types of its parameters and result, but does not map the statements inside or give local variables; no unwind tables, and proved builds have no line tables."
   - id: compiler-clear-diagnostics
     area: compiler
     feature: "Error messages that name the cause and where"
@@ -319,8 +319,8 @@ rows:
     area: compiler
     feature: "A stack overflow prints a message instead of a bare trap"
     rust: "thread main has overflowed its stack"
-    openrattle: "No"
-    issue: 126
+    openrattle: "Others"
+    reason: "No write before the trap can be proved to come back, so the runtime stays silent (RFC 1309). `cargo rattle run`, `test` and `bench` say after the program what a trap without a panic message probably means."
   - id: compiler-large-returns
     area: compiler
     feature: "Large return values as cheap as in Rust"
