@@ -8,6 +8,10 @@ on:
   # Every pull request runs this workflow, so the required checks always
   # report; the jobs below skip themselves when antt/ is untouched.
   pull_request:
+  # main as it will be after each pull request in the merge queue (merge_queue.py).
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
   workflow_dispatch:
     inputs:
       whole:
@@ -105,6 +109,11 @@ jobs:
             python3 -B .github/scripts/stack_scope.py --all < /dev/null >> "$GITHUB_OUTPUT"
             exit 0
           }
+          # In the merge queue a change is judged as its pull request was: by what it
+          # changes from the commit the queue put it on, which the branch's name ends with.
+          case "$REF" in
+            gh-readonly-queue/*) BASE=${REF: -40}; HEAD=HEAD; EVENT=pull_request ;;
+          esac
           touches() { if grep -qE "$1" <<< "$files"; then echo true; else echo false; fi; }
           # The run that was asked to be whole: main gets one a day (main-whole.yml).
           if [ "$WHOLE" = true ]; then everything; fi
@@ -312,13 +321,33 @@ jobs:
       - name: The quick checks of the whole tree (tree_checks.py)
         env:
           GH_TOKEN: ${{ github.token }}   # only read, and only when rustc leaves the stack's build
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: python3 -B .github/scripts/tree_checks.py --all --base "$BASE" --upstream refs/upstream/main
       - name: Unit tests for the repo-check scripts
         run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
       - name: Each planted CI-automation bug fails exactly its named tests
         run: python3 -B .github/scripts/ci_controls.py
+
+  # The merge queue ignores the checks of a run that the bot started and takes a
+  # commit status with the check's name (merge_queue.py). No code of a pull request
+  # runs in this job, which alone may write one.
+  queue-status:
+    name: tell the merge queue
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'gh-readonly-queue/') }}
+    needs: [changes, ci-ok]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Post the verdict as a commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ needs.ci-ok.result == 'success' && 'success' || 'failure' }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context=ci-ok -f state="$STATE" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
   # The one check branch protection requires. It runs on every PR and fails
   # unless each job it needs passed or skipped itself on purpose, so adding a

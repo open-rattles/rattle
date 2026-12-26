@@ -223,9 +223,10 @@ class CoreSelfMerge(unittest.TestCase):
     def test_the_workflow_names_the_pull_request_and_runs_on_a_review(self):
         text = (T.ROOT / ".github/workflows/trusted-base.yml").read_text()
         self.assertRegex(text, r"pull_request_review:\n    types: \[submitted, dismissed\]")
+        self.assertIn("PR: ${{ github.event.pull_request.number || inputs.pr }}", text[text.index("- id: pr"):text.index("- uses:")])
         step = text[text.index("- name: A change to the trusted base says why"):]
         step = step[:step.index("- name:", 9)]
-        for line in ("PR: ${{ github.event.pull_request.number || inputs.pr }}", "GH_REPO: ${{ github.repository }}"):
+        for line in ("PR: ${{ steps.pr.outputs.number }}", "GH_REPO: ${{ github.repository }}"):
             self.assertIn(line, step)
         job = text[text.index("\njobs:"):text.index("    steps:")]
         self.assertNotIn("if:", job)  # a skipped required check counts as passed

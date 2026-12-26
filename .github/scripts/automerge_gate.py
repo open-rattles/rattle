@@ -70,6 +70,8 @@ REASONS = {
     "unreadable": "the bot could not read the change",
     "moved": "the PR's head moved while the bot was reading it",
     "merged-tree": "merged with today's main it breaks a check of the whole tree, such as a link to a file that has moved",
+    "queue": "its checks failed in the merge queue, on main with this change and the ones ahead of it; "
+             "a new commit is queued again",
 }
 
 # Reasons that clear up on their own: the bot does not comment about them.

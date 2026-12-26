@@ -563,6 +563,27 @@ CONTROLS = [
     # The merge bot's dispatched run on main is treated as a push.
     (Q, 'return None if event == "workflow_dispatch" else "main"', 'return "main"',
      "test_ci_queue", "test_other_runs_on_main_are_left_alone"),
+    # The merge queue: a review of the pull request cancels the queue's own run of its gate.
+    ("workflows/trusted-base.yml", "startsWith(github.ref, 'refs/heads/gh-readonly-queue/') && github.ref || ", "",
+     "test_merge_queue", "test_each_entry_has_a_group_of_its_own"),
+    # The queue merges a head that nobody judged.
+    ("workflows/trusted-base.yml", "              EVENT=workflow_dispatch ;;\n", "              ;;\n",
+     "test_merge_queue", "test_an_entry_for_an_older_head_is_refused"),
+    # A red gate tells the queue that it passed.
+    ("workflows/antt.yml", "needs.ci-ok.result == 'success' && 'success' || 'failure'", "'success'",
+     "test_merge_queue", "test_a_run_the_bot_started_tells_the_queue_its_verdict"),
+    # The queue tests everything for a change of one crate, on machines that all pull requests share.
+    ("workflows/antt.yml", "gh-readonly-queue/*) BASE=", "no-such-queue/*) BASE=",
+     "test_ci_queue", "test_the_merge_queue_runs_what_its_pull_request_ran"),
+    # The runs for a commit the queue dropped go on.
+    (Q, 'run.get("head_sha") not in queued:', 'False:',
+     "test_ci_queue", "test_a_run_for_a_commit_the_merge_queue_dropped_is_cancelled"),
+    # A commit that fails in the queue is queued again on every pass of the bot.
+    ("scripts/automerge_bot.py", "    if count >= merge_queue.TRIES:\n", "    if False:\n",
+     "test_merge_queue", "test_a_commit_that_failed_in_the_queue_is_not_queued_for_ever"),
+    # What the queue merged starts no gate of main and thanks nobody.
+    ("scripts/automerge_bot.py", "                owed.append(item)\n", "                pass\n",
+     "test_merge_queue", "test_a_merge_of_the_queue_is_owed_until_it_is_thanked"),
     # A branch run is cancelled with no grace period.
     (Q, "if run[\"head_branch\"] not in branches and now - made > BRANCH_GRACE:",
         "if run[\"head_branch\"] not in branches:",
