@@ -108,11 +108,12 @@ def parse(text):
 SECRET = r"secrets\.(?!GITHUB_TOKEN\b)"
 
 
-def env_secrets(text, indent):
-    """The names that the env block at this indent sets from a secret."""
+def env_names(text, indent):
+    """The names that the env block at this indent sets, each with whether its value is a secret."""
     pad = " " * indent
     block = re.search(rf"(?m)^{pad}env:\n((?:{pad}  .*\n|[ ]*\n)+)", text + "\n")
-    return set(re.findall(rf"(?m)^{pad}  ([\w-]+):.*{SECRET}", block[1])) if block else set()
+    names = re.findall(rf"(?m)^{pad}  ([\w-]+):(.*)$", block[1]) if block else []
+    return {name: bool(re.search(SECRET, value)) for name, value in names}
 
 
 def needs_a_secret(ref, root):
@@ -123,13 +124,14 @@ def needs_a_secret(ref, root):
     top, *jobs = re.split(r"(?m)^jobs:\n", (root / path).read_text(encoding="utf-8"), maxsplit=1)
     for job in re.split(r"(?m)^(?=  [\w-]+:)", "".join(jobs)):
         head, *steps = re.split(r"(?m)^(?=      - )", job)
-        given = env_secrets(top, 0) | env_secrets(head, 4)
+        given = env_names(top, 0) | env_names(head, 4)  # the job's value wins, whichever of them is a secret
         for step in steps:
             named = re.search(r"(?m)^(?:      - |        )name: (.+)$", step)
             if not named or unquote(named[1].strip()) != name:
                 continue
-            own = set(re.findall(r"(?m)^          ([\w-]+):", step))
-            if re.search(SECRET, step) or any(re.search(rf"\b{re.escape(n)}\b", step) for n in given - own):
+            # Only the step's own env sets a name anew: a key under `with` is an input of the action.
+            now = given | env_names(step.replace("      - ", "        ", 1), 8)
+            if re.search(SECRET, step) or any(hidden and re.search(rf"\b{re.escape(n)}\b", step) for n, hidden in now.items()):
                 return True
     return False
 

@@ -57,6 +57,19 @@ class FloorDocs(unittest.TestCase):
         self.assertEqual(len(said(job=secret, name='"Publish: it"', ref="Publish: it")), 1)
         self.assertEqual(said(job=secret, own=f"        env:\n          JOB: {plain}\n"), [])
 
+    def test_the_nearest_env_decides_and_an_input_of_the_step_is_none(self):
+        secret = "${{ secrets.DEPLOY }}"
+        def said(job, own):
+            root = tree("enforcement:\n  a-rule:\n  - workflow:w.yml::Publish\nbody:\n  a-rule: Words.\n")
+            (root / "w.yml").write_text(
+                f"on: push\nenv:\n  KEY: {secret}\n\njobs:\n  a:\n    env:\n      {job}: words\n    steps:\n"
+                f"      - name: Publish\n{own}        run: put $KEY\n")
+            return floor_docs.check(required=(), root=root)
+        self.assertEqual(said("KEY", ""), [])
+        self.assertEqual(len(said("OTHER", "")), 1)
+        self.assertEqual(len(said("OTHER", "        with:\n          KEY: words\n")), 1)
+        self.assertEqual(said("OTHER", "        env:\n          KEY: words\n"), [])
+
     def test_a_rule_with_no_check_is_refused(self):
         p = floor_docs.check(required=(), root=tree(GOOD + "  other: More words.\n"))
         self.assertEqual(len(p), 1)

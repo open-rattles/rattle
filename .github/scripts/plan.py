@@ -184,6 +184,9 @@ def probe_problems(root: Path) -> list[str]:
     """Each TODO.yaml item whose own probe says it is done."""
     clean = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
     out: list[str] = []
+    # The reader joins the lines of a block with spaces, which makes another command of it.
+    if re.search(r"(?m)^\s+command:\s*[|>]", (root / "TODO.yaml").read_text(encoding="utf-8")):
+        return ["TODO.yaml: a done_when command is a block of lines: write it on one line"]
     for item in load(root, "TODO.yaml").get("items") or []:
         command = (item.get("done_when") or {}).get("command")
         if not command:

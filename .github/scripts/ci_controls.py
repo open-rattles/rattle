@@ -566,11 +566,22 @@ CONTROLS = [
      "test_plan.Plan.test_a_sentence_that_only_names_a_closed_issue_is_fine",
      "test_a_sentence_that_only_names_a_closed_issue_is_fine"),
     # A secret given to the whole job is not seen.
-    ("scripts/floor_docs.py", "given = env_secrets(top, 0) | env_secrets(head, 4)", "given = env_secrets(top, 0)",
-     "test_floor_docs", "test_a_secret_from_the_env_of_the_job_or_the_workflow_counts"),
+    ("scripts/floor_docs.py", "given = env_names(top, 0) | env_names(head, 4)", "given = env_names(top, 0)",
+     "test_floor_docs", ("test_a_secret_from_the_env_of_the_job_or_the_workflow_counts",
+                         "test_the_nearest_env_decides_and_an_input_of_the_step_is_none")),
+    # An input of an action hides a secret of the same name.
+    ("scripts/floor_docs.py", 'env_names(step.replace("      - ", "        ", 1), 8)', 'env_names(step.replace("with:", "env:"), 8)',
+     "test_floor_docs", "test_the_nearest_env_decides_and_an_input_of_the_step_is_none"),
+    # What a maintainer added after the refresh's own paragraph is dropped with it.
+    ("scripts/kept_soundness.py", "removeprefix(WRITTEN_BY_THE_REFRESH).strip()", "partition(WRITTEN_BY_THE_REFRESH)[0].strip()",
+     "test_kept_soundness", "test_a_note_after_the_paragraph_of_the_refresh_is_kept"),
+    # A command of several lines is joined to one, which is another command, and is run.
+    ("scripts/plan.py", 'command:\\s*[|>]"', 'command:\\s*[>]"',
+     "test_plan.Plan.test_a_probe_of_several_lines_is_refused", "test_a_probe_of_several_lines_is_refused"),
     # A refresh drops what a maintainer checked before.
     ("scripts/kept_soundness.py", 'return f"\\n{KEPT}\\n\\n{text}\\n" if text else ""', 'return ""',
-     "test_kept_soundness", ("test_what_a_maintainer_wrote_is_kept_apart_from_soundness", "test_a_second_refresh_keeps_both")),
+     "test_kept_soundness", ("test_what_a_maintainer_wrote_is_kept_apart_from_soundness", "test_a_second_refresh_keeps_both",
+                              "test_a_note_after_the_paragraph_of_the_refresh_is_kept")),
     # A TODO.yaml command sees the token of the job.
     ("scripts/plan.py", 'if k not in ("GH_TOKEN", "GITHUB_TOKEN")', 'if k not in ("GITHUB_TOKEN",)',
      "test_plan.Plan.test_a_chore_whose_probe_passes_is_left_over",
@@ -597,7 +608,8 @@ CONTROLS = [
     ("scripts/floor_docs.py", "if refs and all(needs_a_secret(r, root) for r in refs):", "if not refs:",
      "test_floor_docs",
      ("test_a_rule_held_only_by_a_step_that_needs_a_secret_is_refused",
-      "test_a_secret_from_the_env_of_the_job_or_the_workflow_counts")),
+      "test_a_secret_from_the_env_of_the_job_or_the_workflow_counts",
+      "test_the_nearest_env_decides_and_an_input_of_the_step_is_none")),
     # A not-planned cell shows a count, as if the work were coming.
     ("scripts/support_matrix.py", "cells.append([status, note, issue, NOT_PLANNED])", 'cells.append([status, note, issue, "0/0 features"])',
      "test_support_matrix", "test_a_not_planned_cell_says_so_and_counts_nothing"),

@@ -22,7 +22,11 @@ class Kept(unittest.TestCase):
         self.assertEqual(K.kept(FRESH), "")
         workflow = (Path(__file__).resolve().parents[1] / "workflows/upstream-sync.yml").read_text()
         self.assertIn(K.WRITTEN_BY_THE_REFRESH, workflow)
-        self.assertEqual(K.kept(f"## Soundness\n\n{K.WRITTEN_BY_THE_REFRESH} None is trusted.\n"), "")
+        self.assertEqual(K.kept(f"## Soundness\n\n{K.WRITTEN_BY_THE_REFRESH}\n"), "")
+
+    def test_a_note_after_the_paragraph_of_the_refresh_is_kept(self):
+        old = f"## Soundness\n\n{K.WRITTEN_BY_THE_REFRESH}\n\nI read lib.rs.\n"
+        self.assertEqual(K.kept(old), "\n## Checked before this refresh\n\nI read lib.rs.\n")
 
     def test_the_refresh_reads_the_old_text_before_it_writes(self):
         workflow = (Path(__file__).resolve().parents[1] / "workflows/upstream-sync.yml").read_text()

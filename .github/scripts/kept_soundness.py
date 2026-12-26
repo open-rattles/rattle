@@ -14,13 +14,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from trusted_base import soundness_text  # noqa: E402
 
 KEPT = "## Checked before this refresh"
-WRITTEN_BY_THE_REFRESH = "These commits are upstream's, taken as they are."
+WRITTEN_BY_THE_REFRESH = ("These commits are upstream's, taken as they are. "
+                          "None of them changes a trusted-base path (.github/CODEOWNERS).")
 
 
 def kept(old):
     before = re.search(rf"^{KEPT}\s*$(.*?)(?=^## |\Z)", old, flags=re.M | re.S)
-    now = soundness_text(old).strip()
-    parts = [before[1].strip() if before else "", "" if now.startswith(WRITTEN_BY_THE_REFRESH) else now]
+    now = soundness_text(old).strip().removeprefix(WRITTEN_BY_THE_REFRESH).strip()
+    parts = [before[1].strip() if before else "", now]
     text = "\n\n".join(p for p in parts if p)
     return f"\n{KEPT}\n\n{text}\n" if text else ""
 

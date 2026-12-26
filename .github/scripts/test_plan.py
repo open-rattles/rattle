@@ -182,6 +182,12 @@ class Plan(unittest.TestCase):
             self.assertEqual(plan.probe_problems(root),
                              ["TODO.yaml: item a-chore is done, its done_when command passes: delete the row"])
 
+    def test_a_probe_of_several_lines_is_refused(self):
+        with TemporaryDirectory() as d:
+            root = written(d, TODO_yaml=TODO.replace("test -f x", "|\n        true\n        false"))
+            self.assertEqual(plan.probe_problems(root),
+                             ["TODO.yaml: a done_when command is a block of lines: write it on one line"])
+
     def test_a_probe_that_does_not_end_is_told_and_the_next_one_runs(self):
         slow = TODO.replace("test -f x", "sleep 9")
         second = TODO[TODO.index("- id: a-chore"):].replace("a-chore", "b-chore").replace("test -f x", "true")
