@@ -119,10 +119,11 @@ class WhatRattleShBuildsWhenAsked(Asked):
         self.assertEqual(calls, [])
 
     def test_a_line_that_names_no_program_ends_the_run_before_anything_is_built(self):
-        result, calls = self.run_rattle_sh("ui-web", programs=self.line("json"))
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("rattle.sh: STACK_PROGRAMS", result.stderr)
-        self.assertEqual(calls, [])
+        for name in ("json", "a/b"):
+            result, calls = self.run_rattle_sh("ui-web", programs=self.line(name))
+            self.assertEqual(result.returncode, 2, name)
+            self.assertIn("rattle.sh: STACK_PROGRAMS", result.stderr)
+            self.assertEqual(calls, [], name)
 
     def test_a_program_may_have_the_name_of_a_crate_that_the_run_does_not_build(self):
         result, calls = self.run_rattle_sh("json", programs=self.line("app"))
