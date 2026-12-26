@@ -19,6 +19,14 @@ def entry(number=7, sha=GROUP, by_bot=True):
     return {"number": number, "sha": sha, "by_bot": by_bot}
 
 
+def noted(sha, times):
+    """The bot's comment after it has queued one commit so often."""
+    body = ""
+    for _ in range(times):
+        body = M.note(sha, [body])
+    return body
+
+
 class Answers(unittest.TestCase):
     def test_the_rule_is_read_from_mains_rules(self):
         self.assertTrue(M.is_on([{"type": "deletion"}, {"type": "merge_queue"}]))
@@ -45,8 +53,9 @@ class Answers(unittest.TestCase):
         self.assertIsNone(M.branch_of(entry(sha=HEAD), refs))
 
     def test_the_tries_of_one_commit_are_counted(self):
-        bodies = [None, "x", M.note(HEAD, 2)]
-        self.assertEqual((M.tries(bodies, HEAD), M.tries(bodies, BASE)), (2, 0))
+        self.assertEqual(M.tried([None, "x", noted(HEAD, 2)]), {HEAD: 2})
+        # The comment is replaced each time, so going A, B, A must not forget the tries of A.
+        self.assertEqual(M.tried([M.note(HEAD, [M.note(BASE, [noted(HEAD, 1)])])]), {HEAD: 2, BASE: 1})
 
 
 class Workflows(unittest.TestCase):
@@ -84,7 +93,7 @@ class Workflows(unittest.TestCase):
             stub = Path(tmp, "gh")
             stub.write_text(f"""#!/bin/sh
 case "$2" in
-  */commits/{GROUP}) echo {parents[1]} ;;
+  */commits/{GROUP}) case "$4" in .parents\\[0*) echo {parents[0]} ;; *) echo {parents[1]} ;; esac ;;
   */pulls/7) echo '{{"head": {{"sha": "{HEAD}"}}, "base": {{"sha": "{'0' * 40}", "ref": "main"}}}}' ;;
   */git/ref/heads/main) echo {BASE} ;;
   *) exit 1 ;;
@@ -101,10 +110,44 @@ esac
 
     def test_the_queue_judges_the_pull_request_its_branch_names(self):
         for kind, number in (("merge_group", ""), ("workflow_dispatch", "7")):
-            self.assertEqual(self.read(REF, event_name=kind, number=number), (0, f"number=7\nbase={BASE}\n"))
+            self.assertEqual(self.read(REF, event_name=kind, number=number), (0, f"ahead={BASE}\nnumber=7\nbase={BASE}\n"))
+
+    def test_the_owners_are_those_of_the_change_ahead(self):
+        """A change ahead gives a path an owner: this one is judged by that list, and by main's own scripts."""
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, ".github").mkdir()
+            for path in (".github/CODEOWNERS", "MAINTAINERS", ".github/x.py"):
+                Path(tmp, path).write_text("main's\n")
+            stub = Path(tmp, "gh")
+            stub.write_text('#!/bin/sh\nfor a; do last=$a; done\ncase "$last" in *"?ref=$KNOWN") echo "$last" ;; *) exit 1 ;; esac\n')
+            stub.chmod(0o755)
+
+            def run(known):
+                env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", RUNNER_TEMP=tmp, GH_REPO="o/r", AHEAD=BASE, KNOWN=known)
+                return subprocess.run(["bash", "-e", "-c", step_script("trusted-base.yml", "owners")], env=env, cwd=tmp).returncode
+            self.assertNotEqual(run("other"), 0)
+            self.assertEqual(Path(tmp, "MAINTAINERS").read_text(), "main's\n")
+            self.assertEqual(run(BASE), 0)
+            for path in (".github/CODEOWNERS", "MAINTAINERS"):
+                self.assertEqual(Path(tmp, path).read_text(), f"repos/o/r/contents/{path}?ref={BASE}\n")
+            self.assertEqual(Path(tmp, ".github/x.py").read_text(), "main's\n")
+        text = self.texts["trusted-base.yml"]
+        self.assertLess(text.index("actions/checkout@"), text.index("- id: owners"))
+        self.assertLess(text.index("- id: owners"), text.index("trusted_base.py \"$BASE\""))
+
+    def test_the_checks_of_the_tree_know_what_the_queue_built_on(self):
+        """A run that the bot started has no base in its event, and a check without one passes over what it compares."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp, "python3")
+            stub.write_text('#!/bin/sh\necho "$@"\n')
+            stub.chmod(0o755)
+            for ref, base in ((REF, BASE), ("7/merge", "event")):
+                env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", REF=ref, BASE="event")
+                said = subprocess.run(["bash", "-e", "-c", step_script("antt.yml", "tree")], env=env, capture_output=True, text=True)
+                self.assertIn(f" --base {base} ", said.stdout)
 
     def test_an_entry_for_an_older_head_is_refused(self):
-        self.assertEqual(self.read(REF, parents=(BASE, "d" * 40)), (1, ""))
+        self.assertEqual(self.read(REF, parents=(BASE, "d" * 40)), (1, f"ahead={BASE}\n"))
 
     def test_a_run_on_a_branch_is_for_its_newest_commit(self):
         self.assertEqual(self.read("topic", event_name="workflow_dispatch", number="7", sha=HEAD)[0], 0)
@@ -115,9 +158,9 @@ esac
 class Bot(unittest.TestCase):
     """merge() when main has the queue."""
 
-    def go(self, bodies=(), waiting=(), owed=(), refused=False):
+    def go(self, bodies=(), waiting=(), owed=(), refused=False, held=(), gates_fail=False):
         facts = {"head_sha": HEAD, "author_id": 1, "author_login": "someone"}
-        seen = {"ran": [], "said": [], "thanked": [], "gates": [], "log": [], "read": []}
+        seen = {"ran": [], "said": [], "thanked": [], "gates": [], "log": [], "read": [], "out": [], "today": []}
 
         def run(cmd, **_):
             seen["ran"].append(cmd)
@@ -126,11 +169,23 @@ class Bot(unittest.TestCase):
         def gh(path, *args, data=None):
             if path.endswith("rules/branches/main"):
                 return [{"type": "merge_queue"}]
+            if path == "graphql":
+                seen["out"].append(args)
+                return None
             if path.endswith("pulls/5"):
                 return {"head": {"sha": HEAD}}
             if data:
                 seen["thanked"].append((path, data["body"]))
             return None
+
+        def dispatch(paths):
+            seen["gates"].append(paths)
+            if gates_fail:
+                raise subprocess.CalledProcessError(1, "gh")
+
+        def judge(facts, files, checks, ctx):
+            seen["today"].append((ctx["author_merges_today"], ctx["repo_merges_today"]))
+            return "auto", []
 
         def merged(found):
             found.extend(owed)
@@ -138,18 +193,23 @@ class Bot(unittest.TestCase):
         with mock.patch.multiple(
                 B, REPO="o/r", git=mock.DEFAULT, log=seen["log"].append, acting=lambda: True, gh=gh,
                 base_context=lambda: {"policy": {"merges_per_run": 5}}, main_red=lambda: False, merges_today=merged,
-                open_prs=lambda: [{"number": 7, "node_id": "ID"}], checklist_stale=lambda: (False, b""),
+                open_prs=lambda: [
+                    {"number": n, "node_id": f"ID{n}", "user": {"id": 1}, "labels": [{"name": "Hold"}] if n in held else []}
+                    for n in {7, *waiting}], checklist_stale=lambda: (False, b""),
                 pr_facts=lambda raw: seen["read"].append(raw["number"]) or facts,
                 note_conflict=lambda number, facts: False, read_files=lambda *a: [], head_checks=lambda sha: [],
                 broken_by_merge=lambda head: None, clear=lambda number: None, start_queued=mock.DEFAULT,
                 bot_comments=lambda number: [{"body": b} for b in bodies],
                 queue_entries=lambda: [entry(n) for n in waiting], time=mock.DEFAULT,
-                gh_pages=lambda path: [{"filename": "antt/x.rs"}], dispatch_main_gates=seen["gates"].append,
+                gh_pages=lambda path: [{"filename": "antt/x.rs"}], dispatch_main_gates=dispatch,
                 say=lambda number, text, mark=B.MARK: seen["said"].append((mark, text)),
-                subprocess=mock.Mock(run=run)), \
+                subprocess=mock.Mock(run=run, CalledProcessError=subprocess.CalledProcessError)), \
                 mock.patch.object(B.G, "is_reconcile", lambda facts: False), \
-                mock.patch.object(B.G, "judge", lambda *a: ("auto", [])):
-            self.assertEqual(B.merge(), 0)
+                mock.patch.object(B.G, "judge", judge):
+            if gates_fail:
+                self.assertRaises(subprocess.CalledProcessError, B.merge)
+            else:
+                self.assertEqual(B.merge(), 0)
         return seen
 
     def test_the_bot_queues_the_commit_it_judged_and_says_so(self):
@@ -157,19 +217,28 @@ class Bot(unittest.TestCase):
         self.assertEqual(len(seen["ran"]), 1)
         self.assertEqual(seen["ran"][0][:3], ["gh", "api", "graphql"])
         self.assertIn(f"head={HEAD}", seen["ran"][0])
-        self.assertEqual(seen["said"], [(B.QUEUED_MARK, M.note(HEAD, 1))])
+        self.assertEqual(seen["said"], [(B.QUEUED_MARK, M.note(HEAD))])
         self.assertEqual((seen["thanked"], seen["gates"]), ([], []))  # it is not merged yet
 
     def test_what_waits_in_the_queue_is_left_alone(self):
         seen = self.go(waiting=[7])
-        self.assertEqual((seen["ran"], seen["read"]), ([], []))
+        self.assertEqual((seen["ran"], seen["read"], seen["out"]), ([], [], []))
+
+    def test_what_waits_in_the_queue_is_in_the_days_allowance(self):
+        self.assertEqual(self.go()["today"], [(0, 0)])
+        self.assertEqual(self.go(waiting=[5, 6])["today"], [(2, 2)])
+
+    def test_a_hold_takes_what_the_bot_queued_out_again(self):
+        seen = self.go(waiting=[5, 7], held=[7])
+        self.assertEqual([args[-1] for args in seen["out"]], ["id=ID7"])
+        self.assertEqual(seen["read"], [7])  # judged afresh, so its author is told why it waits
 
     def test_a_commit_that_failed_in_the_queue_is_not_queued_for_ever(self):
-        self.assertEqual(len(self.go(bodies=[M.note(HEAD, M.TRIES - 1)])["ran"]), 1)
-        seen = self.go(bodies=[M.note(HEAD, M.TRIES)])
+        self.assertEqual(len(self.go(bodies=[noted(HEAD, M.TRIES - 1)])["ran"]), 1)
+        seen = self.go(bodies=[noted(HEAD, M.TRIES)])
         self.assertEqual(seen["ran"], [])
         self.assertIn("`queue`", seen["said"][0][1])
-        self.assertEqual(len(self.go(bodies=[M.note(BASE, M.TRIES)])["ran"]), 1)  # a new commit starts afresh
+        self.assertEqual(len(self.go(bodies=[noted(BASE, M.TRIES)])["ran"]), 1)  # a new commit starts afresh
 
     def test_a_refusal_is_no_try(self):
         seen = self.go(refused=True)
@@ -182,6 +251,11 @@ class Bot(unittest.TestCase):
         self.assertEqual(len(seen["thanked"]), 1)
         self.assertTrue(seen["thanked"][0][1].startswith(B.MERGED_MARK))
         self.assertIn("@someone", seen["thanked"][0][1])
+
+    def test_the_thanks_wait_until_mains_gates_have_started(self):
+        """The thanks say that nothing is owed: sent first, a failed start was never tried again."""
+        seen = self.go(owed=[{"number": 5, "user": {"login": "someone"}}], gates_fail=True)
+        self.assertEqual((len(seen["gates"]), seen["thanked"]), (1, []))
 
     def test_a_merge_of_the_queue_is_owed_until_it_is_thanked(self):
         for bodies, count, owes in ((["x"], 0, 0), ([B.QUEUED_MARK], 1, 1), ([B.QUEUED_MARK, B.MERGED_MARK], 1, 0)):

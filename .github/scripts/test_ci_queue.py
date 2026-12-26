@@ -295,6 +295,9 @@ class Sweep(unittest.TestCase):
         cancelled = Q.plan(runs, [], [], REPO, NOW, lambda r: False, queued={"kept", None})
         self.assertEqual([i for i, _, _ in cancelled], [3, 4])
         self.assertEqual(planned(runs), {})  # not known what the queue holds
+        # Someone started this one by hand and waits for it.
+        other = dict(a_run(5, "workflow_dispatch", branch, "gone", minutes=1), path=".github/workflows/check-branch.yml@main")
+        self.assertEqual(Q.plan([other], [], [], REPO, NOW, lambda r: False, queued={"kept"}), [])
 
     def test_a_run_started_by_hand_on_a_branch_is_never_cancelled(self):
         # They take longer than the grace period: the check of a branch hours, the compiler's build most of a day.

@@ -318,12 +318,18 @@ jobs:
           done
       # The list is in the script, which tools/check.py, the merge bot and land-pr.sh run too:
       # a new quick check is a row there, never a step here.
-      - name: The quick checks of the whole tree (tree_checks.py)
+      - id: tree
+        name: The quick checks of the whole tree (tree_checks.py)
         env:
           GH_TOKEN: ${{ github.token }}   # only read, and only when rustc leaves the stack's build
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          REF: ${{ github.ref_name }}
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: python3 -B .github/scripts/tree_checks.py --all --base "$BASE" --upstream refs/upstream/main
+        run: |
+          # The name of the merge queue's branch ends with the commit it put the change on. A run
+          # that the bot started there has no other word of it.
+          case "$REF" in gh-readonly-queue/*) BASE=${REF: -40} ;; esac
+          python3 -B .github/scripts/tree_checks.py --all --base "$BASE" --upstream refs/upstream/main
       - name: Unit tests for the repo-check scripts
         run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
       - name: Each planted CI-automation bug fails exactly its named tests

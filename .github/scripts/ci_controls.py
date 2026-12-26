@@ -577,14 +577,36 @@ CONTROLS = [
     ("workflows/antt.yml", "needs.ci-ok.result == 'success' && 'success' || 'failure'", "'success'",
      "test_merge_queue", "test_a_run_the_bot_started_tells_the_queue_its_verdict"),
     # The queue tests everything for a change of one crate, on machines that all pull requests share.
-    ("workflows/antt.yml", "gh-readonly-queue/*) BASE=", "no-such-queue/*) BASE=",
+    ("workflows/antt.yml", "gh-readonly-queue/*) BASE=${REF: -40}; HEAD", "no-such-queue/*) BASE=${REF: -40}; HEAD",
      "test_ci_queue", "test_the_merge_queue_runs_what_its_pull_request_ran"),
     # The runs for a commit the queue dropped go on.
     (Q, 'run.get("head_sha") not in queued:', 'False:',
      "test_ci_queue", "test_a_run_for_a_commit_the_merge_queue_dropped_is_cancelled"),
     # A commit that fails in the queue is queued again on every pass of the bot.
-    ("scripts/automerge_bot.py", "    if count >= merge_queue.TRIES:\n", "    if False:\n",
+    ("scripts/automerge_bot.py", '    if merge_queue.tried(bodies).get(facts["head_sha"], 0) >= merge_queue.TRIES:\n', "    if False:\n",
      "test_merge_queue", "test_a_commit_that_failed_in_the_queue_is_not_queued_for_ever"),
+    # Going back to an older commit gives it new tries: the comment holds only the newest.
+    ("scripts/merge_queue.py", "    counts = tried(bodies)\n", "    counts = {s: n for s, n in tried(bodies).items() if s == sha}\n",
+     "test_merge_queue", "test_the_tries_of_one_commit_are_counted"),
+    # A gate that could not be started is never tried again: the thanks said that nothing is owed.
+    ("scripts/automerge_bot.py", "    if owed:\n        dispatch_main_gates(", "    if owed and [thank(i[\"number\"], \"x\", \"x\") for i in owed]:\n        dispatch_main_gates(",
+     "test_merge_queue", ("test_the_thanks_wait_until_mains_gates_have_started",
+                          "test_what_the_queue_merged_is_thanked_and_starts_mains_gates")),
+    # What waits in the queue is not in the day's allowance.
+    ("scripts/automerge_bot.py", "    for author in [p[\"user\"][\"id\"] for p in prs if p[\"number\"] in by_bot]:", "    for author in []:",
+     "test_merge_queue", "test_what_waits_in_the_queue_is_in_the_days_allowance"),
+    # A hold does not stop what the bot has queued.
+    ("scripts/automerge_bot.py", "if not (entry[\"by_bot\"] and number in held and acting()):", "if True:",
+     "test_merge_queue", "test_a_hold_takes_what_the_bot_queued_out_again"),
+    # A check that someone started by hand on a queue branch is cancelled.
+    (Q, ' and (event != "workflow_dispatch" or path in BRANCH_GATES):', ":",
+     "test_ci_queue", "test_a_run_for_a_commit_the_merge_queue_dropped_is_cancelled"),
+    # The checks of the tree have no base in a run that the bot started.
+    ("workflows/antt.yml", 'case "$REF" in gh-readonly-queue/*) BASE=${REF: -40} ;; esac', "true",
+     "test_merge_queue", "test_the_checks_of_the_tree_know_what_the_queue_built_on"),
+    # A path that a change ahead gives an owner is judged as if it had none.
+    ("workflows/trusted-base.yml", "for f in .github/CODEOWNERS MAINTAINERS; do", "for f in MAINTAINERS; do",
+     "test_merge_queue", "test_the_owners_are_those_of_the_change_ahead"),
     # What the queue merged starts no gate of main and thanks nobody.
     ("scripts/automerge_bot.py", "                owed.append(item)\n", "                pass\n",
      "test_merge_queue", "test_a_merge_of_the_queue_is_owed_until_it_is_thanked"),
@@ -593,10 +615,10 @@ CONTROLS = [
         "if run[\"head_branch\"] not in branches:",
      "test_ci_queue", "test_a_branch_without_an_open_pull_request_runs_nothing"),
     # A run started by hand is cancelled because its branch has no pull request, before it can finish.
-    (Q, '.split("@")[0] not in BRANCH_GATES:', '.split("@")[0] is None:',
+    (Q, 'and path not in BRANCH_GATES:', 'and path is None:',
      "test_ci_queue", "test_a_run_started_by_hand_on_a_branch_is_never_cancelled"),
     # A gate whose branch lost its pull request runs on.
-    (Q, '.split("@")[0] not in BRANCH_GATES:', '.split("@")[0]:',
+    (Q, 'and path not in BRANCH_GATES:', 'and path:',
      "test_ci_queue", "test_a_branch_without_an_open_pull_request_runs_nothing"),
     # A push to main is judged from a commit whose run was red, so what broke there is not run again.
     (Q, 'return sha if said == "green" else None', 'return sha',

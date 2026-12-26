@@ -576,15 +576,15 @@ def start_queued(entries):
 
 def enqueue(number, facts, raw):
     """Put a pull request in main's merge queue. The reason it was not, or None."""
-    count = merge_queue.tries([c.get("body") for c in bot_comments(number)], facts["head_sha"])
-    if count >= merge_queue.TRIES:
+    bodies = [c.get("body") for c in bot_comments(number)]
+    if merge_queue.tried(bodies).get(facts["head_sha"], 0) >= merge_queue.TRIES:
         return "queue"
     done = subprocess.run(["gh", "api", "graphql", "-f", f"query={merge_queue.ENQUEUE}", "-f", f"id={raw['node_id']}",
                            "-f", f"head={facts['head_sha']}"], capture_output=True, text=True)
     if done.returncode != 0:
         log(f"merge: #{number} refused by the queue: {(done.stderr or done.stdout).strip()[:300]}")
         return "refused"
-    say(number, merge_queue.note(facts["head_sha"], count + 1), mark=QUEUED_MARK)
+    say(number, merge_queue.note(facts["head_sha"], bodies), mark=QUEUED_MARK)
     return None
 
 
@@ -596,14 +596,35 @@ def thank(number, sha, login):
 
 
 def finish(owed):
-    """What follows a merge, for those the queue made since the last run: thanks, and main's gates."""
-    paths = []
+    """What follows a merge, for those the queue made since the last run: main's gates, and thanks.
+
+    The thanks come last: they are the mark that nothing is owed any more, so a gate that could not
+    be started is tried again on the next run.
+    """
+    if owed:
+        dispatch_main_gates([f["filename"] for item in owed
+                             for f in gh_pages(f"repos/{REPO}/pulls/{item['number']}/files?per_page=100")])
     for item in owed:
         number = item["number"]
-        paths += [f["filename"] for f in gh_pages(f"repos/{REPO}/pulls/{number}/files?per_page=100")]
         thank(number, gh(f"repos/{REPO}/pulls/{number}")["head"]["sha"], item["user"]["login"])
-    if owed:
-        dispatch_main_gates(paths)
+
+
+def held_back(prs, entries):
+    """The entries left once each pull request that the bot queued and a person has put `hold` on since is out."""
+    held = {p["number"]: p["node_id"] for p in prs if any(x["name"].lower() == "hold" for x in p.get("labels") or [])}
+    left = []
+    for entry in entries:
+        number = entry["number"]
+        if not (entry["by_bot"] and number in held and acting()):
+            left.append(entry)
+            continue
+        try:
+            gh("graphql", "-f", f"query={merge_queue.DEQUEUE}", "-f", f"id={held[number]}")
+            log(f"queue: #{number} has the hold label: taken out")
+        except subprocess.CalledProcessError as e:  # it merged or left a moment ago, or the next pass tries again
+            log(f"queue: #{number} has the hold label and was not taken out: {(e.stderr or '').strip()[:300]}")
+            left.append(entry)
+    return left
 
 
 def checklist_stale():
@@ -626,15 +647,21 @@ def merge():
     if acting():
         finish(owed)
     queue = merge_queue.is_on(gh(f"repos/{REPO}/rules/branches/main"))
-    entries = queue_entries() if queue else []
+    prs = open_prs()
+    entries = held_back(prs, queue_entries()) if queue else []
     start_queued(entries)
     waiting = {e["number"] for e in entries}
+    # What the bot queued merges without asking again, so it is in the day's allowance already.
+    by_bot = {e["number"] for e in entries if e["by_bot"]}
+    for author in [p["user"]["id"] for p in prs if p["number"] in by_bot]:
+        per_author[author] = per_author.get(author, 0) + 1
+        total += 1
     stale, fresh = checklist_stale()
     ctx["regenerated"] = fresh
     merged = 0
     refused = False
     rows = []
-    for raw in sorted(open_prs(), key=lambda p: p["number"]):
+    for raw in sorted(prs, key=lambda p: p["number"]):
         number = raw["number"]
         if number in waiting:
             rows.append((number, "wait", ["in the merge queue"]))

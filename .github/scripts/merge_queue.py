@@ -24,6 +24,7 @@ GATES = ci_queue.BRANCH_GATES
 BOT = "github-actions"  # as GraphQL gives the login; REST adds [bot]
 TRIES = 2  # how often one commit is queued before a person has to look
 
+DEQUEUE = """mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }"""
 ENQUEUE = """mutation($id: ID!, $head: GitObjectID!) {
   enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) { clientMutationId } }"""
 
@@ -56,15 +57,21 @@ def branch_of(entry, refs):
     return None
 
 
-def note(sha, tries):
-    """The bot's comment on a pull request it queued. The hidden line counts the tries of one commit."""
-    return (f"<!-- queued {sha} {tries} -->\n"
+def tried(bodies):
+    """{commit: how often the bot has queued it}, from the bodies of its own comments."""
+    found = {}
+    for body in bodies:
+        for sha, count in re.findall(r"<!-- queued (\w+) (\d+) -->", body or ""):
+            found[sha] = max(int(count), found.get(sha, 0))
+    return found
+
+
+def note(sha, bodies=()):
+    """The bot's comment on a pull request it queues now. It replaces the last one, so its hidden
+    lines carry the tries of every commit: going back to an older one gives it no new tries."""
+    counts = tried(bodies)
+    counts[sha] = counts.get(sha, 0) + 1
+    return ("".join(f"<!-- queued {s} {n} -->\n" for s, n in counts.items()) +
             f"In the merge queue at {sha[:7]}. The checks run once more, on main as it will be with this change "
             "and the ones ahead of it, and it merges by itself when they pass. That takes about half an hour, "
             "longer when many wait for a machine. You don't need to do anything.")
-
-
-def tries(bodies, sha):
-    """How often the bot has queued this commit, from the bodies of its own comments."""
-    found = [int(m[1]) for b in bodies for m in re.finditer(rf"<!-- queued {re.escape(sha)} (\d+) -->", b or "")]
-    return max(found, default=0)

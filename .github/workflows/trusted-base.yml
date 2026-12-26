@@ -83,6 +83,7 @@ jobs:
           case "$REF" in
             gh-readonly-queue/main/pr-*)
               PR=${REF#gh-readonly-queue/main/pr-}; PR=${PR%%-*}
+              echo "ahead=$(gh api "repos/$GH_REPO/commits/$SHA" --jq '.parents[0].sha')" >> "$GITHUB_OUTPUT"
               SHA=$(gh api "repos/$GH_REPO/commits/$SHA" --jq '.parents[1].sha')
               EVENT=workflow_dispatch ;;
           esac
@@ -105,6 +106,21 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      # A change ahead in the queue may give a path an owner. It merges first, so its lists are
+      # main's when this one merges. Only these two are read from there, as data: the scripts
+      # that judge stay main's own.
+      - id: owners
+        name: In the queue, the owners are those of the change ahead
+        if: steps.pr.outputs.ahead != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          AHEAD: ${{ steps.pr.outputs.ahead }}
+        run: |
+          for f in .github/CODEOWNERS MAINTAINERS; do
+            gh api -H "Accept: application/vnd.github.raw" "repos/$GH_REPO/contents/$f?ref=$AHEAD" > "$RUNNER_TEMP/owners"
+            mv "$RUNNER_TEMP/owners" "$f"
+          done
       - name: Fetch the PR's commits as data
         env:
           PR: ${{ steps.pr.outputs.number }}

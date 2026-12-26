@@ -100,11 +100,12 @@ def kind(run: dict, repo: str) -> str | None:
     """
     event = run.get("event")
     branch = run.get("head_branch") or ""
-    if event == "dynamic" and (run.get("path") or "").startswith(DEFAULT_SCAN):
+    path = (run.get("path") or "").split("@")[0]
+    if event == "dynamic" and path.startswith(DEFAULT_SCAN):
         return "scan"
     if event in ("pull_request", "pull_request_target"):
         return "pull"
-    if branch.startswith(QUEUE_BRANCH):
+    if branch.startswith(QUEUE_BRANCH) and (event != "workflow_dispatch" or path in BRANCH_GATES):
         return "queue"
     # A workflow from outside the repository's files (code scanning) runs for
     # a pull request on refs/pull/N/head and for main on `main`.
@@ -112,7 +113,7 @@ def kind(run: dict, repo: str) -> str | None:
         return "pull"
     if event not in ("push", "dynamic", "workflow_dispatch"):
         return None
-    if event == "workflow_dispatch" and (run.get("path") or "").split("@")[0] not in BRANCH_GATES:
+    if event == "workflow_dispatch" and path not in BRANCH_GATES:
         return None
     if (run.get("head_repository") or {}).get("full_name") != repo or not branch:
         return None
