@@ -94,6 +94,7 @@ def base_context():
     owners = G.owner_rules((ROOT / ".github/CODEOWNERS").read_text())
     tree_lower, hosts = G.tree_context("origin/main")
     return {"policy": policy, "owners": owners, "tree_lower": tree_lower, "known_hosts": hosts,
+            "packages": G.proved_packages("origin/main"),
             "switch": os.environ.get("AUTOMERGE", "")}
 
 

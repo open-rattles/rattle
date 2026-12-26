@@ -8,7 +8,7 @@ Calendar dates, UTC offsets, time zones, RFC 3339 and HTTP dates in plain Rust, 
 | `duration` | `Duration` | ISO 8601 durations `PnYnMnDTnHnMnS` (and `PnW` alone): parse and format, seconds only without years and months, added to a date with the month's end clamped |
 | `zone` | `Offset`, `Zone`, `Local`, `ZoneError` | `Zone::tzif` reads a compiled zone file (version 1 to 4); `Zone::posix` reads a rule such as `EST5EDT,M3.2.0,M11.1.0`; `Zone::fixed` is one offset |
 | `http` | `format`, `parse` | HTTP dates (RFC 9110 section 5.6.7), all three formats read, one written. Moved here from `files`, which re-exports it |
-| `pattern` | `format`, `parse` | A `DateTime` written by a pattern of strftime-like fields; unknown fields, out-of-range values and trailing text are refused |
+| `pattern` | `format`, `parse`, `Words`, `format_with`, `parse_with` | A `DateTime` written by a pattern of strftime-like fields; unknown fields, out-of-range values and trailing text are refused |
 | (root) | `DateTime` | An instant with its offset: `from_unix`, `in_zone`, `new`, `unix`, `date`, `time`, `rfc3339`, `parse_rfc3339` |
 
 ## Time zones
@@ -50,7 +50,7 @@ fn main() {
 
 `pattern::format` and `pattern::parse` write and read a `DateTime` by a
 pattern of literal text and strftime-like fields. `%%` is a literal `%`.
-The fields, all in English:
+Month and weekday names default to English.
 
 | Field | Writes | Reads |
 |---|---|---|
@@ -64,6 +64,16 @@ The fields, all in English:
 | `%z` | `Z`, or `±hh:mm` | `Z` or `z`, or `±hh:mm` |
 | `%a` / `%A` | the weekday name, `Sun` / `Sunday` | one of the seven |
 | `%b` / `%B` | the month name, `Nov` / `November` | one of the twelve |
+
+For another language, pass a `&pattern::Words` as the last argument to
+`pattern::format_with` and `pattern::parse_with`. Each entry is a pair of
+short and full names. The seven weekdays start with Sunday and the twelve
+months with January. An empty name cannot be written or read.
+
+In Czech, `červen` (June) is the start of `červenec` (July). The parser
+tries each matching name against the rest of the pattern and returns
+`None` if more than one date fits. A separator between fields can resolve
+an ambiguity.
 
 A pattern is refused — `format` and `parse` return `None` — when it names
 an unknown field, ends in a `%`, or names the same information twice
@@ -102,7 +112,6 @@ in an `i64`.
 
 - **Leap seconds.** A zone file that lists them is refused, as with Unix time.
 - **Years before 0000 or after 9999** in `DateTime`: RFC 3339 has four digits for the year. `Date` itself has no limit.
-- **Month and weekday names in other languages** (only English names are known).
 
 ## Tests
 

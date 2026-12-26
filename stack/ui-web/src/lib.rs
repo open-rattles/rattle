@@ -15,6 +15,7 @@ use ui_state::runtime::{App, Runtime};
 mod clock;
 pub mod console;
 pub mod emit;
+pub mod environment;
 pub mod frames;
 pub mod geo;
 pub mod hydration;
@@ -30,12 +31,11 @@ pub mod stream;
 mod touch;
 mod typed;
 pub mod vibrate;
-pub mod window;
 pub mod workers;
 
 pub use clock::ui_clock;
+pub use environment::{environment, report};
 pub use languages::languages;
-pub use window::{environment, report};
 
 /// The browser host, `ui.js`: it mounts an app and draws its frames. A
 /// server that sends the page serves this text as `/ui.js`.
@@ -264,6 +264,8 @@ pub fn start<A: App + 'static>(state: A::State) -> usize {
     // Nothing a handler emitted or logged before this app started is its
     // to send. What it logs from now on goes to the page's console.
     emit::take();
+    script::take();
+    js::clear();
     console::take();
     devtools::detach_all();
     devtools::attach(console::Console);
@@ -322,10 +324,11 @@ pub fn contents() -> Vec<u8> {
     PAGE.with_borrow(|slot| slot.as_ref().map(|page| page.bytes.clone()).unwrap_or_default())
 }
 
-/// A running app, its buffer and what it has logged, set aside. Dropping it drops the app's state.
+/// A running app, its buffer, its pending page-call waiters and what it has logged, set aside. Dropping it drops the app's state.
 #[derive(Default)]
 pub struct Aside {
     page: Option<Page>,
+    waiting: js::Waiting,
     logged: Vec<devtools::Record>,
 }
 
@@ -333,7 +336,11 @@ pub struct Aside {
 /// (`ui-desktop`) runs one app for each, and puts it in place while it answers that window. Not from a handler:
 /// the app that runs cannot be set aside while it is handling an event.
 pub fn exchange(next: Aside) -> Aside {
-    Aside { page: PAGE.replace(next.page), logged: console::exchange(next.logged) }
+    Aside {
+        page: PAGE.replace(next.page),
+        waiting: js::exchange(next.waiting),
+        logged: console::exchange(next.logged),
+    }
 }
 
 // A malformed request returns zero. For a runaway dispatch, the host
@@ -417,8 +424,10 @@ pub extern "C" fn ui_log() -> usize {
 pub extern "C" fn ui_stop() {
     hydration::SEED.set(Vec::new());
     languages::clear();
-    window::clear();
+    environment::clear();
     emit::take();
+    script::take();
+    js::clear();
     console::take();
     devtools::detach_all();
     PAGE.set(None);
