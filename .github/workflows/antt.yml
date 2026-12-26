@@ -184,6 +184,9 @@ jobs:
     # whose every control passed. More time costs no extra runner, unlike more parts.
     # The daily report names a job over half its limit (ci_slots.py report).
     timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read   # the Rattle compiler is an artifact of bootstrap.yml
     # The negative controls are split over this many runners; each takes every
     # PARTS-th control (stack/controls.py --shard). The one key `part` only
     # makes the jobs: which part a job runs comes from strategy.job-index, so
@@ -212,13 +215,21 @@ jobs:
       - name: The tests of cargo rattle
         if: strategy.job-index == 0
         run: python3 -B -m unittest discover -s stack/cargo-rattle/tests
+      # The pinned one, as in the job stack-rattle. With none the step fails.
+      - name: The Rattle compiler that builds the planted bugs
+        if: needs.changes.outputs.stack_controls == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/rattle_compiler.py fetch "$RUNNER_TEMP/rattle"
       # Each control plants one realistic bug in a copy of stack/ and must
       # make exactly its named test fail, so the tests above can't go blind.
+      # Rattle builds them, which is faster; rustc judges those it does not catch.
       - name: Negative controls (each planted bug must be caught)
         if: needs.changes.outputs.stack_controls == 'true'
         env:
           # Empty means every crate; crate folder names never hold a space.
           CRATES: ${{ needs.changes.outputs.stack_crates }}
+          STACK_RATTLE: ${{ runner.temp }}/rattle/package
         run: |
           # shellcheck disable=SC2086 # CRATES is split into words on purpose
           python3 -B stack/controls.py --shard "$(( ${{ strategy.job-index }} + 1 ))/${{ strategy.job-total }}" $CRATES

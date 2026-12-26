@@ -15,6 +15,10 @@ or no failure at all fails the control. The checkout is never touched.
 A control rebuilds only the crates its change can reach. The clean crates
 are built once, and each control takes them from there (test.sh explains how).
 
+STACK_RATTLE=PACKAGE names a package of the Rattle compiler (rattle.sh says what is in it). Then Rattle builds and
+runs each control, which is faster, and rustc judges only those that Rattle does not catch: a test may be one that
+does not pass with Rattle yet. Without it rustc judges every control.
+
 Several controls run side by side, each in a copy of its own: one for each
 processor, at most 8, or as many as STACK_JOBS says. The report keeps the
 order of the list.
@@ -28,6 +32,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 STACK = os.path.dirname(os.path.abspath(__file__))
@@ -16283,7 +16288,55 @@ def output_of(command, env, most_memory=MOST_MEMORY, most_seconds=MOST_SECONDS):
             process.communicate()
 
 
-def run(control, work, clean):
+def in_words_of_test_sh(said):
+    """What rattle.sh said, as test.sh says it: a test without its crate in front, and a run where all is well."""
+    said = re.sub(r"^ERROR: \w+::(\S+) fails and is not listed\b.*$", r"\1 --- FAILED", said, flags=re.M)
+    return re.sub(r"^rattle\.sh: everything is as listed\b", "test result: ok", said, flags=re.M)
+
+
+# What rattle.sh runs the tests with, from the root of the repository.
+HARNESS = os.path.join("rattle", "bazel", "harness")
+
+
+def package_of(setting):
+    """The absolute path of the package of the Rattle compiler that STACK_RATTLE names, or None when it is none."""
+    package = os.path.abspath(setting)
+    there = os.access(os.path.join(package, "rattle"), os.X_OK) and os.path.isfile(os.path.join(package, "std", "std.rti"))
+    return package if there else None
+
+
+def build_clean(work, folder, package=None):
+    """Builds the clean libraries into FOLDER, with Rattle when PACKAGE is given; what went wrong, or None."""
+    command = [os.path.join(work, "rattle.sh"), package] if package else [os.path.join(work, "test.sh")]
+    build = subprocess.run(command, capture_output=True, text=True,
+                           env=dict(os.environ, STACK_OUT=folder, STACK_BUILD_ONLY="1"))
+    return (build.stdout + build.stderr)[-2000:] if build.returncode else None
+
+
+class CleanOfRustc:
+    """The clean build with rustc of a run with Rattle: made for the first control that asks, which many runs have none of."""
+
+    def __init__(self, folder):
+        self.folder, self.lock, self.said = folder, threading.Lock(), []
+
+    def problem(self, work):
+        with self.lock:
+            if not self.said:
+                self.said.append(build_clean(work, self.folder))
+            return self.said[0]
+
+
+def judge(control, work, clean, package, rustc):
+    """(what is wrong or None, whether rustc judged). Rattle runs the control first, and only "caught" is its last word:
+    whatever else it says, rustc judges the control as if Rattle had not run. A test that cannot pass with Rattle yet
+    (rattle.sh lists those) and a bug that it refuses to build are judged that way."""
+    if run(control, work, clean, package) is None:
+        return None, False
+    broken = rustc.problem(work)
+    return ("errored: the clean code does not build with rustc\n" + broken if broken else run(control, work, rustc.folder)), True
+
+
+def run(control, work, clean, package=None):
     crate, path, old, new = control[:4]
     tests = tests_of(control)
     source = os.path.join(work, path)
@@ -16299,8 +16352,10 @@ def run(control, work, clean):
         for last in (False, True):
             try:
                 log = output_of(
-                    [os.path.join(work, "test.sh"), crate],
+                    [os.path.join(work, "rattle.sh"), package, crate] if package else [os.path.join(work, "test.sh"), crate],
                     dict(os.environ, STACK_OUT=out, STACK_REUSE=clean, STACK_DIRTY=path.split("/")[0]))
+                if package:
+                    log = in_words_of_test_sh(log)
                 break
             except TooMuchMemory:
                 return "errored: a program of the tests took more than %d GB of memory" % (MOST_MEMORY >> 30)
@@ -16364,6 +16419,12 @@ def main():
             return 2
         part, parts = int(found[1]), int(found[2])
         del args[at:at + 2]
+    package = None
+    if os.environ.get("STACK_RATTLE"):
+        package = package_of(os.environ["STACK_RATTLE"])
+        if not package:  # never a run with rustc alone that looks like one with Rattle
+            print("controls.py: STACK_RATTLE is not a package of the Rattle compiler", file=sys.stderr)
+            return 2
     crates = {control[0] for control in CONTROLS}
     for crate in args:
         if crate not in crates:
@@ -16387,25 +16448,27 @@ def main():
     def in_a_copy(control):
         work = copies.get()
         try:
-            return run(control, work, clean)
+            return judge(control, work, clean, package, rustc) if package else (run(control, work, clean), True)
         finally:
             copies.put(work)
 
-    bad = 0
+    bad = by_rustc = 0
     with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         for job in range(jobs):
             work = os.path.join(tmp, str(job), "stack")
             shutil.copytree(STACK, work, ignore=shutil.ignore_patterns(".out"))
+            if package:  # rattle.sh takes the harness from beside stack/
+                shutil.copytree(os.path.join(os.path.dirname(STACK), HARNESS), os.path.join(tmp, str(job), HARNESS))
             copies.put(work)
         # The clean libraries, built once from the first copy.
         clean = os.path.join(tmp, "clean")
-        build = subprocess.run(
-            [os.path.join(work, "test.sh")], capture_output=True, text=True,
-            env=dict(os.environ, STACK_OUT=clean, STACK_BUILD_ONLY="1"))
-        if build.returncode:
-            print("controls.py: the clean code does not build\n" + (build.stdout + build.stderr)[-2000:], file=sys.stderr)
+        rustc = CleanOfRustc(os.path.join(tmp, "clean-rustc"))
+        broken = build_clean(work, clean, package)
+        if broken:
+            print("controls.py: the clean code does not build\n" + broken, file=sys.stderr)
             return 1
-        for control, problem in zip(controls, pool.map(in_a_copy, controls)):
+        for control, (problem, with_rustc) in zip(controls, pool.map(in_a_copy, controls)):
+            by_rustc += with_rustc
             print("%s %s: %s -> %s" % ("ok  " if problem is None else "FAIL", control[1],
                                        control[3].strip() or "(deleted)", ", ".join(tests_of(control))), flush=True)
             if problem:
@@ -16413,6 +16476,8 @@ def main():
                 print("     " + problem)
     print("controls: %d of %d caught%s" % (len(controls) - bad, len(controls),
                                            " (part %d of %d)" % (part, parts) if parts > 1 else ""))
+    if package:
+        print("judged with Rattle: %d, with rustc: %d" % (len(controls) - by_rustc, by_rustc))
     return 1 if bad else 0
 
 

@@ -381,6 +381,88 @@ class RunPassesTheChangedFolder(unittest.TestCase):
         self.assertEqual(seen["env"]["STACK_REUSE"], "/clean")
 
 
+@unittest.skipIf(sys.platform == "win32", "the scripts run in a Unix shell")
+class RattleJudgesFirst(unittest.TestCase):
+    CONTROL = ("ws", "ws/src/a.rs", "a = 1", "a = 2", "a_test")
+    CAUGHT = "ERROR: ws::tests::a_test fails and is not listed (see x)\nrattle.sh: 1 problem(s); outputs are in x\n"
+    AS_LISTED = "rattle.sh: everything is as listed (outputs: x)\n"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.work = self.root / "0" / "stack"
+        (self.work / "ws" / "src").mkdir(parents=True)
+        (self.work / "ws" / "src" / "a.rs").write_text("let a = 1;")
+        self.package = self.root / "package"
+        (self.package / "std").mkdir(parents=True)
+        (self.package / "std" / "std.rti").write_text("")
+        (self.package / "rattle").write_text("#!/bin/sh\n")
+        (self.package / "rattle").chmod(0o755)
+
+    def judged(self, rattle, rustc="tests::a_test --- FAILED\n", clean=0):
+        """The verdict where the two scripts are stand-ins that say RATTLE and RUSTC, and the clean build with rustc
+        ends with CLEAN. self.asked is what they were asked, with the text of the source they saw."""
+        for name, said in (("rattle.sh", rattle), ("test.sh", rustc)):
+            (self.work / (name + ".said")).write_text(said)
+            (self.work / name).write_text(f'#!/bin/sh\ncd "$(dirname "$0")"\n'
+                                          f'echo "{name} $* [$STACK_BUILD_ONLY] $(cat ws/src/a.rs)" >> "{self.root}/asked"\n'
+                                          f'cat {name}.said\n[ -z "$STACK_BUILD_ONLY" ] || exit {clean}\n')
+            (self.work / name).chmod(0o755)
+        (self.root / "asked").write_text("")
+        module = load_controls()
+        verdict = module.judge(self.CONTROL, str(self.work), "/clean", str(self.package),
+                               module.CleanOfRustc(str(self.root / "clean-rustc")))
+        self.asked = (self.root / "asked").read_text().splitlines()
+        self.assertEqual((self.work / "ws" / "src" / "a.rs").read_text(), "let a = 1;")
+        return verdict
+
+    def test_a_bug_that_rattle_catches_is_never_built_with_rustc(self):
+        self.assertEqual(self.judged(self.CAUGHT), (None, False))
+        self.assertEqual(self.asked, [f"rattle.sh {self.package} ws [] let a = 2;"])
+
+    def test_whatever_else_rattle_says_rustc_judges(self):
+        with_rustc = ["test.sh  [1] let a = 1;", "test.sh ws [] let a = 2;"]
+        for said in (self.AS_LISTED,  # the test is listed as one that fails with Rattle, or is not in its build
+                     "ERROR: ws: the library does not build and is not listed: x\n",
+                     "ERROR: ws::tests::b_test fails and is not listed (see x)\n"):
+            self.assertEqual(self.judged(said), (None, True), said)
+            self.assertEqual(self.asked[1:], with_rustc, said)
+
+    def test_a_bug_that_neither_catches_is_not_caught(self):
+        self.assertEqual(self.judged(self.AS_LISTED, "test result: ok. 3 passed\n"), ("undetected: every test passed", True))
+
+    def test_clean_code_that_rustc_does_not_build_judges_nothing(self):
+        problem, _ = self.judged(self.AS_LISTED, clean=1)
+        self.assertIn("the clean code does not build with rustc", problem or "nothing is wrong")
+        self.assertEqual(len(self.asked), 2)
+
+    def test_the_runner_reads_the_words_that_rattle_sh_says(self):
+        script = (STACK / "rattle.sh").read_text()
+        self.assertIn('problem "$test fails and is not listed (', script)
+        self.assertIn('problem() { echo "ERROR: $*"', script)
+        self.assertIn('echo "rattle.sh: everything is as listed (', script)
+        self.assertIn("../" + load_controls().HARNESS.replace(os.sep, "/"), script)
+
+    def test_every_part_of_ci_has_the_compiler_and_names_it(self):
+        workflow = (STACK.parent / ".github" / "workflows" / "antt.yml").read_text()
+        job = re.search(r"^  stack:\n(.*?)^  \S", workflow, re.M | re.S)[1]
+        fetch, run = job.index('rattle_compiler.py fetch "$RUNNER_TEMP/rattle"\n'), job.index("stack/controls.py --shard \"")
+        self.assertLess(fetch, run)
+        self.assertIn("          STACK_RATTLE: ${{ runner.temp }}/rattle/package\n", job[fetch:run])
+        self.assertIn("actions: read ", job)
+
+    def test_a_package_that_is_not_there_is_an_error_not_a_run_with_rustc(self):
+        module = load_controls()
+        self.assertEqual(module.package_of(str(self.package)), str(self.package))
+        (self.package / "std" / "std.rti").unlink()
+        self.assertIsNone(module.package_of(str(self.package)))
+        result = subprocess.run([sys.executable, "-B", str(STACK / "controls.py"), "ws"], capture_output=True, text=True,
+                                env=dict(os.environ, STACK_RATTLE=str(self.package)))
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("STACK_RATTLE is not a package", result.stderr)
+
+
 class StopsTestsThatRunAway(unittest.TestCase):
     """The program that runs away is a child of the command, as a test program is one of test.sh."""
 

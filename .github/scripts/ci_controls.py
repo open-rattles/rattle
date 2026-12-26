@@ -213,6 +213,17 @@ CONTROLS = [
     # A control whose bug fills the memory took the CI machine with it, and its log (HTTP/3, 23 Dec 2026).
     ("../stack/controls.py", "int(rss) * 1024 for", "int(rss) for",
      "test_stack_controls", "test_a_program_that_fills_the_memory_is_stopped"),
+    # What Rattle does not catch counts as caught, so a bug that no test sees passes.
+    ("../stack/controls.py", "    if run(control, work, clean, package) is None:", "    if run(control, work, clean, package) != \"\":",
+     "test_stack_controls", ("test_whatever_else_rattle_says_rustc_judges", "test_a_bug_that_neither_catches_is_not_caught",
+                             "test_clean_code_that_rustc_does_not_build_judges_nothing")),
+    # A test that fails with Rattle is not read, so rustc judges every control and the run is slower than before.
+    ("../stack/controls.py", 'r"\\1 --- FAILED"', 'r"\\1 failed"',
+     "test_stack_controls", "test_a_bug_that_rattle_catches_is_never_built_with_rustc"),
+    ("../stack/controls.py", "    return package if there else None", "    return package",
+     "test_stack_controls", "test_a_package_that_is_not_there_is_an_error_not_a_run_with_rustc"),
+    (ANTT, "          STACK_RATTLE: ${{ runner.temp }}/rattle/package\n", "",
+     "test_stack_controls", "test_every_part_of_ci_has_the_compiler_and_names_it"),
     ("../stack/controls.py", "os.killpg(process.pid, signal.SIGKILL)", "process.kill()",
      "test_stack_controls", "test_a_program_that_takes_too_long_is_stopped_with_what_it_started"),
     # A planted bug that is built with Rattle rebuilt every library of the stack (7 seconds of each control, 24 Dec 2026).
