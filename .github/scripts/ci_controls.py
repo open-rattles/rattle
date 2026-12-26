@@ -636,6 +636,11 @@ CONTROLS = [
     # What the queue merged starts no gate of main and thanks nobody.
     ("scripts/automerge_bot.py", "                owed.append(item)\n", "                pass\n",
      "test_merge_queue", "test_a_merge_of_the_queue_is_owed_until_it_is_thanked"),
+    # A person's merge counts as the queue's, because the note of an earlier try still stands.
+    ("scripts/automerge_bot.py", "    return by_bot and any(", "    return any(",
+     "test_merge_queue", "test_a_merge_of_the_queue_is_owed_until_it_is_thanked"),
+    ("scripts/automerge_bot.py", "    return by_bot and any(merge_queue.tried([b]).get(pr[\"head\"][\"sha\"]) for b in notes)", "    return by_bot",
+     "test_merge_queue", "test_a_merge_of_the_queue_is_owed_until_it_is_thanked"),
     # A branch run is cancelled with no grace period.
     (Q, "if run[\"head_branch\"] not in branches and now - made > BRANCH_GRACE:",
         "if run[\"head_branch\"] not in branches:",

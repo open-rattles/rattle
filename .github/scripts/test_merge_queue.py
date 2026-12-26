@@ -306,9 +306,13 @@ class Bot(unittest.TestCase):
         self.assertEqual((len(seen["gates"]), seen["thanked"]), (1, []))
 
     def test_a_merge_of_the_queue_is_owed_until_it_is_thanked(self):
-        for bodies, count, owes in ((["x"], 0, 0), ([B.QUEUED_MARK], 1, 1), ([B.QUEUED_MARK, B.MERGED_MARK], 1, 0)):
-            owed = []
-            with mock.patch.multiple(B, REPO="o/r", gh=lambda path: {"items": [{"number": 5, "user": {"id": 1}}]},
+        """A person's merge, or one of a commit that the bot never queued, is not the queue's, though the note stands."""
+        note, old = (B.QUEUED_MARK + "\n" + M.note(sha) for sha in (HEAD, BASE))
+        for bodies, by, count, owes in ((["x"], "Bot", 0, 0), ([note], "Bot", 1, 1), ([note, B.MERGED_MARK], "Bot", 1, 0),
+                                        ([note], "User", 0, 0), ([old], "Bot", 0, 0)):
+            owed, merged = [], {"merged_by": {"type": by}, "head": {"sha": HEAD}}
+            with mock.patch.multiple(B, REPO="o/r", gh=lambda path: merged if path == "repos/o/r/pulls/5" else
+                                     {"items": [{"number": 5, "user": {"id": 1}}]},
                                      bot_comments=lambda number: [{"body": b} for b in bodies]):
                 self.assertEqual(B.merges_today(owed)[1], count)
             self.assertEqual(len(owed), owes)

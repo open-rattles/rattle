@@ -214,6 +214,19 @@ class SearchIncomplete(Exception):
     """GitHub's search timed out and its answer is partial: its counts are not final."""
 
 
+def queue_merged(number, bodies):
+    """Whether the queue merged this merged pull request for the bot.
+
+    The bot's note alone doesn't say so: it stays when a person merges the pull request, or a later commit of it, by hand.
+    """
+    notes = [b for b in bodies if b.startswith(QUEUED_MARK)]
+    if not notes:
+        return False
+    pr = gh(f"repos/{REPO}/pulls/{number}")
+    by_bot = (pr.get("merged_by") or {}).get("type") == "Bot"
+    return by_bot and any(merge_queue.tried([b]).get(pr["head"]["sha"]) for b in notes)
+
+
 def merges_today(owed=None):
     """(per-author counts, total) of the bot's merges in the last 24 hours.
 
@@ -246,10 +259,11 @@ def merges_today(owed=None):
             # Only the bot's own marker counts: anyone can paste the text, and
             # pasted copies would use up the caps and stall the bot.
             bodies = [c.get("body") or "" for c in bot_comments(item["number"])]
-            queued = any(b.startswith(QUEUED_MARK) for b in bodies)
-            if queued and owed is not None and not any(MERGED_MARK in b for b in bodies):
+            thanked = any(MERGED_MARK in b for b in bodies)
+            by_queue = not thanked and queue_merged(item["number"], bodies)
+            if by_queue and owed is not None:
                 owed.append(item)
-            if queued or any(MERGED_MARK in b for b in bodies):
+            if by_queue or thanked:
                 total += 1
                 per[item["user"]["id"]] = per.get(item["user"]["id"], 0) + 1
         if len(items) < 100:
